@@ -1,0 +1,229 @@
+import json
+import secrets
+import sqlite3
+from datetime import UTC, date, datetime
+from typing import Annotated
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
+
+from .auth import (
+    CONSENT_VERSION,
+    clear_session_cookie,
+    create_session,
+    derive_password,
+    password_matches,
+    request_token_hash,
+    require_health,
+    require_user,
+    session_view,
+)
+from .catalog import CATALOG
+from .models import DEFAULT_TIMEZONE, Consents, DailyInput, EpisodeInput, LocalDate, Login, Profile, Register
+from .store import (
+    db,
+    episode_from_row,
+    episode_params,
+    insert_episode,
+    read_days,
+    read_episodes,
+    streak,
+    user_from_row,
+    write_day,
+)
+
+
+router = APIRouter()
+Db = Annotated[sqlite3.Connection, Depends(db)]
+User = Annotated[dict, Depends(require_user)]
+HealthUser = Annotated[dict, Depends(require_health)]
+
+
+def insert_user(conn, alias, name, profile, consents, password=None):
+    salt = secrets.token_bytes(16) if password is not None else None
+    hashed = derive_password(password, salt) if salt is not None else None
+    row = conn.execute("""
+        INSERT INTO users (id, alias, name, demo, password_hash, password_salt, profile, consents)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (alias) DO NOTHING
+        RETURNING *
+    """, (
+        str(uuid4()), alias, name, password is None, hashed, salt, json.dumps(profile),
+        json.dumps({**consents, "version": CONSENT_VERSION, "updated_at": datetime.now(UTC).isoformat()}),
+    )).fetchone()
+    return user_from_row(row) if row is not None else None
+
+
+@router.post("/auth/register")
+def register(body: Register, conn: Db, request: Request, response: Response):
+    profile = Profile(complete=False, timezone=DEFAULT_TIMEZONE).as_record()
+    user = insert_user(
+        conn, body.alias, body.name, profile,
+        {"health": False, "weather": False, "research": False},
+        password=body.password,
+    )
+    if user is None:
+        raise HTTPException(409, "Aquest identificador ja existeix.")
+    create_session(conn, request, response, user["id"])
+    return session_view(user)
+
+
+@router.post("/auth/login")
+def login(body: Login, conn: Db, request: Request, response: Response):
+    row = conn.execute("SELECT * FROM users WHERE alias = ?", (body.alias,)).fetchone()
+    if not password_matches(row, body.password):
+        raise HTTPException(401, "L’identificador o la contrasenya no són correctes.")
+    user = user_from_row(row)
+    create_session(conn, request, response, user["id"])
+    return session_view(user)
+
+
+@router.post("/auth/demo")
+def demo(conn: Db, request: Request, response: Response):
+    from backend.demo import seed_user
+
+    profile = Profile(
+        complete=True,
+        timezone=DEFAULT_TIMEZONE,
+        diagnosis="rrms",
+        favorites=["pain", "concentration"],
+        baseline={"fatigue": 1, "pain": 0, "sleep_quality": 2, "activity": 2, "stress": 1, "concentration": 0},
+        heat_sensitivity=2,
+        cold_sensitivity=0,
+        typical_sleep=2,
+        triggers=["Calor", "Dormir poc"],
+        prior_frequency="monthly",
+        prior_impact=1,
+        prior_signs=["Fatiga"],
+        location={"mode": "city", "city": "Barcelona"},
+    ).as_record()
+    user = None
+    while user is None:
+        user = insert_user(
+            conn, "DEMO-" + secrets.token_hex(8).upper(), "Perfil de demostració", profile,
+            {"health": True, "weather": True, "research": False},
+        )
+    seed_user(conn, user)
+    create_session(conn, request, response, user["id"])
+    return session_view(user)
+
+
+@router.get("/auth/session")
+def session(user: User):
+    return session_view(user)
+
+
+@router.post("/auth/logout", status_code=204)
+def logout(user: User, conn: Db, request: Request, response: Response):
+    conn.execute(
+        "DELETE FROM sessions WHERE token_hash = ? AND user_id = ?", (request_token_hash(request), user["id"]),
+    )
+    clear_session_cookie(request, response)
+
+
+@router.delete("/auth/account", status_code=204)
+def delete_account(user: User, conn: Db, request: Request, response: Response):
+    conn.execute("DELETE FROM users WHERE id = ?", (user["id"],))
+    clear_session_cookie(request, response)
+
+
+@router.put("/consents")
+def update_consents(body: Consents, user: User, conn: Db):
+    flags = body.model_dump()
+    previous = user["consents"]
+    profile = user["profile"]
+    if previous["version"] != CONSENT_VERSION or any(previous[key] != value for key, value in flags.items()):
+        user["consents"] = {**flags, "version": CONSENT_VERSION, "updated_at": datetime.now(UTC).isoformat()}
+    if not body.weather:
+        profile["location"] = None
+    conn.execute(
+        "UPDATE users SET consents = ?, profile = ? WHERE id = ?",
+        (json.dumps(user["consents"]), json.dumps(profile), user["id"]),
+    )
+    return session_view(user)
+
+
+@router.put("/profile")
+def update_profile(body: Profile, user: HealthUser, conn: Db):
+    if body.location is not None and not user["consents"]["weather"]:
+        raise HTTPException(403, "Cal el consentiment per a la ubicació meteorològica.")
+    row = conn.execute(
+        "UPDATE users SET profile = ? WHERE id = ? RETURNING *", (json.dumps(body.as_record()), user["id"]),
+    ).fetchone()
+    return session_view(user_from_row(row))
+
+
+@router.get("/export")
+def export(user: User, conn: Db):
+    from backend import costs, forecast
+
+    user_id = user["id"]
+    return JSONResponse({
+        **session_view(user),
+        "profile": user["profile"],
+        "daily": read_days(conn, user_id),
+        "episodes": read_episodes(conn, user_id),
+        "costs": costs.export_data(conn, user_id),
+        "forecast": forecast.export_data(conn, user_id),
+    }, headers={"Content-Disposition": 'attachment; filename="dema-millor.json"'})
+
+
+@router.get("/catalog")
+def get_catalog(user: User):
+    return CATALOG
+
+
+@router.get("/daily")
+def get_daily(user: HealthUser, conn: Db):
+    entries = read_days(conn, user["id"])
+    return {"entries": entries, "streak": streak(entries, date.fromisoformat(user["today"]))}
+
+
+@router.put("/daily/{day}")
+def put_daily(day: LocalDate, body: DailyInput, user: HealthUser, conn: Db):
+    from backend.forecast import day_weather
+
+    today = date.fromisoformat(user["today"])
+    if day > today:
+        raise HTTPException(422, "La data del diari no pot ser futura.")
+    weather = day_weather(conn, user) if day == today and user["consents"]["weather"] else None
+    return write_day(conn, user["id"], day, user["profile"]["timezone"], body, weather, datetime.now(UTC))
+
+
+@router.delete("/daily/{day}", status_code=204)
+def delete_daily(day: LocalDate, user: HealthUser, conn: Db):
+    result = conn.execute("DELETE FROM daily_entries WHERE user_id = ? AND date = ?", (user["id"], day.isoformat()))
+    if not result.rowcount:
+        raise HTTPException(404, "No s’ha trobat l’entrada del diari.")
+
+
+@router.get("/episodes")
+def get_episodes(user: HealthUser, conn: Db):
+    return read_episodes(conn, user["id"])
+
+
+@router.post("/episodes")
+def create_episode(body: EpisodeInput, user: HealthUser, conn: Db):
+    return insert_episode(conn, user["id"], str(uuid4()), body)
+
+
+@router.put("/episodes/{episode_id}")
+def update_episode(episode_id: UUID, body: EpisodeInput, user: HealthUser, conn: Db):
+    row = conn.execute("""
+        UPDATE episodes SET
+            start_at = :start_at, end_at = :end_at, symptoms = :symptoms, intensity = :intensity,
+            impact = :impact, notes = :notes, infection = :infection, classification = :classification
+        WHERE id = :id AND user_id = :user_id
+        RETURNING *
+    """, episode_params(user["id"], str(episode_id), body)).fetchone()
+    if row is None:
+        raise HTTPException(404, "No s’ha trobat l’episodi.")
+    return episode_from_row(row)
+
+
+@router.delete("/episodes/{episode_id}", status_code=204)
+def delete_episode(episode_id: UUID, user: HealthUser, conn: Db):
+    result = conn.execute("DELETE FROM episodes WHERE id = ? AND user_id = ?", (str(episode_id), user["id"]))
+    if not result.rowcount:
+        raise HTTPException(404, "No s’ha trobat l’episodi.")
