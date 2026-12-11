@@ -64,6 +64,14 @@ export default function Costs() {
   // referència abans que acabi l'anterior, una resposta endarrerida no pot
   // sobreescriure el resum del tall triat després.
   const latestLoad = useRef(0);
+  // Tall vigent llegit en el moment de recarregar. Una mutació que acaba després
+  // que l'usuari hagi canviat la data ha de recarregar el tall triat ara, no el
+  // que hi havia quan va començar (closure obsoleta).
+  const asOfRef = useRef("");
+  const changeAsOf = useCallback((value: string) => {
+    asOfRef.current = value;
+    setAsOf(value);
+  }, []);
 
   const load = useCallback(async (cutoff: string) => {
     const ticket = ++latestLoad.current;
@@ -95,14 +103,14 @@ export default function Costs() {
     await send(path, id ? "PUT" : "POST", body, id ? undefined : idempotencyKey);
     setEditing(null);
     setNotice(id ? "Canvis desats." : "Registre afegit.");
-    await load(asOf);
-  }, [asOf, load]);
+    await load(asOfRef.current);
+  }, [load]);
 
   const remove = useCallback(async (kind: Tab, id: string) => {
     await send(`${PATHS[kind]}/${id}`, "DELETE");
     setNotice("Registre eliminat.");
-    await load(asOf);
-  }, [asOf, load]);
+    await load(asOfRef.current);
+  }, [load]);
 
   const maxDate = today || undefined;
 
@@ -144,7 +152,7 @@ export default function Costs() {
       )}
       <p className="costs-status" role="status" aria-live="polite">{loading ? "Actualitzant…" : notice}</p>
 
-      <SummaryView summary={summary} aids={aids} today={today} asOf={asOf} onAsOf={setAsOf} />
+      <SummaryView summary={summary} aids={aids} today={today} asOf={asOf} loading={loading} onAsOf={changeAsOf} />
 
       <nav className="costs-tabs" aria-label="Registres de costos">
         {([["expenses", "Despeses"], ["aids", "Ajudes"], ["payments", "Cobraments"]] as const).map(([key, label]) => (
@@ -261,14 +269,18 @@ export default function Costs() {
 
 /* ------------------------------------------------------------------------ */
 
-function SummaryView({ summary, aids, today, asOf, onAsOf }: {
-  summary: CostSummary; aids: Aid[]; today: string; asOf: string; onAsOf: (value: string) => void;
+function SummaryView({ summary, aids, today, asOf, loading, onAsOf }: {
+  summary: CostSummary; aids: Aid[]; today: string; asOf: string; loading: boolean; onAsOf: (value: string) => void;
 }) {
   const categories = Object.entries(summary.by_category).sort((a, b) => b[1] - a[1]);
   const months = Object.entries(summary.by_month).sort((a, b) => a[0].localeCompare(b[0]));
   const maxCategory = Math.max(1, ...categories.map(([, value]) => value));
   const maxMonth = Math.max(1, ...months.map(([, value]) => value));
-  const historical = asOf !== "" && asOf !== today;
+  // El rètol descriu les dades mostrades (`summary.as_of`), no el selector: si la
+  // càrrega del tall triat falla, el panell continua mostrant el resum anterior.
+  const historical = today !== "" && summary.as_of !== today;
+  const selectedHistorical = asOf !== "" && asOf !== today;
+  const stale = !loading && summary.as_of !== (asOf || today);
 
   return (
     <div className="costs-summary">
@@ -288,12 +300,17 @@ function SummaryView({ summary, aids, today, asOf, onAsOf }: {
             }}
           />
         </label>
-        {historical && (
+        {selectedHistorical && (
           <button type="button" className="costs-button costs-button-secondary" onClick={() => onAsOf("")}>Torna a avui</button>
         )}
       </div>
       {historical && (
         <p className="costs-note">Vista històrica a {formatDate(summary.as_of)}: només compten despeses i cobraments fins a aquesta data.</p>
+      )}
+      {stale && (
+        <p className="costs-note" data-testid="costs-stale">
+          Les xifres corresponen al {formatDate(summary.as_of)}, no a la data de referència triada.
+        </p>
       )}
 
       <div className="costs-hero">

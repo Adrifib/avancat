@@ -158,7 +158,10 @@ focus visible i errors en `role="alert"`.
 Estats de càrrega i error: la primera càrrega mostra «Carregant els costos…» (`role="status"`); un
 error (xarxa, 401, 403, 500) mostra el missatge en català i **Torna-ho a provar**. Si ja hi havia
 dades, es mantenen visibles amb l'avís a sobre. Només s'aplica la resposta de la darrera càrrega
-(canviar la data de referència ràpidament no pot deixar el resum d'un tall anterior). Una data de
+(canviar la data de referència ràpidament no pot deixar el resum d'un tall anterior). En acabar una
+alta, edició o eliminació es recarrega el tall vigent en aquell moment, no el que hi havia quan es va
+enviar. El rètol («ara» o «a DD/MM/AAAA») segueix `summary.as_of`, és a dir, les dades mostrades; si
+la càrrega del tall triat falla, un avís indica a quina data corresponen les xifres. Una data de
 referència buida, d'avui, futura o anterior a 2000-01-01 torna a la vista d'avui (l'API
 retornaria 422).
 Amplada mínima: els camps i les llistes no desborden a 390 px encara que les opcions del selector
