@@ -137,6 +137,9 @@ def update_consents(body: Consents, user: User, conn: Db):
         user["consents"] = {**flags, "version": CONSENT_VERSION, "updated_at": datetime.now(UTC).isoformat()}
     if not body.weather:
         profile["location"] = None
+        # The cached forecast keeps the rounded coordinates: drop it in the same transaction.
+        from backend.forecast import forget_weather
+        forget_weather(conn, user["id"])
     conn.execute(
         "UPDATE users SET consents = ?, profile = ? WHERE id = ?",
         (json.dumps(user["consents"]), json.dumps(profile), user["id"]),
