@@ -154,3 +154,23 @@ Mostra el cost en espera actual, l'històric, totals, desglossaments amb valor t
 ajuda (resolució vs. primer cobrament) i llistes amb formularis d'alta, edició i eliminació amb
 confirmació. Selector «Data de referència» per a la vista històrica. Controls de 44 px mínim,
 focus visible i errors en `role="alert"`.
+
+Estats de càrrega i error: la primera càrrega mostra «Carregant els costos…» (`role="status"`); un
+error (xarxa, 401, 403, 500) mostra el missatge en català i **Torna-ho a provar**. Si ja hi havia
+dades, es mantenen visibles amb l'avís a sobre. Només s'aplica la resposta de la darrera càrrega
+(canviar la data de referència ràpidament no pot deixar el resum d'un tall anterior). Una data de
+referència buida, d'avui, futura o anterior a 2000-01-01 torna a la vista d'avui (l'API
+retornaria 422).
+Amplada mínima: els camps i les llistes no desborden a 390 px encara que les opcions del selector
+siguin llargues.
+
+`data-testid` estables per a l'E2E: `costs-waiting-current` (valor destacat «Cost ocult en espera»,
+500,00 € → 400,00 € a la demo), `costs-net-total` (targeta «Cost net total») i `costs-retry`. La
+resta es pot seleccionar pel text català: pestanya **Cobraments**, botó **Afegeix un cobrament**,
+camps **Import rebut (€)** i **Despesa que reemborsa**, botó **Desa**. `Intl.NumberFormat("ca-ES")`
+separa l'import i «€» amb un espai no separable: normalitza ` ` abans de comparar text.
+
+## Arrencada, demo i lliurament
+
+Ordres d'arrencada i proves: `README.md` («Demà, millor — arrencada i lliurament»). Recorregut de
+2–3 minuts: `docs/demo.md` (pas «Cost ocult»: 500 → 400 EUR i tall històric d'ahir).
