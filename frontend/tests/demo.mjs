@@ -1,0 +1,181 @@
+// From the repository root, install with npm --prefix frontend ci and build with
+// npm --prefix frontend run build. Start the server with a fresh temporary
+// DEMA_DB_PATH: python -m uvicorn backend.app:app --port 8000.
+// Run npm --prefix frontend run test:e2e.
+// DEMA_E2E_URL defaults to http://127.0.0.1:8000 (backend serving the build).
+// CHROMIUM_PATH optionally points to a Chromium executable; otherwise use Chrome.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { chromium } from "playwright-core";
+
+const origin = new URL(process.env.DEMA_E2E_URL || "http://127.0.0.1:8000").origin;
+const viewport = { width: 390, height: 844 };
+let browser;
+let stepName = "Obrir Chromium";
+
+async function step(name, perform) {
+  stepName = name;
+  await perform();
+  console.log(`✓ ${name}`);
+}
+
+async function run() {
+  browser = await chromium.launch(process.env.CHROMIUM_PATH
+    ? { executablePath: process.env.CHROMIUM_PATH }
+    : { channel: "chrome" });
+  const context = await browser.newContext({ viewport, locale: "ca-ES", acceptDownloads: true });
+  const page = await context.newPage();
+  page.setDefaultTimeout(10_000);
+  const target = (id) => page.getByTestId(id);
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const apiUrl = (path) => `${origin}/api/v1${path}`;
+  const api = (path) => context.request.get(apiUrl(path));
+
+  async function successful(response) {
+    assert(response.ok(), `${response.url()} ha respost amb HTTP ${response.status()}`);
+    return response.json();
+  }
+
+  async function mutation(method, path, act) {
+    const [response] = await Promise.all([
+      page.waitForResponse((response) =>
+        response.request().method() === method && response.url() === apiUrl(path)),
+      act(),
+    ]);
+    return successful(response);
+  }
+
+  async function noOverflow(destination) {
+    const width = await page.evaluate(() => document.documentElement.scrollWidth);
+    assert(width <= viewport.width, `${destination}: amplada ${width} px a ${viewport.width} px`);
+  }
+
+  async function fillFatigue(value) {
+    const field = page.getByLabel("Fatiga", { exact: true });
+    await field.selectOption(String(value));
+  }
+
+  let session;
+  await step("Entrar en una demo nova i veure la predicció a Avui", async () => {
+    await page.goto(origin);
+    await target("welcome-demo").waitFor();
+    assert.equal((await api("/auth/session")).status(), 401);
+    session = await mutation("POST", "/auth/demo", () => target("welcome-demo").click());
+    assert.equal(session.user.demo, true);
+    await target("prediction-card").waitFor();
+    await target("prediction-disclaimer").filter({
+      hasText: "Estimació experimental — model simulat, no validat clínicament",
+    }).waitFor();
+    await noOverflow("Avui");
+  });
+
+
+  await step("Desar un check-in i comprovar que un zero es conserva", async () => {
+    await target("checkin-open").click();
+    await fillFatigue(0);
+    const saved = await mutation("PUT", `/daily/${session.today}`, () => target("checkin-save").click());
+    assert.equal(saved.values.fatigue, 0);
+  });
+
+  await step("Editar el registre des de Diari", async () => {
+    await target("nav-diari").click();
+    const entry = target(`diary-entry-${session.today}`);
+    await entry.waitFor();
+    await noOverflow("Diari");
+    const edit = entry.getByRole("button", { name: /Edita/ });
+    if (await edit.count()) await edit.click();
+    else await entry.click();
+    await fillFatigue(1);
+    const edited = await mutation("PUT", `/daily/${session.today}`, () => target("checkin-save").click());
+    assert.equal(edited.values.fatigue, 1);
+    const journal = await successful(await api("/daily"));
+    assert.equal(journal.entries.find(({ date }) => date === session.today)?.values.fatigue, 1);
+  });
+
+  await step("Confirmar una finestra de predicció ja tancada", async () => {
+    await target("nav-diari").click();
+    const forecast = await successful(await api("/predictions"));
+    const expired = forecast.pending.find(({ end_at }) => Date.parse(end_at) <= Date.now());
+    assert(expired, "La demo ha de proporcionar una finestra pendent i vençuda");
+    const outcome = target(`outcome-${expired.id}`);
+    await outcome.waitFor();
+    const rowNo = outcome.getByTestId("outcome-no");
+    const no = await rowNo.count() ? rowNo : target("outcome-no");
+    const saved = await mutation("PUT", `/outcomes/${expired.id}`, () => no.click());
+    assert.equal(saved.id, expired.id);
+    assert.equal(saved.worsening, false);
+  });
+
+  await step("Registrar un reemborsament i veure el cost d’espera de 500 a 400 €", async () => {
+    await target("nav-costs").click();
+    const waiting = page.locator(".costs-hero-value");
+    await waiting.filter({ hasText: /^500(?:,00)?\s*€$/ }).waitFor();
+    await noOverflow("Cost ocult");
+    const before = await successful(await api("/costs/summary"));
+    assert.equal(before.waiting.current_net_cents, 50_000);
+    await button("Cobraments").click();
+    await button("Afegeix un cobrament").click();
+    await page.getByLabel("Import rebut (€)", { exact: true }).fill("100");
+    await page.getByLabel("Data del cobrament", { exact: true }).fill(session.today);
+    const expenseSelect = page.getByLabel("Despesa que reemborsa", { exact: true });
+    const expense = expenseSelect.locator("option").filter({ hasText: /Fisioteràpia neurològica/ });
+    await expenseSelect.selectOption(await expense.getAttribute("value"));
+    const payment = await mutation("POST", "/payments", () => button("Desa").click());
+    assert.equal(payment.amount_cents, 10_000);
+    await waiting.filter({ hasText: /^400(?:,00)?\s*€$/ }).waitFor();
+    const after = await successful(await api("/costs/summary"));
+    assert.equal(after.waiting.current_net_cents, 40_000);
+    assert.equal(after.net_cents, before.net_cents - 10_000);
+  });
+
+  await step("Desar zona i ciutat, veure la ratxa i descarregar el JSON", async () => {
+    await target("nav-perfil").click();
+    await target("profile-streak").getByText("Actual", { exact: true }).waitFor();
+    await noOverflow("Perfil");
+    const timezone = page.getByLabel("Zona horària (IANA)", { exact: true });
+    await timezone.fill("Europe/Paris");
+    await page.getByLabel("Ciutat per a la meteorologia", { exact: true }).selectOption("Girona");
+    const saved = await mutation("PUT", "/profile", () => target("profile-prefs-save").click());
+    assert.equal(saved.profile.timezone, "Europe/Paris");
+    assert.equal(saved.profile.location.city, "Girona");
+    const [download, response] = await Promise.all([
+      page.waitForEvent("download"),
+      page.waitForResponse(apiUrl("/export")),
+      target("profile-export").click(),
+    ]);
+    assert(response.ok(), "L’exportació ha de respondre amb HTTP 200");
+    assert.match(response.headers()["cache-control"] ?? "", /\bno-store\b/i);
+    assert.equal(download.suggestedFilename(), "dema-millor.json");
+    const data = JSON.parse(await readFile(await download.path(), "utf8"));
+    assert.deepEqual(data.user, session.user);
+    assert.equal(data.profile.location.city, "Girona");
+    assert(Array.isArray(data.daily));
+  });
+
+  await step("Revocar el consentiment de salut i tancar la sessió des de Perfil", async () => {
+    const updated = await mutation("PUT", "/consents", () => target("profile-health-toggle").click());
+    assert.equal(updated.consents.health, false);
+    assert.equal(updated.consents.weather, session.consents.weather);
+    assert.equal(updated.consents.research, session.consents.research);
+    await target("nav-perfil").waitFor();
+    await target("profile-export").waitFor();
+    await Promise.all(["nav-avui", "nav-diari", "nav-costs", "profile-streak"]
+      .map((id) => target(id).waitFor({ state: "hidden" })));
+    assert.equal((await api("/daily")).status(), 403);
+    assert.equal((await api("/weather")).status(), 403);
+    await noOverflow("Perfil amb salut revocada");
+    await target("profile-logout").click();
+    await target("welcome-demo").waitFor();
+    assert.equal((await api("/auth/session")).status(), 401);
+  });
+}
+
+try {
+  await run();
+} catch (error) {
+  console.error(`✗ ${stepName}`);
+  console.error(error);
+  process.exitCode = 1;
+} finally {
+  await browser?.close();
+}

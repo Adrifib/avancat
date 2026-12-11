@@ -20,6 +20,12 @@
 
 .costs p { margin: 0; }
 
+/* 390 px: els fills de grid tenen `min-width: auto` i un <select> amb opcions
+   llargues (descripció · import · data) pot eixamplar la pàgina. */
+.costs, .costs > *, .costs-summary > *, .costs-form > *, .costs-field, .costs-item { min-width: 0; }
+.costs-field select { max-width: 100%; text-overflow: ellipsis; }
+.costs-item-title, .costs-item-line, .costs-aid-title, .costs-check span { overflow-wrap: anywhere; }
+
 .costs-header { display: grid; gap: 0.35rem; }
 .costs-title { margin: 0; font-size: 1.5rem; line-height: 1.2; }
 .costs-intro, .costs-note, .costs-empty { color: var(--costs-muted); font-size: 0.95rem; line-height: 1.4; }

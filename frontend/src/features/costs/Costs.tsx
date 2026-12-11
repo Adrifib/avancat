@@ -16,6 +16,8 @@ type Editing = { kind: Tab; id: string | null } | null;
 type Data = { expenses: Expense[]; aids: Aid[]; payments: Payment[]; summary: CostSummary };
 
 const PATHS: Record<Tab, string> = { expenses: "/expenses", aids: "/aids", payments: "/payments" };
+/** Igual que `MIN_DATE` de `backend/costs/model.py`. */
+const MIN_CUTOFF = "2000-01-01";
 
 function message(error: unknown): string {
   return error instanceof Error && error.message ? error.message : "No s’ha pogut completar l’acció.";
@@ -58,8 +60,13 @@ export default function Costs() {
   const [tab, setTab] = useState<Tab>("expenses");
   const [editing, setEditing] = useState<Editing>(null);
   const [notice, setNotice] = useState("");
+  // Només s'aplica la resposta de la darrera càrrega: si es canvia la data de
+  // referència abans que acabi l'anterior, una resposta endarrerida no pot
+  // sobreescriure el resum del tall triat després.
+  const latestLoad = useRef(0);
 
   const load = useCallback(async (cutoff: string) => {
+    const ticket = ++latestLoad.current;
     setLoading(true);
     setLoadError("");
     try {
@@ -70,12 +77,14 @@ export default function Costs() {
         api<Payment[]>("/payments"),
         api<CostSummary>(`/costs/summary${query}`),
       ]);
+      if (ticket !== latestLoad.current) return;
       setData({ expenses, aids, payments, summary });
       if (!cutoff) setToday(summary.as_of);
     } catch (error) {
+      if (ticket !== latestLoad.current) return;
       setLoadError(message(error));
     } finally {
-      setLoading(false);
+      if (ticket === latestLoad.current) setLoading(false);
     }
   }, []);
 
@@ -105,7 +114,9 @@ export default function Costs() {
         {loadError && (
           <div className="costs-alert" role="alert">
             <p>{loadError}</p>
-            <button type="button" className="costs-button" onClick={() => void load(asOf)}>Torna-ho a provar</button>
+            <button type="button" className="costs-button" data-testid="costs-retry" onClick={() => void load(asOf)}>
+              Torna-ho a provar
+            </button>
           </div>
         )}
       </section>
@@ -126,7 +137,9 @@ export default function Costs() {
       {loadError && (
         <div className="costs-alert" role="alert">
           <p>{loadError}</p>
-          <button type="button" className="costs-button" onClick={() => void load(asOf)}>Torna-ho a provar</button>
+          <button type="button" className="costs-button" data-testid="costs-retry" onClick={() => void load(asOf)}>
+            Torna-ho a provar
+          </button>
         </div>
       )}
       <p className="costs-status" role="status" aria-live="polite">{loading ? "Actualitzant…" : notice}</p>
@@ -265,8 +278,14 @@ function SummaryView({ summary, aids, today, asOf, onAsOf }: {
           <input
             type="date"
             value={asOf || today}
+            min={MIN_CUTOFF}
             max={today || undefined}
-            onChange={(event) => onAsOf(event.target.value && event.target.value !== today ? event.target.value : "")}
+            onChange={(event) => {
+              const value = event.target.value;
+              // Buit, avui o una data fora de rang (escrita a mà malgrat `min`/`max`) tornen a
+              // avui: l'API la rebutjaria amb 422 i el reintent no se'n sortiria.
+              onAsOf(value && today && value >= MIN_CUTOFF && value < today ? value : "");
+            }}
           />
         </label>
         {historical && (
@@ -278,8 +297,10 @@ function SummaryView({ summary, aids, today, asOf, onAsOf }: {
       )}
 
       <div className="costs-hero">
-        <p className="costs-hero-label">Cost ocult en espera ara</p>
-        <p className="costs-hero-value">{formatCents(summary.waiting.current_net_cents)}</p>
+        <p className="costs-hero-label">
+          {historical ? `Cost ocult en espera a ${formatDate(summary.as_of)}` : "Cost ocult en espera ara"}
+        </p>
+        <p className="costs-hero-value" data-testid="costs-waiting-current">{formatCents(summary.waiting.current_net_cents)}</p>
         <p className="costs-note">
           De {formatCents(summary.waiting.gross_cents)} pagats mentre esperes ajudes. Cada despesa compta una sola vegada, encara que
           esperi més d’una ajuda.
@@ -290,7 +311,7 @@ function SummaryView({ summary, aids, today, asOf, onAsOf }: {
         <Card label="Cost històric fins al tall de cada espera" value={summary.waiting.historical_net_cents} />
         <Card label="Despesa pagada total" value={summary.gross_cents} />
         <Card label="Reemborsat" value={summary.reimbursements_cents} />
-        <Card label="Cost net total" value={summary.net_cents} />
+        <Card label="Cost net total" value={summary.net_cents} testId="costs-net-total" />
         <Card label="Ajudes cobrades sense despesa assignada" value={summary.unallocated_aid_cents} />
       </dl>
 
@@ -336,11 +357,11 @@ function SummaryView({ summary, aids, today, asOf, onAsOf }: {
   );
 }
 
-function Card({ label, value }: { label: string; value: number }) {
+function Card({ label, value, testId }: { label: string; value: number; testId?: string }) {
   return (
     <div className="costs-card">
       <dt>{label}</dt>
-      <dd>{formatCents(value)}</dd>
+      <dd data-testid={testId}>{formatCents(value)}</dd>
     </div>
   );
 }

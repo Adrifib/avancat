@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, StrictBool
 
-from backend.core import db, require_health, require_user
+from backend.core import db, require_health
 
 from . import service
 from .weather import resolve_weather
