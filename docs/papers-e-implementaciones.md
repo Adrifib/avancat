@@ -1,6 +1,6 @@
 # Demà, millor
 
-Bibliografía de partida para el reto del Hospital del Mar. La demo propuesta combina un pronóstico personal de fatiga para el día siguiente y un diario de gastos y cuidados asociados a la esclerosis múltiple. [Enunciado oficial](https://www.fib.upc.edu/ca/la-marato)
+Bibliografía de partida para el reto del Hospital del Mar. La demo propone una app web móvil instalable (PWA) con pronóstico personal de fatiga y diario de gastos y cuidados asociados a la esclerosis múltiple. [Enunciado oficial](https://www.fib.upc.edu/ca/la-marato)
 
 La [guía de evidencia de Demà, millor](dema-millor-guia-evidencia.md) amplía el diseño accesible, los incentivos, la meteorología, la evaluación del pronóstico, los costes y la privacidad.
 
@@ -14,7 +14,7 @@ La [guía de evidencia de Demà, millor](dema-millor-guia-evidencia.md) amplía 
 ## Actividad e interferencia en la vida diaria
 
 1. **Kratz et al. (2019).** Estudian asociaciones temporales entre actividad y síntomas dentro de una misma persona. La relación entre actividad y fatiga varía según la hora. Podemos usar la actividad de las últimas horas, su diferencia respecto a lo habitual para esa persona y la hora del día. En el visor se mostrarían asociaciones observadas en ese historial. [Daily Temporal Associations Between Physical Activity and Symptoms in Multiple Sclerosis](https://academic.oup.com/abm/article/53/1/98/4985545)
-2. **Sharma et al. (2025).** Estudian por separado la intensidad de la fatiga y su interferencia con la vida diaria. Podemos recoger ambas con dos preguntas y mostrar su evolución semanal. El conjunto abierto de Gashi permite empezar con intensidad mediante `fatigueVAS.csv`. Para evaluar un pronóstico de interferencia hace falta recoger esa segunda variable. [Determining minimal clinically important differences in ecological momentary assessment measures of fatigue](https://doi.org/10.1007/s11136-025-03948-5) · [Datos en Zenodo](https://zenodo.org/records/10497826)
+2. **Sharma et al. (2025).** Estudian por separado la intensidad de la fatiga y su interferencia con la vida diaria. Podemos recoger ambas con dos preguntas y mostrar su evolución semanal. El conjunto abierto de Gashi sirve como referencia de intensidad con `fatigueVAS.csv`, en la escala de origen. Para evaluar un pronóstico de interferencia hace falta recoger esa segunda variable. [Determining minimal clinically important differences in ecological momentary assessment measures of fatigue](https://doi.org/10.1007/s11136-025-03948-5) · [Datos en Zenodo](https://zenodo.org/records/10497826)
 
 ## Métodos para evaluar el pronóstico
 
@@ -24,6 +24,6 @@ La [guía de evidencia de Demà, millor](dema-millor-guia-evidencia.md) amplía 
 
 ## Implementación y prueba
 
-**Primera versión.** Después del registro diario, predecir la intensidad a una hora o franja fija del día siguiente. Comparar con el último registro en esa franja y con la media móvil personal. Entrenar con días anteriores y evaluar en días posteriores. Para medir si funciona en personas nuevas, reservar también participantes completos. Mostrar error absoluto medio y número de días evaluables.
+**Primera versión.** Pronosticar intensidad de fatiga para la franja de 16:00 a 20:00 del día siguiente. Comparar con el último registro en esa franja y con la media móvil personal. Entrenar con días anteriores y evaluar en días posteriores. Para medir si funciona en personas nuevas, reservar también participantes completos. Mostrar error absoluto medio y número de días evaluables. Probar el modelo con y sin pronósticos de Open-Meteo sobre los mismos perfiles sintéticos.
 
 **Combinación ampliada.** Kratz y Powell orientan qué medir y cuándo. Moebus aporta un modelo interpretable, Ben Taieb y Hyndman un modelo para comparar y Xu y Xie un método para cuantificar incertidumbre. Como módulo de producto, el diario de costes puede mostrar gastos y horas de cuidado junto a las fechas de solicitud y resolución de ayuda.
