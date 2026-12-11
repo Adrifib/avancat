@@ -1,5 +1,5 @@
 import { api } from "../api";
-import { formatDateTime, formatNumber, formatSigned, formatTime } from "../format";
+import { formatDate, formatDateTime, formatNumber, formatSigned, formatTime } from "../format";
 import type { Daily, Forecast, Weather } from "../types";
 import { Button, Card, ErrorState, Loading } from "../ui";
 import { useLoad } from "../ui/useLoad";
@@ -53,7 +53,7 @@ export default function Today({ today, onCheckin, onEpisodes, onDiary, entryToda
     <div className="screen">
       <header className="screen-head">
         <h1>Avui</h1>
-        <p className="muted">{today}</p>
+        <p className="muted">{formatDate(today)}</p>
       </header>
 
       <Card className="cta">
