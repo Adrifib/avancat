@@ -1,0 +1,405 @@
+"""Persistencia, ventanas, emisión, etiquetas y ajuste personal.
+
+Reglas:
+* Una ventana es [start_at, end_at) de 24 h exactas y empieza en la primera emisión con
+  datos suficientes posterior al cierre de la anterior: nunca se solapan.
+* La ventana conserva el vector de características de su primera emisión. Emisiones
+  posteriores dentro de la ventana generan revisiones (nuevas filas de predicción) si
+  cambian datos, modelo o clima; si nada cambia se devuelve la última revisión.
+* Solo se entrena con etiquetas explícitas guardadas tras el cierre. Repetir la misma
+  etiqueta no cambia nada; corregirla o retirarla (null) recalcula el ajuste personal
+  desde cero de forma determinista. La revisión del modelo es un hash del conjunto de
+  etiquetas, así que volver a un estado anterior reproduce su revisión.
+* Ningún módulo hace commit: la transacción pertenece a ``backend.core.db``.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import uuid
+from datetime import timedelta
+
+from fastapi import HTTPException
+
+from .features import LABELS, build_features, number
+from .model import MIN_PERSONAL_LABELS, MODEL_VERSION, logit_offset, personal_fit, predict, prior_weights
+from .timeutil import iso, to_utc
+from .weather import normalize_weather, resolve_weather
+
+DISCLAIMER = "Estimació experimental — model simulat, no validat clínicament"
+WINDOW = timedelta(hours=24)
+PENDING_HORIZON = timedelta(days=14)
+FACTOR_LIMIT = 3
+FACTOR_MIN = 0.05
+
+SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS forecast_windows (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        start_at TEXT NOT NULL,
+        end_at TEXT NOT NULL,
+        features TEXT NOT NULL,
+        model_version TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE (user_id, start_at)
+    )""",
+    "CREATE INDEX IF NOT EXISTS forecast_windows_user ON forecast_windows (user_id, start_at)",
+    """CREATE TABLE IF NOT EXISTS forecast_predictions (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        window_id TEXT NOT NULL REFERENCES forecast_windows(id) ON DELETE CASCADE,
+        generated_at TEXT NOT NULL,
+        model_revision TEXT NOT NULL,
+        fingerprint TEXT NOT NULL,
+        payload TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS forecast_predictions_user ON forecast_predictions (user_id, generated_at)",
+    "CREATE INDEX IF NOT EXISTS forecast_predictions_window ON forecast_predictions (window_id, generated_at)",
+    """CREATE TABLE IF NOT EXISTS forecast_outcomes (
+        window_id TEXT PRIMARY KEY REFERENCES forecast_windows(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        worsening INTEGER CHECK (worsening IN (0, 1)),
+        updated_at TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS forecast_outcomes_user ON forecast_outcomes (user_id)",
+    """CREATE TABLE IF NOT EXISTS forecast_models (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        version TEXT NOT NULL,
+        revision TEXT NOT NULL,
+        label_count INTEGER NOT NULL,
+        weights TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS forecast_weather_cache (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        latitude REAL NOT NULL,
+        longitude REAL NOT NULL,
+        fetched_at TEXT NOT NULL,
+        payload TEXT NOT NULL
+    )""",
+)
+
+
+def schema(conn) -> None:
+    for statement in SCHEMA:
+        conn.execute(statement)
+
+
+# --- Acceso a datos del núcleo (sustituible en pruebas) ----------------------------------
+
+def _read_days(conn, user_id):
+    from backend.core import read_days
+
+    data = read_days(conn, user_id)
+    if isinstance(data, dict):
+        data = data.get("entries", [])
+    return list(data or [])
+
+
+def _read_episodes(conn, user_id):
+    from backend.core import read_episodes
+
+    return list(read_episodes(conn, user_id) or [])
+
+
+# --- Utilidades --------------------------------------------------------------------------
+
+def _canonical(value) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def _digest(value) -> str:
+    return hashlib.sha256(_canonical(value).encode("utf-8")).hexdigest()[:16]
+
+
+def _profile(user) -> dict:
+    profile = user.get("profile")
+    return profile if isinstance(profile, dict) else {}
+
+
+def _as_of(value):
+    return to_utc(value).replace(microsecond=0)
+
+
+def _window(row) -> dict:
+    return {"id": row[0], "start_at": row[1], "end_at": row[2]}
+
+
+def _outcome(row, worsening, updated_at) -> dict:
+    return {"id": row[0], "start_at": row[1], "end_at": row[2], "worsening": worsening, "updated_at": updated_at}
+
+
+# --- Modelo personal persistente ---------------------------------------------------------
+
+def _labelled(conn, user_id):
+    return conn.execute(
+        "SELECT w.id, w.features, o.worsening FROM forecast_outcomes o "
+        "JOIN forecast_windows w ON w.id = o.window_id "
+        "WHERE o.user_id = ? AND w.user_id = ? AND o.worsening IS NOT NULL "
+        "ORDER BY w.start_at, w.id",
+        (user_id, user_id),
+    ).fetchall()
+
+
+def ensure_model(conn, user, as_of) -> dict:
+    """Carga el ajuste personal persistido o lo recalcula si cambió el conjunto de etiquetas."""
+    user_id = user["id"]
+    profile = _profile(user)
+    rows = _labelled(conn, user_id)
+    labels = [[row[0], bool(row[2])] for row in rows]
+    revision = _digest([MODEL_VERSION, logit_offset(profile), labels])
+    stored = conn.execute(
+        "SELECT version, revision, weights FROM forecast_models WHERE user_id = ?", (user_id,),
+    ).fetchone()
+    weights = None
+    if stored is not None and stored[0] == MODEL_VERSION and stored[1] == revision:
+        try:
+            weights = json.loads(stored[2])
+        except (TypeError, ValueError):
+            weights = None
+    if weights is None:
+        samples = [(json.loads(row[1]), bool(row[2])) for row in rows]
+        weights = personal_fit(samples, prior_weights(profile))
+        conn.execute(
+            "INSERT INTO forecast_models (user_id, version, revision, label_count, weights, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET version = excluded.version, "
+            "revision = excluded.revision, label_count = excluded.label_count, "
+            "weights = excluded.weights, updated_at = excluded.updated_at",
+            (user_id, MODEL_VERSION, revision, len(labels), json.dumps(weights), iso(as_of)),
+        )
+    return {"version": MODEL_VERSION, "revision": revision, "label_count": len(labels), "weights": weights}
+
+
+# --- Emisión -----------------------------------------------------------------------------
+
+def _build_prediction(prediction_id, window, as_of, model, features, meta, weather) -> dict:
+    label_count = model["label_count"]
+    if not meta["sufficient"]:
+        level = "insufficient"
+    elif label_count >= MIN_PERSONAL_LABELS:
+        level = "personal"
+    else:
+        level = "preliminary"
+    score, factors = None, []
+    if meta["sufficient"]:
+        probability, contributions = predict(model["weights"], features)
+        score = max(0, min(100, int(round(probability * 100))))
+        ranked = sorted(
+            ((name, value) for name, value in contributions.items() if abs(value) >= FACTOR_MIN),
+            key=lambda item: (-abs(item[1]), item[0]),
+        )
+        factors = [{"id": name, "label": LABELS[name], "contribution": round(value, 2)}
+                   for name, value in ranked[:FACTOR_LIMIT]]
+    return {
+        "id": prediction_id,
+        "target_window": window,
+        "generated_at": iso(as_of),
+        "score": score,
+        "model_version": MODEL_VERSION,
+        "model_source": "personal_adjusted" if label_count > 0 else "synthetic_population",
+        "data_sufficiency": {"level": level, "coverage": meta["coverage"], "label_count": label_count},
+        "factors": factors,
+        "missing_inputs": list(meta["missing_inputs"]),
+        "disclaimer": DISCLAIMER,
+        "weather": weather,
+    }
+
+
+def _window_for(conn, user_id, as_of, features):
+    stamp = iso(as_of)
+    row = conn.execute(
+        "SELECT id, start_at, end_at FROM forecast_windows WHERE user_id = ? AND start_at <= ? AND end_at > ? "
+        "ORDER BY start_at DESC LIMIT 1",
+        (user_id, stamp, stamp),
+    ).fetchone()
+    if row is not None:
+        return _window(row)
+    if conn.execute("SELECT 1 FROM forecast_windows WHERE user_id = ? AND start_at > ? LIMIT 1",
+                    (user_id, stamp)).fetchone():
+        return None  # emisión anterior a una ventana existente: no se crea un solapamiento
+    end = iso(as_of + WINDOW)
+    window_id = str(uuid.uuid4())
+    conn.execute(
+        "INSERT OR IGNORE INTO forecast_windows (id, user_id, start_at, end_at, features, model_version, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (window_id, user_id, stamp, end, _canonical(features), MODEL_VERSION, stamp),
+    )
+    rows = conn.execute(
+        "SELECT id, start_at, end_at FROM forecast_windows WHERE user_id = ? AND start_at < ? AND end_at > ? "
+        "ORDER BY start_at, id",
+        (user_id, end, stamp),
+    ).fetchall()
+    winner = rows[0]
+    if winner[0] != window_id:
+        # Otra petición creó antes una ventana que se solaparía: se conserva la primera.
+        conn.execute("DELETE FROM forecast_windows WHERE id = ? AND user_id = ?", (window_id, user_id))
+        if not (winner[1] <= stamp < winner[2]):
+            return None
+    return _window(winner)
+
+
+def issue(conn, user, as_of, weather=None) -> dict:
+    """Emite (o revisa) la predicción para ``as_of``. Sin llamadas de red."""
+    as_of = _as_of(as_of)
+    user_id = user["id"]
+    profile = _profile(user)
+    if weather is None:
+        weather = resolve_weather(conn, user, as_of, allow_network=False)
+    else:
+        weather = normalize_weather(weather)
+    features, meta = build_features(_read_days(conn, user_id), profile, weather, as_of)
+    model = ensure_model(conn, user, as_of)
+    if not meta["sufficient"]:
+        return _build_prediction(None, None, as_of, model, features, meta, weather)
+    window = _window_for(conn, user_id, as_of, features)
+    if window is None:
+        return _build_prediction(None, None, as_of, model, features, meta, weather)
+    fingerprint = _digest([features, model["revision"], weather])
+    last = conn.execute(
+        "SELECT fingerprint, payload FROM forecast_predictions WHERE window_id = ? AND user_id = ? "
+        "ORDER BY generated_at DESC, rowid DESC LIMIT 1",
+        (window["id"], user_id),
+    ).fetchone()
+    if last is not None and last[0] == fingerprint:
+        return json.loads(last[1])
+    prediction_id = str(uuid.uuid4())
+    prediction = _build_prediction(prediction_id, window, as_of, model, features, meta, weather)
+    conn.execute(
+        "INSERT INTO forecast_predictions (id, user_id, window_id, generated_at, model_revision, fingerprint, payload) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (prediction_id, user_id, window["id"], prediction["generated_at"], model["revision"], fingerprint,
+         _canonical(prediction)),
+    )
+    return prediction
+
+
+# --- Etiquetas ---------------------------------------------------------------------------
+
+def save_outcome(conn, user, window_id, worsening, as_of) -> dict:
+    """Guarda ``worsening`` (True/False) o lo retira (None) para una ventana cerrada propia."""
+    if worsening is not None and not isinstance(worsening, bool):
+        raise HTTPException(422, "Cal indicar sí, no o retirar la resposta.")
+    as_of = _as_of(as_of)
+    user_id = user["id"]
+    row = conn.execute(
+        "SELECT id, start_at, end_at FROM forecast_windows WHERE id = ? AND user_id = ?",
+        (str(window_id), user_id),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(404, "No s'ha trobat la finestra de predicció.")
+    if as_of < to_utc(row[2]):
+        raise HTTPException(409, "La finestra encara no s'ha tancat. Podràs confirmar-la quan acabi.")
+    existing = conn.execute(
+        "SELECT worsening, updated_at FROM forecast_outcomes WHERE window_id = ? AND user_id = ?",
+        (row[0], user_id),
+    ).fetchone()
+    current = None if existing is None or existing[0] is None else bool(existing[0])
+    if existing is not None and current == worsening:
+        return _outcome(row, current, existing[1])
+    if existing is None and worsening is None:
+        return _outcome(row, None, iso(as_of))
+    stamp = iso(as_of)
+    conn.execute(
+        "INSERT INTO forecast_outcomes (window_id, user_id, worsening, updated_at) VALUES (?, ?, ?, ?) "
+        "ON CONFLICT(window_id) DO UPDATE SET worsening = excluded.worsening, updated_at = excluded.updated_at",
+        (row[0], user_id, None if worsening is None else int(worsening), stamp),
+    )
+    ensure_model(conn, user, as_of)
+    return _outcome(row, worsening, stamp)
+
+
+# --- Estado completo ---------------------------------------------------------------------
+
+def _qualifying_episodes(conn, user_id, as_of):
+    episodes = []
+    for episode in _read_episodes(conn, user_id):
+        if not isinstance(episode, dict):
+            continue
+        intensity = number(episode.get("intensity")) or 0.0
+        impact = number(episode.get("impact")) or 0.0
+        if intensity < 2 and impact < 2:
+            continue
+        try:
+            start = to_utc(episode["start_at"])
+            end = to_utc(episode["end_at"]) if episode.get("end_at") else as_of
+        except (KeyError, TypeError, ValueError):
+            continue
+        if end <= start:
+            end = start + timedelta(seconds=1)
+        episodes.append((start, end))
+    return episodes
+
+
+def forecast_state(conn, user, as_of, weather=None) -> dict:
+    as_of = _as_of(as_of)
+    user_id = user["id"]
+    current = issue(conn, user, as_of, weather)
+    model = ensure_model(conn, user, as_of)
+    stamp = iso(as_of)
+    rows = conn.execute(
+        "SELECT w.id, w.start_at, w.end_at FROM forecast_windows w "
+        "LEFT JOIN forecast_outcomes o ON o.window_id = w.id "
+        "WHERE w.user_id = ? AND w.end_at <= ? AND w.end_at >= ? "
+        "AND (o.window_id IS NULL OR o.worsening IS NULL) ORDER BY w.start_at, w.id",
+        (user_id, stamp, iso(as_of - PENDING_HORIZON)),
+    ).fetchall()
+    episodes = _qualifying_episodes(conn, user_id, as_of) if rows else []
+    pending = []
+    for row in rows:
+        start, end = to_utc(row[1]), to_utc(row[2])
+        suggested = any(ep_start < end and ep_end > start for ep_start, ep_end in episodes)
+        pending.append({**_window(row), "episode_suggested": suggested})
+    outcomes = [
+        _outcome(row, bool(row[3]), row[4])
+        for row in conn.execute(
+            "SELECT w.id, w.start_at, w.end_at, o.worsening, o.updated_at FROM forecast_outcomes o "
+            "JOIN forecast_windows w ON w.id = o.window_id "
+            "WHERE o.user_id = ? AND w.user_id = ? AND o.worsening IS NOT NULL "
+            "ORDER BY w.start_at DESC, w.id",
+            (user_id, user_id),
+        ).fetchall()
+    ]
+    return {
+        "current": current,
+        "pending": pending,
+        "outcomes": outcomes,
+        "model": {"label_count": model["label_count"], "version": model["version"], "revision": model["revision"]},
+    }
+
+
+def export_data(conn, user_id) -> dict:
+    windows = [
+        {"id": r[0], "start_at": r[1], "end_at": r[2], "features": json.loads(r[3]), "model_version": r[4]}
+        for r in conn.execute(
+            "SELECT id, start_at, end_at, features, model_version FROM forecast_windows WHERE user_id = ? "
+            "ORDER BY start_at", (user_id,)).fetchall()
+    ]
+    predictions = [
+        json.loads(r[0]) for r in conn.execute(
+            "SELECT payload FROM forecast_predictions WHERE user_id = ? ORDER BY generated_at, rowid",
+            (user_id,)).fetchall()
+    ]
+    outcomes = [
+        {"id": r[0], "worsening": None if r[1] is None else bool(r[1]), "updated_at": r[2]}
+        for r in conn.execute(
+            "SELECT window_id, worsening, updated_at FROM forecast_outcomes WHERE user_id = ? ORDER BY window_id",
+            (user_id,)).fetchall()
+    ]
+    model = conn.execute(
+        "SELECT version, revision, label_count, weights, updated_at FROM forecast_models WHERE user_id = ?",
+        (user_id,)).fetchone()
+    cache = conn.execute(
+        "SELECT latitude, longitude, fetched_at FROM forecast_weather_cache WHERE user_id = ?", (user_id,),
+    ).fetchone()
+    return {
+        "windows": windows,
+        "predictions": predictions,
+        "outcomes": outcomes,
+        "model": None if model is None else {
+            "version": model[0], "revision": model[1], "label_count": model[2],
+            "weights": json.loads(model[3]), "updated_at": model[4],
+        },
+        "weather_cache": None if cache is None else {
+            "latitude": cache[0], "longitude": cache[1], "fetched_at": cache[2],
+        },
+    }
