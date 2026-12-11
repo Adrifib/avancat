@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from datetime import date
 
 from .features import FEATURES, vector
@@ -171,7 +172,14 @@ def main(argv=None) -> int:
     parser.add_argument("--json", action="store_true", help="Imprimeix el resultat en JSON")
     args = parser.parse_args(argv)
     result = run_evaluation(seed=args.seed)
-    print(json.dumps(result, ensure_ascii=False, indent=2) if args.json else format_report(result))
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
+    # Consolas con CP1252 no codifica «→»: se sustituye en lugar de abortar (solo en el informe de texto).
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure is not None:
+        reconfigure(errors="replace")
+    print(format_report(result))
     return 0
 
 

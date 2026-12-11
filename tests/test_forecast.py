@@ -1,6 +1,8 @@
+import io
 import json
 import os
 import sqlite3
+import sys
 import tempfile
 import unittest
 from datetime import date, datetime, timedelta, timezone
@@ -394,6 +396,74 @@ class EvaluationTests(unittest.TestCase):
         self.assertIn("sintètic", report)
         self.assertIn("AUROC", report)
         json.dumps(result)
+
+    def test_default_output_survives_cp1252(self):
+        raw = io.BytesIO()
+        stream = io.TextIOWrapper(raw, encoding="cp1252", errors="strict", newline="")
+        with mock.patch.object(sys, "stdout", stream):
+            self.assertEqual(evaluate.main([]), 0)
+            stream.flush()
+        text = raw.getvalue().decode("cp1252")
+        self.assertIn("AUROC", text)
+        self.assertIn("personal", text)
+
+
+class WeatherRouteTests(unittest.TestCase):
+    PROFILE = {
+        "complete": True, "timezone": "Europe/Madrid",
+        "location": {"mode": "city", "city": "Barcelona"},
+    }
+
+    def setUp(self):
+        from fastapi.testclient import TestClient
+
+        from backend.app import create_app
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.client = self.enterContext(TestClient(create_app(Path(directory.name) / "dema.db")))
+        # Sin red ni modos de entorno heredados: solo cuentas reales con consentimiento y ubicación.
+        self.enterContext(mock.patch.dict(os.environ, {"DEMA_WEATHER_MODE": "live"}))
+        self.enterContext(mock.patch.object(weather, "http_get_json", side_effect=AssertionError("sense xarxa")))
+        self.call("POST", "/auth/register", json={
+            "alias": "DEMO-WCAST01", "password": "prova segura", "name": "Prova"})
+
+    def call(self, method, route, status=200, **options):
+        response = self.client.request(method, "/api/v1" + route, **options)
+        self.assertEqual(response.status_code, status, response.text)
+        return response.json() if response.content else None
+
+    def consent(self, health=True, weather_on=False):
+        return self.call("PUT", "/consents", json={"health": health, "weather": weather_on, "research": False})
+
+    def test_weather_requires_session_and_health_and_403_after_revocation(self):
+        from fastapi.testclient import TestClient
+
+        anonymous = self.enterContext(TestClient(self.client.app))
+        self.assertEqual(anonymous.get("/api/v1/weather").status_code, 401)
+        self.call("GET", "/weather", 403)  # registro sin consentimiento de salud
+        self.consent()
+        self.assertEqual(self.call("GET", "/weather")["source"], "missing")
+        self.consent(health=False)
+        self.call("GET", "/weather", 403)
+        self.call("GET", "/predictions", 403)
+
+    def test_weather_disabled_gives_missing_without_network(self):
+        self.consent(weather_on=True)
+        self.call("PUT", "/profile", json=self.PROFILE)
+        self.consent(weather_on=False)  # revocar clima borra la ubicación y la caché
+        result = self.call("GET", "/weather")
+        self.assertEqual(result["source"], "missing")
+        self.assertIsNone(result["provider"])
+        self.assertIsNone(result["temperature_c"])
+
+    def test_health_active_without_location_gives_missing_with_weather_consent(self):
+        self.consent(weather_on=True)
+        self.assertIsNone(self.call("GET", "/auth/session")["profile"].get("location"))
+        result = self.call("GET", "/weather")
+        self.assertEqual(result["source"], "missing")
+        self.assertIsNone(result["valid_from"])
+        self.call("GET", "/predictions")  # sigue respondiendo con salud activa
 
 
 class HttpFlowTests(unittest.TestCase):

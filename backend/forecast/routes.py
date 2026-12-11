@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, StrictBool
 
-from backend.core import db, require_health, require_user
+from backend.core import db, require_health
 
 from . import service
 from .weather import resolve_weather
@@ -32,7 +32,7 @@ def get_predictions(conn=Depends(db), user=Depends(require_health)):
 
 
 @router.get("/weather")
-def get_weather(conn=Depends(db), user=Depends(require_user)):
+def get_weather(conn=Depends(db), user=Depends(require_health)):
     return resolve_weather(conn, user, utc_now())
 
 
