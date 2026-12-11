@@ -1,0 +1,204 @@
+/* Mòdul Cost ocult. Totes les classes porten el prefix `costs-`. */
+
+.costs {
+  --costs-ink: #1b2430;
+  --costs-muted: #4a5563;
+  --costs-line: #c9d1db;
+  --costs-surface: #ffffff;
+  --costs-soft: #f2f5f8;
+  --costs-accent: #0b5d6b;
+  --costs-accent-ink: #ffffff;
+  --costs-danger: #a3231f;
+  --costs-focus: #f0b400;
+  display: grid;
+  gap: 1rem;
+  padding: 1rem;
+  color: var(--costs-ink);
+  max-width: 40rem;
+  margin: 0 auto;
+}
+
+.costs p { margin: 0; }
+
+/* 390 px: els fills de grid tenen `min-width: auto` i un <select> amb opcions
+   llargues (descripció · import · data) pot eixamplar la pàgina. */
+.costs, .costs > *, .costs-summary > *, .costs-form > *, .costs-field, .costs-item { min-width: 0; }
+.costs-field select { max-width: 100%; text-overflow: ellipsis; }
+.costs-item-title, .costs-item-line, .costs-aid-title, .costs-check span { overflow-wrap: anywhere; }
+
+.costs-header { display: grid; gap: 0.35rem; }
+.costs-title { margin: 0; font-size: 1.5rem; line-height: 1.2; }
+.costs-intro, .costs-note, .costs-empty { color: var(--costs-muted); font-size: 0.95rem; line-height: 1.4; }
+.costs-subtitle { margin: 0; font-size: 1.1rem; }
+.costs-status:empty { display: none; }
+.costs-status { color: var(--costs-muted); }
+
+.costs-alert {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border: 2px solid var(--costs-danger);
+  border-radius: 0.5rem;
+  background: #fdeceb;
+  color: #5c1210;
+}
+
+.costs-summary { display: grid; gap: 1rem; }
+
+.costs-cutoff { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: end; }
+.costs-cutoff .costs-field { flex: 1 1 12rem; }
+
+.costs-hero {
+  display: grid;
+  gap: 0.25rem;
+  padding: 1rem;
+  border-radius: 0.75rem;
+  background: var(--costs-accent);
+  color: var(--costs-accent-ink);
+}
+.costs-hero .costs-note { color: #e3f2f4; }
+.costs-hero-label { font-weight: 600; }
+.costs-hero-value { font-size: 2rem; font-weight: 700; line-height: 1.1; }
+
+.costs-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+  gap: 0.5rem;
+  margin: 0;
+}
+.costs-card {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.75rem;
+  border: 1px solid var(--costs-line);
+  border-radius: 0.5rem;
+  background: var(--costs-surface);
+}
+.costs-card dt { font-size: 0.85rem; color: var(--costs-muted); }
+.costs-card dd { margin: 0; font-size: 1.15rem; font-weight: 700; }
+
+.costs-breakdowns { display: grid; gap: 1rem; }
+@media (min-width: 36rem) { .costs-breakdowns { grid-template-columns: 1fr 1fr; } }
+.costs-breakdown { display: grid; gap: 0.5rem; }
+.costs-bars, .costs-list, .costs-aids { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
+.costs-bar {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.25rem 0.5rem;
+  font-size: 0.95rem;
+}
+.costs-bar-value { font-weight: 600; }
+.costs-bar-track {
+  grid-column: 1 / -1;
+  height: 0.5rem;
+  border-radius: 0.25rem;
+  background: var(--costs-soft);
+  overflow: hidden;
+}
+.costs-bar-fill { display: block; height: 100%; background: var(--costs-accent); }
+
+.costs-aid, .costs-item, .costs-form {
+  padding: 0.75rem;
+  border: 1px solid var(--costs-line);
+  border-radius: 0.5rem;
+  background: var(--costs-surface);
+}
+.costs-aid { display: grid; gap: 0.5rem; }
+.costs-aid-title { font-weight: 700; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.costs-badge {
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 0.1rem 0.5rem;
+  border-radius: 1rem;
+  background: var(--costs-soft);
+  border: 1px solid var(--costs-line);
+}
+.costs-aid-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.25rem 0.75rem;
+  margin: 0;
+  font-size: 0.95rem;
+}
+.costs-aid-grid dt { color: var(--costs-muted); }
+.costs-aid-grid dd { margin: 0; text-align: right; font-weight: 600; }
+
+.costs-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border-radius: 0.75rem;
+  background: var(--costs-soft);
+}
+.costs-tab {
+  min-height: 44px;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--costs-ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.costs-tab[aria-pressed="true"] { background: var(--costs-surface); box-shadow: 0 0 0 2px var(--costs-accent); }
+
+.costs-records { display: grid; gap: 0.75rem; }
+.costs-records-head { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; justify-content: space-between; }
+
+.costs-item { display: grid; gap: 0.25rem; }
+.costs-item-muted { background: var(--costs-soft); }
+.costs-item-main { display: flex; gap: 0.5rem; justify-content: space-between; align-items: baseline; }
+.costs-item-title { font-weight: 700; }
+.costs-item-amount { font-weight: 700; white-space: nowrap; }
+.costs-item-line { color: var(--costs-muted); font-size: 0.9rem; }
+
+.costs-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
+
+.costs-button {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0.5rem 1rem;
+  border: 2px solid var(--costs-accent);
+  border-radius: 0.5rem;
+  background: var(--costs-accent);
+  color: var(--costs-accent-ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.costs-button-secondary { background: var(--costs-surface); color: var(--costs-accent); }
+.costs-button-danger { background: var(--costs-danger); border-color: var(--costs-danger); color: #ffffff; }
+.costs-button:disabled { opacity: 0.6; cursor: progress; }
+
+.costs-form { display: grid; gap: 0.75rem; }
+.costs-form-title { font-weight: 700; font-size: 1.05rem; }
+.costs-field { display: grid; gap: 0.25rem; font-weight: 600; }
+.costs-field input, .costs-field select {
+  min-height: 44px;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #6b7684;
+  border-radius: 0.5rem;
+  background: var(--costs-surface);
+  color: var(--costs-ink);
+  font: inherit;
+  font-weight: 400;
+  width: 100%;
+  box-sizing: border-box;
+}
+.costs-fieldset {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0.5rem 0.75rem 0.75rem;
+  border: 1px solid var(--costs-line);
+  border-radius: 0.5rem;
+}
+.costs-fieldset legend { font-weight: 600; padding: 0 0.25rem; }
+.costs-check { display: flex; gap: 0.75rem; align-items: center; min-height: 44px; cursor: pointer; }
+.costs-check input { width: 1.5rem; height: 1.5rem; flex: none; }
+
+.costs :focus-visible {
+  outline: 3px solid var(--costs-focus);
+  outline-offset: 2px;
+}
