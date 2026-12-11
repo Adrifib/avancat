@@ -3,3 +3,15 @@ __pycache__/
 .venv/
 .env
 orchestrator-runs/
+.deps/
+.wheels/
+.browser-test/
+.cache/
+data/
+*.db
+*.db-*
+*.sqlite*
+node_modules/
+dist/
+playwright-report/
+test-results/
