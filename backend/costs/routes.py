@@ -9,7 +9,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any, Optional
 
-from fastapi import APIRouter, Body, Depends, Response
+from fastapi import APIRouter, Body, Depends, Header, Response
 
 from backend.core import db, require_health
 
@@ -81,9 +81,12 @@ def list_payments(user: dict = Depends(require_health), conn: sqlite3.Connection
 
 
 @router.post("/payments")
-def create_payment(payload: Any = Body(None), user: dict = Depends(require_health),
-                   conn: sqlite3.Connection = Depends(db)):
-    return model.create_payment(conn, user["id"], payload, model.user_today(user))
+def create_payment(payload: Any = Body(None),
+                   idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
+                   user: dict = Depends(require_health), conn: sqlite3.Connection = Depends(db)):
+    # Capçalera opcional: sense ella l'alta es comporta com abans.
+    return model.create_payment(conn, user["id"], payload, model.user_today(user),
+                                idempotency_key=idempotency_key)
 
 
 @router.put("/payments/{item_id}")

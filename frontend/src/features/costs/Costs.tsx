@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { api } from "../../api";
 import { centsToInput, formatCents, formatDate, formatDays, formatMonth, parseEuros } from "./money";
@@ -21,8 +21,22 @@ function message(error: unknown): string {
   return error instanceof Error && error.message ? error.message : "No s’ha pogut completar l’acció.";
 }
 
-function send<T>(path: string, method: string, body?: unknown): Promise<T> {
-  return api<T>(path, body === undefined ? { method } : { method, body: JSON.stringify(body) });
+function send<T>(path: string, method: string, body?: unknown, idempotencyKey?: string): Promise<T> {
+  const options: RequestInit = body === undefined ? { method } : { method, body: JSON.stringify(body) };
+  if (idempotencyKey) options.headers = { "Idempotency-Key": idempotencyKey };
+  return api<T>(path, options);
+}
+
+/** Clau opaca per a una alta lògica de cobrament (UUID v4, 36 caràcters ASCII). */
+function newIdempotencyKey(): string {
+  const cryptoApi = globalThis.crypto;
+  if (typeof cryptoApi?.randomUUID === "function") return cryptoApi.randomUUID();
+  const bytes = new Uint8Array(16);
+  cryptoApi.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 function aidName(aid: Aid | undefined): string {
@@ -67,9 +81,9 @@ export default function Costs() {
 
   useEffect(() => { void load(asOf); }, [load, asOf]);
 
-  const save = useCallback(async (kind: Tab, id: string | null, body: unknown) => {
+  const save = useCallback(async (kind: Tab, id: string | null, body: unknown, idempotencyKey?: string) => {
     const path = id ? `${PATHS[kind]}/${id}` : PATHS[kind];
-    await send(path, id ? "PUT" : "POST", body);
+    await send(path, id ? "PUT" : "POST", body, id ? undefined : idempotencyKey);
     setEditing(null);
     setNotice(id ? "Canvis desats." : "Registre afegit.");
     await load(asOf);
@@ -210,7 +224,7 @@ export default function Costs() {
               aids={aids}
               maxDate={maxDate}
               onCancel={() => setEditing(null)}
-              onSubmit={(body) => save("payments", id, body)}
+              onSubmit={(body, idempotencyKey) => save("payments", id, body, idempotencyKey)}
             />
           )}
           items={payments.map((row) => ({
@@ -439,19 +453,26 @@ function RecordList({ title, empty, addLabel, items, editing, onAdd, onEdit, onD
 function useSubmit<T>(onSubmit: (body: T) => Promise<void>) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // Guarda síncrona: dos «submit» seguits (doble clic, Intro) arriben abans que
+  // `busy` desactivi el botó; només el primer envia.
+  const inFlight = useRef(false);
   async function run(build: () => T | string) {
+    if (inFlight.current) return;
     setError("");
     const body = build();
     if (typeof body === "string") {
       setError(body);
       return;
     }
+    inFlight.current = true;
     setBusy(true);
     try {
       await onSubmit(body);
     } catch (err) {
       setError(message(err));
       setBusy(false);
+    } finally {
+      inFlight.current = false;
     }
   }
   return { busy, error, run };
@@ -599,13 +620,35 @@ function AidForm({ initial, maxDate, onCancel, onSubmit }: {
 
 function PaymentForm({ initial, expenses, aids, maxDate, onCancel, onSubmit }: {
   initial?: Payment; expenses: Expense[]; aids: Aid[]; maxDate?: string; onCancel: () => void;
-  onSubmit: (body: PaymentInput) => Promise<void>;
+  onSubmit: (body: PaymentInput, idempotencyKey?: string) => Promise<void>;
 }) {
   const [date, setDate] = useState(initial?.date ?? maxDate ?? "");
   const [amount, setAmount] = useState(centsToInput(initial?.amount_cents));
   const [expenseId, setExpenseId] = useState(initial?.expense_id ?? "");
   const [aidId, setAidId] = useState(initial?.aid_id ?? "");
-  const { busy, error, run } = useSubmit(onSubmit);
+  // Operació d'alta en curs: la clau es conserva si un envoi falla i es torna a
+  // enviar amb els mateixos quatre camps (el servidor retorna el cobrament
+  // original en lloc de duplicar-lo). Dades diferents = alta nova = clau nova.
+  // Es descarta en completar-la o cancel·lar-la. Les edicions (PUT) no en fan servir.
+  const operation = useRef<{ signature: string; key: string } | null>(null);
+  const { busy, error, run } = useSubmit<PaymentInput>(async (body) => {
+    if (initial) {
+      await onSubmit(body);
+      return;
+    }
+    const signature = JSON.stringify([body.date, body.amount_cents, body.expense_id, body.aid_id]);
+    let current = operation.current;
+    if (!current || current.signature !== signature) {
+      current = { signature, key: newIdempotencyKey() };
+      operation.current = current;
+    }
+    await onSubmit(body, current.key);
+    operation.current = null;
+  });
+  function cancel() {
+    operation.current = null;
+    onCancel();
+  }
   const paidExpenses = useMemo(() => expenses.filter((row) => row.status === "paid"), [expenses]);
   const approvedAids = useMemo(() => aids.filter((row) => row.status === "approved"), [aids]);
   const selectedExpense = paidExpenses.find((row) => row.id === expenseId);
@@ -626,7 +669,7 @@ function PaymentForm({ initial, expenses, aids, maxDate, onCancel, onSubmit }: {
   }
 
   return (
-    <FormShell title={initial ? "Edita el cobrament" : "Nou cobrament"} busy={busy} error={error} onCancel={onCancel} onSubmit={submit}>
+    <FormShell title={initial ? "Edita el cobrament" : "Nou cobrament"} busy={busy} error={error} onCancel={cancel} onSubmit={submit}>
       <p className="costs-note">Registra només diners rebuts realment. Pot ser parcial.</p>
       <label className="costs-field"><span>Import rebut (€)</span>
         <input inputMode="decimal" autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="100,00" required />

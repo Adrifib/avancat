@@ -23,6 +23,44 @@ Persistència: `cost_expenses`, `cost_aids`, `cost_expense_aids`, `cost_payments
 SQLite mateix impedeix vincles entre comptes. Les escriptures prenen `BEGIN IMMEDIATE` abans de
 validar (p. ex. la suma de cobraments) i no fan commit: el fa la dependència `db()` del nucli.
 
+## Extensió compatible: alta idempotent de cobraments
+
+`POST /payments` accepta la capçalera opcional **`Idempotency-Key`**: un token opac d'1 a 128
+caràcters ASCII visibles (`0x21–0x7E`), sense espais. Distingeix majúscules. Sense capçalera
+l'alta es comporta exactament com abans. El cos, la resposta `Payment`, `PUT` i `DELETE` no
+canvien.
+
+Model: `create_payment(conn, user_id, payload, today, *, idempotency_key=None) -> dict`.
+
+| Cas | Resultat |
+|---|---|
+| Clau amb format invàlid (buida, espais, > 128, no ASCII) | 422, missatge fix sense eco |
+| Clau nova | Valida i crea el cobrament; desa la clau a la mateixa transacció |
+| Mateixa clau i mateixa sol·licitud canònica | 200 amb el `Payment` **original**, sense crear-ne cap altre ni revalidar el saldo. També si després el cobrament s'ha editat o eliminat |
+| Mateixa clau amb una altra sol·licitud vàlida de format | 409 |
+| Mateixa clau en un altre compte | Independent: és una clau nova per a aquell compte |
+| Una altra clau amb les mateixes dades | Un segon cobrament real (legítim) |
+
+Ordre dins la transacció: (1) validar el format de la clau, (2) `BEGIN IMMEDIATE` amb el
+`lock()` existent, (3) calcular la sol·licitud canònica només amb validacions de format
+(`date`, `amount_cents`, `expense_id`, `aid_id`; identificadors en minúscules, buit = `null`,
+altres claus ignorades), (4) consultar `(user_id, clau)`, (5) si no hi és, aplicar les regles de
+negoci, inserir el cobrament i la clau. Un intent rebutjat (409/422 de negoci) no reserva la clau,
+perquè no s'insereix res i `db()` fa rollback.
+
+Persistència: taula nova `cost_payment_keys(user_id, idempotency_key, request, response,
+created_at)` amb clau primària `(user_id, idempotency_key)` i `user_id → users(id) ON DELETE
+CASCADE`. Es crea amb `CREATE TABLE IF NOT EXISTS` des de `schema(conn)`, per tant les bases
+prèvies la reben en arrencar sense migració. No té clau forana cap a `cost_payments`: la resposta
+original es conserva. No forma part de `export_data` (dades tècniques, no registres de l'usuari)
+i s'elimina en esborrar el compte.
+
+Frontend (`Costs.tsx`): cada alta lògica de cobrament genera una clau (`crypto.randomUUID`). Si
+l'enviament falla i es torna a enviar amb els mateixos quatre camps, es reutilitza la clau; si
+algun camp canvia, se'n genera una de nova. La clau es descarta en completar l'alta o en
+cancel·lar el formulari (també en desmuntar-lo). Les edicions no n'envien. Tots els formularis
+ignoren un segon `submit` mentre n'hi ha un en curs.
+
 ## Resum `GET /costs/summary[?as_of=YYYY-MM-DD]`
 
 `as_of` (data de referència) per defecte és el `today` local de la sessió; es pot fixar a una data
@@ -66,7 +104,7 @@ Dates relatives a `today`. No fa commit i és idempotent (no fa res si el compte
 
 | Registre | Data | Import | Vincles |
 |---|---|---|---|
-| Ajuda A, discapacitat, pendent | −75 | — | |
+| Ajuda A, discapacitat, pendent | −90 | — | |
 | Ajuda B, dependència, pendent | −50 | — | |
 | Ajuda C, prestació transport, aprovada (resolta −70) | −120 | previst 15.000 | |
 | Fisioteràpia (pagada) | −40 | **30.000** | A, B |
@@ -77,7 +115,9 @@ Dates relatives a `today`. No fa commit i és idempotent (no fa res si el compte
 
 Resultat inicial: `gross = net = waiting.gross = waiting.historical = waiting.current = 50.000`
 (500 EUR). La suma per ajuda és 92.000 (A 50.000 + B 42.000): la unió evita el doble recompte.
-`unallocated_aid_cents = 15.000`. Ajuda C: 50 dies fins a la resolució i 75 fins al primer cobrament.
+`unallocated_aid_cents = 15.000`. Ajuda A: 90 dies d'espera comptats a `today` (totes les despeses
+pagades són posteriors a la sol·licitud, de manera que el canvi de 75 a 90 dies no altera cap import).
+Ajuda C: 50 dies fins a la resolució i 75 fins al primer cobrament.
 
 Prova base: un cobrament de **10.000** a la despesa de 30.000 amb data `today` i sense ajuda:
 
@@ -91,9 +131,21 @@ Prova base: un cobrament de **10.000** a la despesa de 30.000 amb data `today` i
 - Càlcul en SQLite en memòria amb data fixa: escenari demo 500 → 400, tall històric conservat amb
   ajuda denegada, tall inclusiu del primer cobrament, cobraments parcials i sobrepagament, despeses
   previstes, cobraments sense despesa, dates incoherents, despeses fora de l'espera, propietat,
-  exportació i cascada en esborrar l'usuari.
+  exportació i cascada en esborrar l'usuari (inclosa `cost_payment_keys`).
+- Idempotència i seed (`CostIdempotencyTests`, SQLite en fitxer, sense nucli): reintent amb la
+  mateixa clau → mateix `Payment`, un sol reemborsament i saldo 40.000 també en reobrir la base;
+  segona clau → 30.000; mateixa clau amb altres dades → 409; repetició resolta abans del control de
+  saldo i després d'editar/eliminar; intent rebutjat no reserva la clau; aïllament per compte; altes
+  sense clau; claus invàlides → 422; base prèvia sense la taula; ajuda A a −90 dies amb seed doble i
+  totals 50.000 / 15.000 / 50.000 → 40.000.
 - HTTP amb l'app completa: demo i `as_of`, CRUD, forma de les entitats, error sense eco, aïllament
-  entre dos comptes, 403 en revocar salut i persistència en reobrir la base.
+  entre dos comptes, 403 en revocar salut, persistència en reobrir la base i capçalera
+  `Idempotency-Key`. `create_app` s'importa dins d'aquestes proves: si `backend.core` o
+  `backend.forecast` encara no hi són, es marquen com a omeses (pendents d'integració).
+
+`backend.costs.router` es carrega en el primer accés (`__getattr__` del paquet), de manera que
+`model`, `seed` i `summary` s'importen sense `backend.core`. `backend/app.py` hi accedeix igual
+que abans.
 
 ## Interfície (frontend)
 

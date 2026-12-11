@@ -5,7 +5,7 @@
   - transport     8.000 (fa 28 dies) -> ajuda A
   - adaptació    12.000 (fa 12 dies) -> ajudes A i B
 * 1 despesa prevista 25.000 (d'aquí 20 dies), exclosa dels totals.
-* Ajuda A (discapacitat) pendent des de fa 75 dies.
+* Ajuda A (discapacitat) pendent des de fa 90 dies.
 * Ajuda B (dependència) pendent des de fa 50 dies -> se solapa amb A.
 * Ajuda C (prestació de transport) aprovada fa 70 dies i cobrada fa 45 dies
   sense despesa assignada (15.000 cèntims, es mostra a part).
@@ -53,7 +53,7 @@ def seed_demo(conn: sqlite3.Connection, user_id: str, today: date) -> None:
                          [(user_id, item_id, aid_id) for aid_id in sorted(aids)])
         return item_id
 
-    disability = aid("disability", -75, "pending", None, None,
+    disability = aid("disability", -90, "pending", None, None,
                      "Reconeixement del grau de discapacitat (fictici)")
     dependence = aid("dependence", -50, "pending", None, None,
                      "Valoració de dependència (fictícia)")

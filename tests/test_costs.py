@@ -2,8 +2,14 @@
 
 * `CostCalculationTests` treballa sobre SQLite en memòria amb una taula
   `users` mínima: valida els càlculs amb dates de referència fixes.
+* `CostIdempotencyTests` cobreix la clau d'idempotència de l'alta de
+  cobraments i el seed de 90 dies, també sobre SQLite en fitxer reobert.
 * `CostHttpTests` passa per l'app completa (registre, consentiment, demo) i
-  comprova el contracte HTTP v1, l'aïllament i els errors.
+  comprova el contracte HTTP v1, l'aïllament i els errors. `create_app` i
+  `TestClient` s'importen dins d'aquestes proves: els casos modulars es poden
+  carregar i executar sense `backend.core` ni `backend.forecast`. Si aquests
+  mòduls encara no són al checkout, les proves HTTP es marquen com a omeses
+  (no aprovades); qualsevol altre error d'importació es propaga.
 """
 
 import sqlite3
@@ -13,18 +19,27 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from fastapi import HTTPException
-from fastapi.testclient import TestClient
 
 from backend import costs
-from backend.app import create_app
 from backend.costs import model
 
 
 TODAY = date(2026, 6, 15)
+IN_TRANSIT = {"backend.core", "backend.forecast"}
 
 
 def days(offset):
     return (TODAY + timedelta(days=offset)).isoformat()
+
+
+def open_db(path=":memory:"):
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY)")
+    costs.schema(conn)
+    conn.commit()
+    return conn
 
 
 class CostCalculationTests(unittest.TestCase):
@@ -226,17 +241,218 @@ class CostCalculationTests(unittest.TestCase):
         self.assertEqual(len(exported["expenses"]), 4)
         self.assertEqual(len(exported["aids"]), 3)
         self.assertEqual(len(exported["payments"]), 1)
+        self.assertEqual(set(exported), {"expenses", "aids", "payments"})
+        target = next(e for e in exported["expenses"] if e["amount_cents"] == 30_000)
+        model.create_payment(self.conn, self.user, {
+            "date": days(0), "amount_cents": 10_000, "expense_id": target["id"], "aid_id": None},
+            TODAY, idempotency_key="cascade-key")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM cost_payment_keys").fetchone()[0], 1)
         self.conn.execute("DELETE FROM users WHERE id = ?", (self.user,))
-        for table in ("cost_expenses", "cost_aids", "cost_payments", "cost_expense_aids"):
+        for table in ("cost_expenses", "cost_aids", "cost_payments", "cost_expense_aids", "cost_payment_keys"):
             self.assertEqual(self.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
 
 
-class CostHttpTests(unittest.TestCase):
+class CostIdempotencyTests(unittest.TestCase):
+    """Regressió: un reintent del mateix reemborsament no es descompta dues vegades.
+
+    Al commit base, dues crides idèntiques a `create_payment` de 10.000 sobre la
+    despesa de 30.000 deixaven el saldo en 30.000 en lloc de 40.000.
+    """
+
+    USER = "11111111-1111-4111-8111-111111111111"
+    OTHER = "22222222-2222-4222-8222-222222222222"
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.path = Path(self.directory.name) / "costs.db"
-        self.client = self.enterContext(TestClient(create_app(self.path)))
+        self.conn = self.reopen(first=True)
+
+    def reopen(self, first=False):
+        if not first:
+            self.conn.commit()
+            self.conn.close()
+        conn = open_db(self.path)
+        if first:
+            conn.executemany("INSERT INTO users (id) VALUES (?)", [(self.USER,), (self.OTHER,)])
+            costs.seed_demo(conn, self.USER, TODAY)
+            conn.commit()
+        self.conn = conn
+        self.addCleanup(conn.close)
+        return conn
+
+    def physio(self, user=None):
+        return next(e for e in model.list_expenses(self.conn, user or self.USER) if e["amount_cents"] == 30_000)
+
+    def refund(self, key=None, amount=10_000, user=None, expense=None, when=0):
+        expense = expense or self.physio(user)
+        return model.create_payment(self.conn, user or self.USER, {
+            "date": days(when), "amount_cents": amount, "expense_id": expense["id"], "aid_id": None},
+            TODAY, idempotency_key=key)
+
+    def balance(self, user=None):
+        return costs.summarize(self.conn, user or self.USER, TODAY)["waiting"]["current_net_cents"]
+
+    def refunds_of(self, expense_id, user=None):
+        return [p for p in model.list_payments(self.conn, user or self.USER) if p["expense_id"] == expense_id]
+
+    def assertStatus(self, status, function, *args, **kwargs):
+        with self.assertRaises(HTTPException) as caught:
+            function(*args, **kwargs)
+        self.assertEqual(caught.exception.status_code, status)
+        return caught.exception.detail
+
+    def test_same_key_same_data_returns_original_and_survives_reopen(self):
+        self.assertEqual(self.balance(), 50_000)
+        first = self.refund("retry-1")
+        self.assertEqual(set(first), {"id", "date", "amount_cents", "expense_id", "aid_id"})
+        self.assertEqual(self.balance(), 40_000)
+        again = self.refund("retry-1")
+        self.assertEqual(again, first)
+        self.assertEqual(len(self.refunds_of(first["expense_id"])), 1)
+        self.assertEqual(self.balance(), 40_000)
+
+        self.reopen()
+        self.assertEqual(self.refund("retry-1"), first)
+        self.assertEqual(len(self.refunds_of(first["expense_id"])), 1)
+        self.assertEqual(self.balance(), 40_000)
+
+        # Una clau diferent és un cobrament real legítim, encara que l'import sigui igual.
+        second = self.refund("retry-2")
+        self.assertNotEqual(second["id"], first["id"])
+        self.assertEqual(len(self.refunds_of(first["expense_id"])), 2)
+        self.assertEqual(self.balance(), 30_000)
+
+    def test_canonical_request_ignores_case_and_extra_fields(self):
+        first = self.refund("canon")
+        again = model.create_payment(self.conn, self.USER, {
+            "date": days(0), "amount_cents": 10_000, "expense_id": first["expense_id"].upper(),
+            "aid_id": "", "ignored": "x"}, TODAY, idempotency_key="canon")
+        self.assertEqual(again, first)
+        self.assertEqual(self.balance(), 40_000)
+
+    def test_same_key_with_other_valid_data_is_conflict(self):
+        first = self.refund("conflict")
+        self.assertStatus(409, self.refund, "conflict", amount=5_000)
+        self.assertStatus(409, self.refund, "conflict", when=-1)
+        other_bill = next(e for e in model.list_expenses(self.conn, self.USER) if e["amount_cents"] == 8_000)
+        self.assertStatus(409, self.refund, "conflict", expense=other_bill)
+        self.assertEqual(model.list_payments(self.conn, self.USER).count(first), 1)
+        self.assertEqual(len([p for p in model.list_payments(self.conn, self.USER) if p["expense_id"]]), 1)
+        self.assertEqual(self.balance(), 40_000)
+        # Format invàlid sota una clau existent: 422, no 409.
+        self.assertStatus(422, self.refund, "conflict", amount=0)
+
+    def test_repeat_is_resolved_before_business_checks(self):
+        full = self.refund("full", amount=30_000)
+        self.assertEqual(self.balance(), 20_000)
+        # Sense clau, un segon cobrament igual superaria l'import: 409 de negoci.
+        self.assertStatus(409, self.refund, None, amount=30_000)
+        # Amb la mateixa clau es retorna l'original sense tornar a validar el saldo.
+        self.assertEqual(self.refund("full", amount=30_000), full)
+        # Fins i tot després d'editar o eliminar el cobrament original.
+        model.update_payment(self.conn, self.USER, full["id"], {
+            "date": days(0), "amount_cents": 20_000, "expense_id": full["expense_id"], "aid_id": None}, TODAY)
+        self.assertEqual(self.refund("full", amount=30_000), full)
+        model.delete_payment(self.conn, self.USER, full["id"])
+        self.assertEqual(self.refund("full", amount=30_000), full)
+        self.assertEqual(self.refunds_of(full["expense_id"]), [])
+        self.assertEqual(self.balance(), 50_000)
+
+    def test_rejected_attempt_does_not_reserve_the_key(self):
+        self.assertStatus(409, self.refund, "late", amount=30_001)
+        self.assertStatus(422, self.refund, "late", when=1)  # cobrament futur
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM cost_payment_keys").fetchone()[0], 0)
+        created = self.refund("late", amount=10_000)
+        self.assertEqual(self.refund("late", amount=10_000), created)
+
+    def test_keys_are_scoped_per_account_and_header_is_optional(self):
+        mine = self.refund("shared-key")
+        costs.seed_demo(self.conn, self.OTHER, TODAY)
+        theirs = self.refund("shared-key", amount=2_500, user=self.OTHER)
+        self.assertNotEqual(theirs["id"], mine["id"])
+        self.assertEqual(self.balance(self.OTHER), 47_500)
+        self.assertEqual(self.balance(), 40_000)
+        # Sense clau: dues altes iguals són dos cobraments.
+        self.refund(None, amount=1_000)
+        self.refund(None, amount=1_000)
+        self.assertEqual(self.balance(), 38_000)
+
+    def test_invalid_keys_are_rejected_without_echo(self):
+        for key in ("", "amb espai", "x" * 129, "clau-ñ", "tab\tkey", 123):
+            detail = self.assertStatus(422, self.refund, key)
+            if key != "":
+                self.assertNotIn(str(key), detail)
+        self.assertEqual(self.balance(), 50_000)
+        accepted = self.refund("k" * 128)
+        self.assertEqual(self.refund("k" * 128), accepted)
+        self.assertEqual(self.balance(), 40_000)
+
+    def test_legacy_database_gains_key_table(self):
+        self.refund(None)
+        self.conn.execute("DROP TABLE cost_payment_keys")  # base anterior a l'extensió
+        self.reopen()
+        self.assertEqual(self.balance(), 40_000)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM cost_payment_keys").fetchone()[0], 0)
+        first = self.refund("after-upgrade")
+        self.assertEqual(self.refund("after-upgrade"), first)
+        self.assertEqual(self.balance(), 30_000)
+
+    def test_demo_seed_disability_aid_starts_90_days_ago(self):
+        costs.seed_demo(self.conn, self.USER, TODAY)  # segona execució: no-op
+        self.reopen()
+        costs.seed_demo(self.conn, self.USER, TODAY)
+        aids = model.list_aids(self.conn, self.USER)
+        expenses = model.list_expenses(self.conn, self.USER)
+        self.assertEqual(len(aids), 3)
+        self.assertEqual(len(expenses), 4)
+        self.assertEqual(len(model.list_payments(self.conn, self.USER)), 1)
+        disability = next(a for a in aids if a["type"] == "disability")
+        self.assertEqual(disability["status"], "pending")
+        self.assertIsNone(disability["resolved_on"])
+        self.assertEqual(disability["applied_on"], days(-90))
+        self.assertEqual({a["type"]: a["applied_on"] for a in aids},
+                         {"disability": days(-90), "dependence": days(-50), "benefit": days(-120)})
+        self.assertEqual(sorted((e["status"], e["amount_cents"]) for e in expenses),
+                         [("paid", 8_000), ("paid", 12_000), ("paid", 30_000), ("planned", 25_000)])
+
+        start = costs.summarize(self.conn, self.USER, TODAY)
+        self.assertEqual(start["gross_cents"], 50_000)
+        self.assertEqual(start["waiting"], {"gross_cents": 50_000, "historical_net_cents": 50_000,
+                                            "current_net_cents": 50_000})
+        self.assertEqual(start["unallocated_aid_cents"], 15_000)
+        row = next(r for r in start["by_aid"] if r["aid_id"] == disability["id"])
+        self.assertEqual(row["elapsed_days"], 90)
+        self.assertEqual(row["gross_cents"], 50_000)
+        self.assertEqual(sum(r["gross_cents"] for r in start["by_aid"]), 92_000)
+
+        self.refund("seed-check")
+        before = costs.summarize(self.conn, self.USER, TODAY - timedelta(days=1))
+        after = costs.summarize(self.conn, self.USER, TODAY)
+        self.assertEqual(before["waiting"]["historical_net_cents"], 50_000)
+        self.assertEqual(after["waiting"]["historical_net_cents"], 40_000)
+        self.assertEqual(after["waiting"]["current_net_cents"], 40_000)
+        self.assertEqual(after["net_cents"], 40_000)
+
+
+class CostHttpTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        try:
+            from fastapi.testclient import TestClient
+            from backend.app import create_app
+        except ModuleNotFoundError as error:
+            if error.name in IN_TRANSIT:
+                raise unittest.SkipTest(f"{error.name} encara no és al checkout: proves HTTP pendents d'integració")
+            raise
+        cls.TestClient = staticmethod(TestClient)
+        cls.create_app = staticmethod(create_app)
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.path = Path(self.directory.name) / "costs.db"
+        self.client = self.enterContext(self.TestClient(self.create_app(self.path)))
 
     def request(self, method, path, status=200, client=None, **options):
         response = (client or self.client).request(method, "/api/v1" + path, **options)
@@ -301,7 +517,7 @@ class CostHttpTests(unittest.TestCase):
         self.assertIsInstance(response.json()["detail"], str)
         self.assertNotIn("SECRET-TEXT-123", response.text)
 
-        other = self.enterContext(TestClient(create_app(self.path)))
+        other = self.enterContext(self.TestClient(self.create_app(self.path)))
         self.account(other, "DEMO-COSTB2")
         self.assertEqual(self.request("GET", "/expenses", client=other), [])
         self.assertEqual(self.request("GET", "/payments", client=other), [])
@@ -324,11 +540,37 @@ class CostHttpTests(unittest.TestCase):
         self.request("GET", "/costs/summary", 403)
         self.request("GET", "/expenses", 403)
 
+    def test_payment_idempotency_key_header(self):
+        session = self.request("POST", "/auth/demo")
+        today = session["today"]
+        expense = next(row for row in self.request("GET", "/expenses") if row["amount_cents"] == 30_000)
+        body = {"expense_id": expense["id"], "aid_id": None, "date": today, "amount_cents": 10_000}
+        first = self.request("POST", "/payments", json=body, headers={"Idempotency-Key": "http-retry"})
+        again = self.request("POST", "/payments", json=body, headers={"Idempotency-Key": "http-retry"})
+        self.assertEqual(again, first)
+        self.assertEqual(self.request("GET", "/costs/summary")["waiting"]["current_net_cents"], 40_000)
+        self.request("POST", "/payments", 409, json=body | {"amount_cents": 5_000},
+                     headers={"Idempotency-Key": "http-retry"})
+        self.request("POST", "/payments", 422, json=body, headers={"Idempotency-Key": "amb espai"})
+        self.request("POST", "/payments", 422, json=body, headers={"Idempotency-Key": "x" * 129})
+        self.assertEqual(self.request("GET", "/costs/summary")["waiting"]["current_net_cents"], 40_000)
+        self.request("POST", "/payments", json=body, headers={"Idempotency-Key": "http-retry-2"})
+        self.assertEqual(self.request("GET", "/costs/summary")["waiting"]["current_net_cents"], 30_000)
+        self.request("POST", "/payments", json=body | {"amount_cents": 1_000})  # sense capçalera
+        self.assertEqual(self.request("GET", "/costs/summary")["waiting"]["current_net_cents"], 29_000)
+
+        reopened = self.enterContext(self.TestClient(self.create_app(self.path)))
+        reopened.cookies.update(self.client.cookies)
+        self.assertEqual(self.request("POST", "/payments", client=reopened, json=body,
+                                      headers={"Idempotency-Key": "http-retry"}), first)
+        self.assertEqual(self.request("GET", "/costs/summary", client=reopened)["waiting"]["current_net_cents"],
+                         29_000)
+
     def test_costs_persist_after_restart(self):
         today = date.fromisoformat(self.account(self.client, "DEMO-COSTC3"))
         self.request("POST", "/expenses", json={
             "date": today.isoformat(), "category": "medication", "amount_cents": 1_234, "status": "paid"})
-        reopened = self.enterContext(TestClient(create_app(self.path)))
+        reopened = self.enterContext(self.TestClient(self.create_app(self.path)))
         self.request("POST", "/auth/login", client=reopened, json={"alias": "DEMO-COSTC3", "password": "sample only"})
         self.assertEqual(self.request("GET", "/costs/summary", client=reopened)["gross_cents"], 1_234)
 
