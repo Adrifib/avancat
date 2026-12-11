@@ -227,9 +227,6 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(first["user"]["id"], accounts[0])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
     def test_revoking_weather_drops_cached_coordinates(self):
         self.register()
         self.consent(weather=True)
@@ -242,3 +239,7 @@ if __name__ == "__main__":
         self.consent(weather=False)
         with sqlite3.connect(self.path) as conn:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM forecast_weather_cache").fetchone()[0], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
