@@ -8,6 +8,7 @@ són textos fixos en català i no reprodueixen cap valor enviat per l'usuari.
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 import uuid
@@ -30,6 +31,8 @@ MAX_PLANNED_DATE_YEARS = 5
 
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+# Token opac: 1-128 caràcters ASCII visibles, sense espais.
+_IDEMPOTENCY_KEY_RE = re.compile(r"[\x21-\x7e]{1,128}")
 
 SCHEMA = (
     """
@@ -85,6 +88,20 @@ SCHEMA = (
         CHECK (expense_id IS NOT NULL OR aid_id IS NOT NULL),
         FOREIGN KEY (user_id, expense_id) REFERENCES cost_expenses(user_id, id) ON DELETE CASCADE,
         FOREIGN KEY (user_id, aid_id) REFERENCES cost_aids(user_id, id) ON DELETE CASCADE
+    )
+    """,
+    # Claus d'idempotència de l'alta de cobraments (extensió compatible: només
+    # s'hi afegeix aquesta taula, les bases prèvies la creen en arrencar). No té
+    # clau forana cap a cost_payments: la resposta original es conserva encara
+    # que el cobrament s'editi o s'elimini després.
+    """
+    CREATE TABLE IF NOT EXISTS cost_payment_keys (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        idempotency_key TEXT NOT NULL,
+        request TEXT NOT NULL,
+        response TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, idempotency_key)
     )
     """,
     "CREATE INDEX IF NOT EXISTS cost_expenses_user ON cost_expenses(user_id, date)",
@@ -499,8 +516,50 @@ def _parse_payment(conn: sqlite3.Connection, user_id: str, payload: Any, today: 
             "expense_id": expense["id"] if expense else None, "aid_id": aid["id"] if aid else None}
 
 
-def create_payment(conn: sqlite3.Connection, user_id: str, payload: Any, today: date) -> dict:
+def valid_idempotency_key(value: Any) -> bool:
+    return isinstance(value, str) and bool(_IDEMPOTENCY_KEY_RE.fullmatch(value))
+
+
+def _canonical_payment(payload: Any) -> str:
+    """Sol·licitud canònica de l'alta: només format, sense consultar dades.
+
+    Normalitza els quatre camps (`date`, `amount_cents`, `expense_id`, `aid_id`;
+    identificadors en minúscules i buit = null) i ignora la resta de claus. No
+    aplica regles de negoci: aquestes depenen de l'estat actual i s'avaluen
+    després de resoldre una possible repetició.
+    """
+    data = _object(payload)
+    when = parse_date(data.get("date"), "La data del cobrament no és vàlida.")
+    amount = _cents(data.get("amount_cents"), "L’import ha de ser un nombre enter de cèntims positiu.")
+    expense_id = _optional_id(data.get("expense_id"), "La despesa vinculada no és vàlida.")
+    aid_id = _optional_id(data.get("aid_id"), "L’ajuda vinculada no és vàlida.")
+    return json.dumps({"date": when.isoformat(), "amount_cents": amount,
+                       "expense_id": expense_id, "aid_id": aid_id},
+                      sort_keys=True, separators=(",", ":"))
+
+
+def create_payment(conn: sqlite3.Connection, user_id: str, payload: Any, today: date, *,
+                   idempotency_key: str | None = None) -> dict:
+    """Alta d'un cobrament efectiu, opcionalment idempotent.
+
+    Amb `idempotency_key`, dins la mateixa transacció i amb el bloqueig
+    d'escriptura ja pres: si el compte ja ha usat la clau amb la mateixa
+    sol·licitud canònica es retorna la resposta original sense tornar a validar
+    ni inserir res; si la va usar amb una altra sol·licitud vàlida, 409. Si no,
+    es crea el cobrament i es registra la clau a la mateixa transacció.
+    """
+    if idempotency_key is not None and not valid_idempotency_key(idempotency_key):
+        fail("La clau d’idempotència no és vàlida.")
     lock(conn)
+    if idempotency_key is not None:
+        request = _canonical_payment(payload)
+        stored = conn.execute(
+            "SELECT request, response FROM cost_payment_keys WHERE user_id = ? AND idempotency_key = ?",
+            (user_id, idempotency_key)).fetchone()
+        if stored is not None:
+            if stored[0] != request:
+                fail("Aquesta clau d’idempotència ja s’ha fet servir amb unes altres dades.", 409)
+            return json.loads(stored[1])
     data = _parse_payment(conn, user_id, payload, today)
     item_id, stamp = new_id(), now_utc()
     conn.execute(
@@ -508,7 +567,13 @@ def create_payment(conn: sqlite3.Connection, user_id: str, payload: Any, today: 
         "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (item_id, user_id, data["date"], data["amount_cents"], data["expense_id"], data["aid_id"],
          stamp, stamp))
-    return get_payment(conn, user_id, item_id)
+    created = get_payment(conn, user_id, item_id)
+    if idempotency_key is not None:
+        conn.execute(
+            "INSERT INTO cost_payment_keys (user_id, idempotency_key, request, response, created_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (user_id, idempotency_key, request, json.dumps(created, sort_keys=True), stamp))
+    return created
 
 
 def update_payment(conn: sqlite3.Connection, user_id: str, item_id: str, payload: Any, today: date) -> dict:
