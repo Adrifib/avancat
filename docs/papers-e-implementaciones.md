@@ -60,6 +60,8 @@
 
 ## Demà, millor
 
+La [guía de evidencia de Demà, millor](dema-millor-guia-evidencia.md) amplía el diseño accesible, los incentivos, la meteorología, la evaluación del pronóstico, los costes y la privacidad.
+
 ### Papers de partida
 
 - **Powell et al. (2017).** Usan evaluaciones momentáneas para estudiar cómo varía la fatiga a lo largo del día. Podemos tomar un registro breve a horas comparables y conservar la hora junto al valor. [Tracking daily fatigue fluctuations in multiple sclerosis](https://pmc.ncbi.nlm.nih.gov/articles/PMC5613039/)
