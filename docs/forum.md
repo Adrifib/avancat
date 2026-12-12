@@ -1,10 +1,10 @@
 # Contrato: usuarios, roles, relación paciente–profesional y foro
 
-Versión 1 · sesión del relay `dema-millor-foro-01` · base para la UI de codex-andres y el backend del puesto claude-laia.
+Versión 1.
 Aditivo sobre `docs/contracts.md`: no cambia ningún endpoint existente. Todo es ficticio en la demo.
 
-> La app es la PWA en **React** del repositorio (no hay cliente Flutter). La UI del foro se hace en React; una futura app
-> Flutter o la web de profesionales consumirán este mismo contrato HTTP.
+> La app es la PWA en **React** del repositorio (la app Android la envuelve con Capacitor). La web de profesionales
+> consume este mismo contrato HTTP.
 
 ## 1. Separación de datos
 

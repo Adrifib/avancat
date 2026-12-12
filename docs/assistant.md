@@ -36,7 +36,7 @@ L’assistent no fa servir cap esquema ni cap endpoint nous, no entrena res i no
 |---|---|---|---|---|---|
 | Web Speech API amb reconeixement al dispositiu (`processLocally`, `SpeechRecognition.available()`) | segons el paquet d’idioma instal·lat | **Sí**, si el navegador el declara disponible | 0 | cap | **Implementat**: es fa servir si `available()` torna `"available"` |
 | Web Speech API clàssica (`webkitSpeechRecognition`) | sí | No garantit: Chrome pot enviar l’àudio a un servei extern | 0 | cap | Implementat **només després d’una confirmació explícita** («només dades fictícies») |
-| Reconeixement natiu d’Android (`SpeechRecognizer`, preferència fora de línia) | depèn del dispositiu | Pot ser-ho | 0 | client natiu | Pendent: el repositori no té cap client Flutter o Android |
+| Reconeixement natiu d’Android (`SpeechRecognizer`, preferència fora de línia) | depèn del dispositiu | Pot ser-ho | 0 | client natiu | Pendent: l’app Android (Capacitor) carrega la PWA i no l’implementa |
 | Model obert local (p. ex. Whisper amb whisper.cpp o transformers.js; Vosk) | Whisper és multilingüe; cal verificar que Vosk tingui model en català | Sí | 0 | model de desenes a centenars de MB | No implementat: pes i latència excessius per a la PWA de la demo |
 | Proveïdor extern de transcripció | sí | No | de pagament | clau d’API | Descartat: enviaria dades de salut fora |
 
