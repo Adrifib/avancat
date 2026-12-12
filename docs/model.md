@@ -143,14 +143,34 @@ python -m unittest tests.test_forecast -v
 | --- | --- |
 | Brier del modelo | 0,1653 |
 | Brier de la frecuencia base | 0,2246 |
+| Brier preliminar (sin etiquetas propias, servido) | 0,1973 |
 | AUROC | 0,8137 |
-| Cobertura | 553/600 ventanas |
+| AUROC preliminar | 0,8161 |
+| Cobertura de evaluación | 553/600 = 0,9217 ventanas |
 
-Las cuatro filas anteriores corresponden al modelo **sin calibrar** (`evaluate.py` las sigue
-calculando igual: el ajuste poblacional no cambió, por lo que no deberían variar). El informe añade
-`brier_preliminary` y `auroc_preliminary`, que miden el modelo tal como se sirve sin etiquetas propias
-(§4.1). **Pendiente de medir:** esos dos valores no se han ejecutado todavía y no figuran en la tabla;
-hay que lanzar `python -m backend.forecast.evaluate --json` y añadirlos.
+Brier del modelo, Brier de la frecuencia base y AUROC corresponden al modelo **sin calibrar**
+(`evaluate.py` los calcula igual que antes: el ajuste poblacional no cambió). Las filas
+«preliminar» (`brier_preliminary`, `auroc_preliminary`) miden el modelo tal como se sirve sin
+etiquetas propias, con el prior encogido y acotado (§4.1). Valores observados por el coordinador en
+la revisión `56ca324` (semilla 2026) con `python -m backend.forecast.evaluate --json`.
+
+### Dos coberturas distintas
+
+- **`coverage` de la respuesta** (`data_sufficiency.coverage`): fracción de los últimos 7 días con
+  entrada de diario disponible en la emisión (`entradas recientes / 7`, redondeada a 2 decimales).
+  Describe a una persona concreta y la interfaz la presenta como «dies amb registre (últims 7)».
+- **`coverage` de `evaluate`**: ventanas sintéticas con datos suficientes sobre el total de
+  ventanas de los perfiles de evaluación (553/600). Es una propiedad del experimento sintético y
+  no se muestra en la aplicación.
+
+No son comparables entre sí ni se derivan una de otra.
+
+### Tramos de color del score
+
+`Today.tsx` colorea el score con umbrales en 34 y 67 (`band`, `Today.tsx:17`). Son **solo de
+presentación**: no tienen interpretación clínica ni equivalen a niveles de riesgo. Además, el score
+preliminar está acotado a ≤ 85 % (§4.1), de modo que con pocas etiquetas el tramo más alto solo
+puede alcanzarse dentro de ese tope y no indica mayor certeza.
 
 Estas cifras miden cuánto recupera el modelo la señal **que el propio generador sintético
 introdujo**; no son rendimiento esperado en personas reales. La prueba automática
