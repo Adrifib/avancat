@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { ApiError, api, errorMessage, write } from "../../api";
 import type { CatalogItem, Consent, Journal, Session } from "../../types";
+import CommunityProfile from "./CommunityProfile";
 import "./Profile.css";
 
 const cities = ["Barcelona", "Girona", "Lleida", "Tarragona"];
@@ -103,6 +104,8 @@ export default function Profile({ session, onSessionChange }: {
           <dt>Tipus de compte</dt><dd>{user.demo ? "Demostració" : "Personal"}</dd>
         </dl>
       </section>
+
+      <CommunityProfile key={user.id} />
 
       {consents.health && <Streak key={user.id} today={session.today} onUnauthorized={signOut} />}
 
