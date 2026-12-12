@@ -13,6 +13,7 @@ from uuid import uuid4
 from . import usernames
 
 PERMISSION_KEYS = ("daily", "episodes", "predictions", "costs", "reports")
+CLINICAL_PERMISSIONS = ("daily", "episodes", "predictions", "reports")
 NO_PERMISSIONS = {name: False for name in PERMISSION_KEYS}
 
 CHANNELS = (
@@ -23,6 +24,19 @@ CHANNELS = (
      "Informació publicada només per professionals sanitaris verificats. Tothom la pot llegir.", True),
     ("fora-de-context", "Fora de context", "Temes que no tenen a veure amb la salut.", False),
 )
+
+
+def diseases():
+    from backend.core import catalog
+
+    return getattr(catalog, "DISEASES", {"ms": "Esclerosi múltiple"})
+
+
+def profile_disease(profile, labels):
+    disease = profile.get("disease")
+    if disease is None and (profile.get("complete") is True or profile.get("diagnosis")):
+        disease = "ms"
+    return disease if isinstance(disease, str) and disease in labels else None
 
 
 def now() -> str:
@@ -123,7 +137,11 @@ def schema(conn):
             except sqlite3.OperationalError as error:
                 if "duplicate column" not in str(error).lower():
                     raise
-    for position, (channel_id, name, description, professional_only) in enumerate(CHANNELS):
+    disease_channels = tuple(
+        (disease, label, f"Converses de la comunitat sobre {label.lower()}.", False)
+        for disease, label in diseases().items()
+    )
+    for position, (channel_id, name, description, professional_only) in enumerate(CHANNELS + disease_channels):
         conn.execute("""
             INSERT INTO forum_channels (id, name, description, professional_only, position) VALUES (?, ?, ?, ?, ?)
             ON CONFLICT (id) DO UPDATE SET name = excluded.name, description = excluded.description,
@@ -246,8 +264,29 @@ def author_of(conn, user_id):
 
 # --- Foro ---------------------------------------------------------------------------------------
 
-def channels(conn, user_id):
-    view = me(conn, user_id)
+def forum_access(conn, user):
+    role = role_of(conn, user["id"])
+    labels = diseases()
+    profile = user["profile"]
+    own_channel = None
+    if role["role"] == "patient" and user["consents"].get("health") is True and profile.get("complete") is True:
+        own_channel = profile_disease(profile, labels)
+    return username_of(conn, user["id"]), is_verified_professional(role), labels, own_channel
+
+
+def posting_denial(channel, access):
+    username, verified, labels, own_channel = access
+    if username is None:
+        return "username_required"
+    if channel["professional_only"]:
+        return None if verified else "professional_only"
+    if channel["id"] not in labels:
+        return "read_only"
+    return None if channel["id"] == own_channel else "disease_channel_only"
+
+
+def channels(conn, user):
+    access = forum_access(conn, user)
     rows = conn.execute("""
         SELECT c.*, COUNT(p.id) AS post_count, MAX(p.created_at) AS last_post_at
         FROM forum_channels c LEFT JOIN forum_posts p ON p.channel_id = c.id
@@ -258,7 +297,7 @@ def channels(conn, user_id):
         "name": row["name"],
         "description": row["description"],
         "professional_only": bool(row["professional_only"]),
-        "can_post": view["username"] is not None and (not row["professional_only"] or view["can_post_professional"]),
+        "can_post": posting_denial(row, access) is None,
         "post_count": row["post_count"],
         "last_post_at": row["last_post_at"],
     } for row in rows]
@@ -309,6 +348,7 @@ def post(conn, post_id):
 
 def relation_view(conn, row, viewer_id):
     patient_side = row["patient_id"] == viewer_id
+    permissions = json.loads(row["permissions"]) if patient_side or row["status"] == "active" else {}
     return {
         "id": row["id"],
         "status": row["status"],
@@ -318,7 +358,7 @@ def relation_view(conn, row, viewer_id):
         "accepted_at": row["accepted_at"],
         "rejected_at": row["rejected_at"],
         "revoked_at": row["revoked_at"],
-        "permissions": {**NO_PERMISSIONS, **json.loads(row["permissions"])},
+        "permissions": {**NO_PERMISSIONS, **permissions},
         "requested_by": row["requested_by"],
         "can_answer": row["status"] == "pending" and row["requested_by"] != ("patient" if patient_side else "professional"),
     }
@@ -388,12 +428,13 @@ def message_view(row, relation, viewer_id):
 
 def messages(conn, relation, viewer_id, after=None):
     rows = conn.execute("""
-        SELECT * FROM care_messages WHERE relation_id = ? AND (? IS NULL OR created_at > ?)
+        SELECT * FROM care_messages WHERE relation_id = ? AND created_at >= ? AND (? IS NULL OR created_at > ?)
         ORDER BY created_at, id LIMIT 200
-    """, (relation["id"], after, after)).fetchall()
+    """, (relation["id"], relation["requested_at"], after, after)).fetchall()
     conn.execute("""
-        UPDATE care_messages SET read_at = ? WHERE relation_id = ? AND sender_id <> ? AND read_at IS NULL
-    """, (now(), relation["id"], viewer_id))
+        UPDATE care_messages SET read_at = ?
+        WHERE relation_id = ? AND created_at >= ? AND sender_id <> ? AND read_at IS NULL
+    """, (now(), relation["id"], relation["requested_at"], viewer_id))
     return [message_view(row, relation, viewer_id) for row in rows]
 
 
@@ -404,10 +445,11 @@ def add_message(conn, relation, sender_id, body):
     return message_view(row, relation, sender_id)
 
 
-def unread(conn, relation_id, viewer_id):
+def unread(conn, relation, viewer_id):
     return conn.execute(
-        "SELECT COUNT(*) FROM care_messages WHERE relation_id = ? AND sender_id <> ? AND read_at IS NULL",
-        (relation_id, viewer_id),
+        "SELECT COUNT(*) FROM care_messages WHERE relation_id = ? AND created_at >= ? AND sender_id <> ? "
+        "AND read_at IS NULL",
+        (relation["id"], relation["requested_at"], viewer_id),
     ).fetchone()[0]
 
 
@@ -416,9 +458,10 @@ def medication_view(row):
             ("id", "kind", "medication", "note", "status", "response", "created_at", "answered_at")}
 
 
-def medication_requests(conn, relation_id):
+def medication_requests(conn, relation):
     rows = conn.execute(
-        "SELECT * FROM medication_requests WHERE relation_id = ? ORDER BY created_at DESC", (relation_id,),
+        "SELECT * FROM medication_requests WHERE relation_id = ? AND created_at >= ? ORDER BY created_at DESC",
+        (relation["id"], relation["requested_at"]),
     ).fetchall()
     return [medication_view(row) for row in rows]
 
@@ -469,28 +512,49 @@ def set_professional_contact(conn, user_id, contact):
 
 
 def relation_detail(conn, row, viewer_id):
-    """Vista completa de la relación para sus dos partes. El contacto solo con la relación activa."""
+    """Vista de la relació amb els accessos vigents del professional."""
     view = relation_view(conn, row, viewer_id)
-    active = row["status"] == "active"
-    view["unread"] = unread(conn, row["id"], viewer_id)
-    view["open_medication_requests"] = conn.execute(
-        "SELECT COUNT(*) FROM medication_requests WHERE relation_id = ? AND status = 'pending'", (row["id"],),
-    ).fetchone()[0]
+    verified = is_verified_professional(role_of(conn, row["professional_id"]))
+    active = row["status"] == "active" and verified
+    view["unread"] = 0
+    view["open_medication_requests"] = 0
+    if active:
+        view["unread"] = unread(conn, row, viewer_id)
+        view["open_medication_requests"] = conn.execute(
+            "SELECT COUNT(*) FROM medication_requests WHERE relation_id = ? AND created_at >= ? AND status = 'pending'",
+            (row["id"], row["requested_at"]),
+        ).fetchone()[0]
+    view["disease"] = view["disease_label"] = None
     if view["my_side"] == "patient":
         view["professional_contact"] = professional_contact(conn, row["professional_id"]) if active else None
         view["my_contact"] = patient_contact(row)
     else:
-        view["patient_contact"] = patient_contact(row) if active else None
-    view["reports"] = report_status(conn, row, view["my_side"], viewer_id)
+        if not active:
+            view["permissions"] = NO_PERMISSIONS.copy()
+        contact = patient_contact(row) if active else None
+        available = contact and any(contact.get(key) for key in ("phone", "email", "notes"))
+        view["patient_contact"] = contact if available else None
+        if active and any(view["permissions"][key] is True for key in CLINICAL_PERMISSIONS):
+            view["disease"], view["disease_label"] = shared_disease(conn, row["patient_id"])
+    view["reports"] = report_status(conn, row, view["my_side"], viewer_id, verified)
     return view
 
 
-def report_status(conn, row, side, viewer_id):
+def shared_disease(conn, patient_id):
+    record = conn.execute("SELECT profile, consents FROM users WHERE id = ?", (patient_id,)).fetchone()
+    if record is None or json.loads(record["consents"]).get("health") is not True:
+        return None, None
+    labels = diseases()
+    disease = profile_disease(json.loads(record["profile"]), labels)
+    return disease, labels.get(disease)
+
+
+def report_status(conn, row, side, viewer_id, verified):
     """``shared``: el professional pot veure els informes. Al costat professional, també el total i els no llegits."""
     from backend.reports import sharing
     from backend.reports import store as reports
 
-    shared, reason = sharing(conn, row)
+    shared, reason = sharing(conn, row) if verified else (False, "relation_inactive")
     status = {"available": shared, "shared": shared, "reason": reason}
     if side == "professional" and shared:
         reports.ensure(conn, row["patient_id"])
@@ -501,6 +565,7 @@ def report_status(conn, row, side, viewer_id):
 
 def export_data(conn, user_id):
     own = conn.execute("SELECT * FROM forum_posts WHERE author_id = ? ORDER BY created_at", (user_id,)).fetchall()
+    verified = is_verified_professional(role_of(conn, user_id))
     return {
         "me": me(conn, user_id),
         "posts": [{key: row[key] for key in ("id", "channel_id", "body", "reply_to", "created_at")} for row in own],
@@ -508,10 +573,14 @@ def export_data(conn, user_id):
         "care_messages": [dict(row) for row in conn.execute("""
             SELECT m.relation_id, m.body, m.created_at, CASE WHEN m.sender_id = ? THEN 'me' ELSE 'other' END AS sender
             FROM care_messages m JOIN care_relations r ON r.id = m.relation_id
-            WHERE r.patient_id = ? OR r.professional_id = ? ORDER BY m.created_at
-        """, (user_id, user_id, user_id))],
+            WHERE r.patient_id = ?
+                OR (r.professional_id = ? AND r.status = 'active' AND ? AND m.created_at >= r.requested_at)
+            ORDER BY m.created_at
+        """, (user_id, user_id, user_id, verified))],
         "medication_requests": [dict(medication_view(row), relation_id=row["relation_id"]) for row in conn.execute("""
             SELECT q.* FROM medication_requests q JOIN care_relations r ON r.id = q.relation_id
-            WHERE r.patient_id = ? OR r.professional_id = ? ORDER BY q.created_at
-        """, (user_id, user_id))],
+            WHERE r.patient_id = ?
+                OR (r.professional_id = ? AND r.status = 'active' AND ? AND q.created_at >= r.requested_at)
+            ORDER BY q.created_at
+        """, (user_id, user_id, verified))],
     }
