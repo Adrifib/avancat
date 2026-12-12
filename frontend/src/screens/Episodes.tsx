@@ -7,6 +7,7 @@ import { eventWords, knownSigns, useDiseaseList } from "../diseases";
 import type { DiseaseId } from "../diseases";
 import type { CatalogItem, Episode, EpisodeInput, RelationDetail, ReportedType, SymptomChange, TypeSource } from "../types";
 import { Button, Empty, ErrorState, Loading } from "../ui";
+import { useBack } from "../ui/useBack";
 import { useLoad } from "../ui/useLoad";
 import { useDialog } from "../ui/useDialog";
 
@@ -94,7 +95,7 @@ export default function Episodes({ catalog, onClose, crisis = false, disease = "
   catalog: CatalogItem[]; onClose: () => void; crisis?: boolean; disease?: DiseaseId;
 }) {
   const { data, error, loading, reload } = useLoad(() => api<Episode[]>("/episodes"));
-  const [editing, setEditing] = useState<{ id: string | null; value: EpisodeInput } | null>(crisis ? { id: null, value: crisisDraft(disease) } : null);
+  const [editing, setEditing] = useState<{ id: string | null; value: EpisodeInput; direct?: boolean } | null>(crisis ? { id: null, value: crisisDraft(disease), direct: true } : null);
   const diseases = useDiseaseList();
   // null: els signes d'aquesta malaltia encara no han arribat (carregant o error amb reintent).
   const known = knownSigns(disease, diseases);
@@ -110,6 +111,8 @@ export default function Episodes({ catalog, onClose, crisis = false, disease = "
   // Després de desar un brot: proposa avisar l'equip sanitari pel xat (mai automàticament).
   const [relapse, setRelapse] = useState<Episode | null>(null);
   const dialog = useDialog<HTMLDivElement>(onClose);
+  // Enrere des del formulari torna a la llista, tret que s'hagi obert directament per marcar un brot.
+  useBack(() => setEditing(null), Boolean(editing && !editing.direct));
   const symptoms = catalog.filter((item) => item.category === "symptom");
   const label = (id: string) => catalog.find((item) => item.id === id)?.label ?? id;
 

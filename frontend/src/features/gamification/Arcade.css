@@ -163,7 +163,7 @@ body:has(.game-room[open]) { overflow: hidden; }
   inset: 0;
   width: 100%;
   max-width: none;
-  height: 100dvh;
+  height: 100%;
   max-height: none;
   margin: 0;
   padding: 0;

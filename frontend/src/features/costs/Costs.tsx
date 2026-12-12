@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useBack } from "../../ui/useBack";
 import type { FormEvent, ReactNode } from "react";
 import { api } from "../../api";
 import { centsToInput, formatCents, formatDate, formatDays, formatMonth, parseEuros } from "./money";
@@ -138,6 +139,7 @@ export default function Costs() {
   const [loadError, setLoadError] = useState("");
   const [tab, setTab] = useState<Tab>("expenses");
   const [editing, setEditing] = useState<Editing>(null);
+  useBack(() => setEditing(null), editing !== null);
   const [notice, setNotice] = useState("");
   // Comptador de recàrregues: invalida la imatge del tiquet en pantalla quan canvia.
   const [version, setVersion] = useState(0);

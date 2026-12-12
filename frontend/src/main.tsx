@@ -3,8 +3,11 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import "@fontsource-variable/plus-jakarta-sans/wght.css";
 import "./styles.css";
+import { trackViewport } from "./ui/viewport";
 
 declare const __BUILD_ID__: string;
+
+trackViewport();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

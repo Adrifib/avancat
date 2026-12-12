@@ -4,6 +4,7 @@ import { api } from "../../api";
 import { formatShortDate, plural } from "../../format";
 import type { Journal } from "../../types";
 import { Card, Empty, ErrorState, Loading } from "../../ui";
+import { useBack } from "../../ui/useBack";
 import { useLoad } from "../../ui/useLoad";
 import "./Progress.css";
 import Cover from "./Cover";
@@ -95,6 +96,8 @@ export default function Progress({ today, onJournal }: { today: string; onJourna
       window.clearInterval(timer);
     };
   }, [reload]);
+
+  useBack(() => setScores(null), Boolean(scores));
 
   function play(game: Game) {
     setPlaying({ game, mode: "Clàssic" });

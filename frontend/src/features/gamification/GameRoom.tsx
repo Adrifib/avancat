@@ -2,6 +2,7 @@ import { ArrowLeft, RotateCcw, Trophy } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { errorMessage, write } from "../../api";
 import { Button, ErrorState } from "../../ui";
+import { useBack } from "../../ui/useBack";
 import AttemptGate from "./AttemptGate";
 import Cover from "./Cover";
 import { games, recordFor, scoreText, type Overview, type Result, type Selection } from "./games";
@@ -36,6 +37,7 @@ export default function GameRoom({ selection, overview, isDaily, onClose, onSave
   const [attempt, setAttempt] = useState<string | null>(null);
   const [left, setLeft] = useState<Overview["attempts"] | null>(null);
   const GameComponent = components[game];
+  useBack(onClose);
 
   useEffect(() => {
     const element = dialog.current!;

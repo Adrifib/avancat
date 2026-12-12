@@ -5,11 +5,13 @@ import { api, errorMessage, write } from "../api";
 import { register, useUsernameCheck } from "../features/forum/registration";
 import type { Session } from "../types";
 import { Button, ErrorState, Field } from "../ui";
+import { useBack } from "../ui/useBack";
 
 type Mode = "start" | "register" | "login";
 
 export default function Welcome({ onSession }: { onSession: (session: Session, fresh?: boolean) => void }) {
   const [mode, setMode] = useState<Mode>("start");
+  useBack(() => { setMode("start"); setError(null); }, mode !== "start");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [alias, setAlias] = useState("DEMO-");
