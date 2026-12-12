@@ -152,6 +152,7 @@ def unread_messages(conn, row, now):
     found = conn.execute("""
         SELECT m.id, r.professional_id FROM care_messages m JOIN care_relations r ON r.id = m.relation_id
         WHERE r.patient_id = ? AND r.status = 'active' AND m.sender_id = r.professional_id AND m.read_at IS NULL
+            AND m.generation = r.link_generation
             AND m.created_at >= r.requested_at AND m.created_at >= ? AND m.created_at <= ?
     """, (row["user_id"], since.isoformat(), now.isoformat())).fetchall()
     verified = {sender: is_verified_professional(role_of(conn, sender)) for sender in {item[1] for item in found}}
