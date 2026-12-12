@@ -1,43 +1,18 @@
 """Proves API dels canals públics i l'accés clínic per relació."""
 
-import json
-from unittest import mock
-
 from backend.community import admin
 from backend.core import catalog
-from backend.core.models import Profile
 
 from test_community import Base
 
-DISEASE_LABELS = {
-    "ms": "Esclerosi múltiple",
-    "alzheimer": "Alzheimer",
-    "parkinson": "Parkinson",
-    "als": "ELA",
-    "huntington": "Huntington",
-    "duchenne": "Duchenne",
-    "mg": "Miastènia gravis",
-    "sma": "Atròfia muscular espinal",
-}
-
 
 class DiseaseCommunityTests(Base):
-    def setUp(self):
-        # Amb la integració, el servidor i les proves comparteixen el catàleg real.
-        if not hasattr(catalog, "DISEASES"):
-            self.enterContext(mock.patch.object(catalog, "DISEASES", DISEASE_LABELS, create=True))
-        super().setUp()
-
     def consent(self, client, health):
         self.call("PUT", "/consents", client=client, json={"health": health, "weather": False, "research": False})
 
-    def profile(self, client, alias, disease, complete=True):
+    def profile(self, client, disease, complete=True):
         profile = {"complete": complete, "timezone": "Europe/Madrid", "disease": disease}
-        if "disease" in Profile.model_fields:
-            self.call("PUT", "/profile", client=client, json=profile)
-        else:
-            with self.db() as conn, conn:
-                conn.execute("UPDATE users SET profile = ? WHERE alias = ?", (json.dumps(profile), alias))
+        self.call("PUT", "/profile", client=client, json=profile)
 
     def channels(self, client):
         return {row["id"]: row for row in self.call("GET", "/forum/channels", client=client).json()}
@@ -46,6 +21,24 @@ class DiseaseCommunityTests(Base):
         return self.call("POST", f"/forum/channels/{channel}/posts", status, client=client,
                          json={"body": "Missatge de prova", "reply_to": reply_to}).json()
 
+    def test_a_draft_diagnosis_is_not_shared_as_a_confirmed_disease(self):
+        doctor = self.professional()
+        self.register("DEMO-DRAFT", "boira")
+        self.consent(self.client, True)
+        self.call("PUT", "/profile",
+                  json={"complete": False, "timezone": "Europe/Madrid", "diagnosis": "rrms"})
+        invitation = self.call("POST", "/pro/patients", 201, client=doctor,
+                               json={"patient_username": "boira"}).json()
+        care = f"/care/relations/{invitation['id']}"
+        detail = f"/pro/patients/{invitation['id']}"
+        self.call("PUT", care, json={"action": "accept"})
+        self.call("PUT", care + "/permissions", json={"daily": True})
+        draft = self.call("GET", detail, client=doctor).json()
+        self.assertIsNone(draft["disease"])
+        self.assertIsNone(draft["disease_label"])
+        self.complete_patient_profile("parkinson")
+        self.assertEqual(self.call("GET", detail, client=doctor).json()["disease"], "parkinson")
+
     def test_channels_readable_and_messages_and_replies_share_post_permissions(self):
         alias = "DEMO-SMA01"
         patient = self.client
@@ -53,19 +46,19 @@ class DiseaseCommunityTests(Base):
         self.assertFalse(any(channel["can_post"] for channel in self.channels(patient).values()))
         self.post(patient, "ms", 403)
         self.consent(patient, True)
-        self.profile(patient, alias, "sma", complete=False)
+        self.profile(patient, "sma", complete=False)
         self.post(patient, "sma", 403)
-        self.profile(patient, alias, "sma")
+        self.profile(patient, "sma")
 
         other = self.open_client()
         self.register("DEMO-MG01", "ponent", client=other)
         self.consent(other, True)
-        self.profile(other, "DEMO-MG01", "mg")
+        self.profile(other, "mg")
         channels = self.channels(patient)
         self.assertEqual({key for key, row in channels.items() if row["can_post"]}, {"sma"})
         self.assertEqual({key for key, row in self.channels(other).items() if row["can_post"]}, {"mg"})
-        for key in DISEASE_LABELS:
-            self.assertEqual(channels[key]["name"], catalog.DISEASES[key])
+        for key, label in catalog.DISEASES.items():
+            self.assertEqual(channels[key]["name"], label)
             self.call("GET", f"/forum/channels/{key}/posts", client=other)
         for legacy in {"general", "consells", "experiencies", "fora-de-context"}:
             self.assertEqual(self.post(patient, legacy, 403)["code"], "read_only")
@@ -94,7 +87,7 @@ class DiseaseCommunityTests(Base):
         pending = self.open_client()
         self.register("DEMO-PENDING", "mar_pendent", client=pending)
         self.consent(pending, True)
-        self.profile(pending, "DEMO-PENDING", "parkinson")
+        self.profile(pending, "parkinson")
         self.call("POST", "/community/professional-request", client=pending)
         self.assertFalse(self.channels(pending)["professionals"]["can_post"])
         self.assertFalse(self.channels(pending)["parkinson"]["can_post"])
@@ -111,11 +104,11 @@ class DiseaseCommunityTests(Base):
         patient_a = self.client
         self.register("DEMO-PAT11", "maduixa")
         self.consent(patient_a, True)
-        self.profile(patient_a, "DEMO-PAT11", "alzheimer")
+        self.profile(patient_a, "alzheimer")
         patient_b = self.open_client()
         self.register("DEMO-PAT12", "cirera", client=patient_b)
         self.consent(patient_b, True)
-        self.profile(patient_b, "DEMO-PAT12", "huntington")
+        self.profile(patient_b, "huntington")
 
         def invite(pro, username):
             return self.call("POST", "/pro/patients", 201, client=pro, json={"patient_username": username}).json()

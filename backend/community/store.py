@@ -27,14 +27,14 @@ CHANNELS = (
 
 
 def diseases():
-    from backend.core import catalog
+    from backend.core.catalog import DISEASES
 
-    return getattr(catalog, "DISEASES", {"ms": "Esclerosi múltiple"})
+    return DISEASES
 
 
 def profile_disease(profile, labels):
     disease = profile.get("disease")
-    if disease is None and (profile.get("complete") is True or profile.get("diagnosis")):
+    if disease is None and profile.get("complete") is True:
         disease = "ms"
     return disease if isinstance(disease, str) and disease in labels else None
 

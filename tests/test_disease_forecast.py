@@ -1,29 +1,21 @@
 """Proves de l'índex personal i l'aïllament de les finestres per patologia."""
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from unittest import mock
 
 from fastapi import HTTPException
 
 from backend import forecast
 from backend.core import catalog
-from backend.forecast import service
+from backend.forecast import routes, service
 
+from test_community import Base
 from test_forecast import T0, ForecastCase, entry
 
 DISEASES = ("alzheimer", "parkinson", "als", "huntington", "duchenne", "mg", "sma")
 
 
 class DiseaseForecastTests(ForecastCase):
-    def setUp(self):
-        super().setUp()
-        # Lliurament en paral·lel: la integració executa les mateixes proves amb el catàleg real.
-        if not hasattr(catalog, "catalog_for"):
-            def fixture_catalog(disease):
-                return (catalog.item(f"{disease}_symptom", f"Símptoma {disease}", "symptom", catalog.SEVERITY),)
-
-            self.enterContext(mock.patch.object(catalog, "catalog_for", fixture_catalog, create=True))
-
     def symptom(self, disease):
         ms_ids = {item["id"] for item in catalog.catalog_for("ms")}
         return next(item for item in catalog.catalog_for(disease)
@@ -160,3 +152,75 @@ class DiseaseForecastTests(ForecastCase):
         self.assertIsNone(within["current"]["target_window"])
         self.assertFalse(within["recent_crisis"])
         self.assertEqual(forecast.forecast_state(self.conn, migrated, end)["outcomes"], [])
+
+
+class DiseaseForecastHttpTests(Base):
+    def test_registration_diary_episode_and_forecast_history_for_every_catalog(self):
+        ms_ids = catalog.ids_for("ms")
+        for index, disease in enumerate(("ms", *DISEASES)):
+            with self.subTest(disease=disease):
+                client = self.open_client()
+                session = self.register(f"DEMO-PREV{index}", f"boira_{index}", client=client).json()
+                self.complete_patient_profile(disease, client=client)
+                items = self.call("GET", "/catalog", client=client).json()
+                symptom = next(item for item in items if item["category"] == "symptom"
+                               and item["kind"] == "ordinal"
+                               and (item["id"] == "vision" if disease == "ms" else item["id"] not in ms_ids))
+                key = symptom["id"]
+                sign, _ = catalog.signs_for(disease)[0]
+                cold = self.call("GET", "/predictions", client=client).json()["current"]
+                self.assertEqual(cold["data_sufficiency"]["level"], "insufficient")
+                self.assertIsNone(cold["target_window"])
+                if disease == "ms":
+                    self.assertIsInstance(cold["score"], int)
+                else:
+                    self.assertIsNone(cold["score"])
+
+                today = date.fromisoformat(session["today"])
+                days = {}
+                for age in range(13, -1, -1):
+                    day = (today - timedelta(days=age)).isoformat()
+                    values = {key: 3 if age < 3 else 0}
+                    saved = self.call("PUT", f"/daily/{day}", client=client, json={"values": values}).json()
+                    days[day] = saved
+                latest = datetime.fromisoformat(days[today.isoformat()]["updated_at"])
+                episode = self.call("POST", "/episodes", client=client, json={
+                    "start_at": (latest - timedelta(hours=2)).isoformat(),
+                    "end_at": (latest - timedelta(hours=1)).isoformat(),
+                    "symptoms": [key], "intensity": 2, "impact": 1, "crisis_signs": [sign],
+                    "classification": "self_reported",
+                    "reported_type": "relapse" if disease == "ms" else "other", "type_source": "self_reported",
+                }).json()
+                self.assertEqual(self.call("GET", "/daily", client=client).json()["entries"],
+                                 list(reversed(days.values())))
+                self.assertEqual(self.call("GET", "/episodes", client=client).json(), [episode])
+
+                issued_at = datetime.fromisoformat(episode["recorded_at"])
+                with mock.patch.object(routes, "utc_now", return_value=issued_at):
+                    state = self.call("GET", "/predictions", client=client).json()
+                prediction = state["current"]
+                self.assertEqual(prediction["data_sufficiency"]["level"], "preliminary")
+                self.assertEqual(state["recent_crisis"], disease == "ms")
+                if disease == "ms":
+                    self.assertEqual(prediction["model_source"], "synthetic_population")
+                    self.assertIsInstance(prediction["score"], int)
+                else:
+                    self.assertEqual(prediction["model_source"], "personal_diary")
+                    self.assertEqual(prediction["score_kind"], "index")
+                    self.assertEqual(prediction["score"], 100)
+                    self.assertEqual(prediction["episode_types"], [])
+                    self.assertEqual(prediction["factors"],
+                                     [{"id": key, "label": symptom["label"], "contribution": 100.0}])
+
+                window = prediction["target_window"]
+                end = datetime.fromisoformat(window["end_at"])
+                with mock.patch.object(routes, "utc_now", return_value=end):
+                    pending = self.call("GET", "/predictions", client=client).json()["pending"]
+                    self.assertEqual([row["id"] for row in pending], [window["id"]])
+                    outcome = self.call("PUT", f"/outcomes/{window['id']}", client=client,
+                                        json={"worsening": False}).json()
+                    closed = self.call("GET", "/predictions", client=client).json()
+                self.assertEqual(closed["outcomes"], [outcome])
+                self.assertEqual(closed["model"]["label_count"], 1 if disease == "ms" else 0)
+                exported = self.call("GET", "/export", client=client).json()["forecast"]
+                self.assertEqual(exported["predictions"][0], prediction)
