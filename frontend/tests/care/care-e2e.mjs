@@ -387,6 +387,15 @@ async function run(browser, origin) {
     await pro.getByRole("button", { name: "Finalitza la relació", exact: true }).click();
     await d("pro-revoke-confirm").click();
     await d("pro-overview").waitFor();
+    await d(`pro-patient-${patientName}`).waitFor({ state: "detached" });
+    assert.equal((await proContext.request.get(apiUrl(`/pro/patients/${relationId}`))).status(), 404);
+    // Després de recarregar la web tampoc no torna.
+    const [listed] = await Promise.all([
+      pro.waitForResponse((response) => response.url() === apiUrl("/pro/patients") && response.request().method() === "GET"),
+      pro.reload(),
+    ]);
+    assert(!(await listed.json()).some((item) => item.id === relationId), "La relació finalitzada no surt a la llista professional");
+    await d("pro-overview").waitFor();
     assert.equal(await d(`pro-patient-${patientName}`).count(), 0);
     await patient.reload();
     await openRelationsPage();
