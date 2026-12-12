@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from backend.app import create_app
 from backend import population
+from backend.community.store import OPEN_CHANNELS
 
 try:
     from tests.test_community import Base
@@ -37,10 +38,13 @@ class SharedCare(Base):
         self.call("GET", detail, 404, client=other)
         self.call("GET", path + "/messages", 404, client=other)
         self.call("PUT", path, json={"action": "revoke"})
-        revoked = self.call("GET", detail, client=doctor).json()
-        for field in ("disease", "disease_label", "patient_contact"):
-            self.assertFalse(revoked.get(field))
-        self.assertFalse(revoked["reports"]["shared"])
+        # Revocada: desapareix de la llista i del detall; cap dada (ni la malaltia) queda accessible.
+        self.call("GET", detail, 404, client=doctor)
+        self.call("GET", path + "/messages", 404, client=doctor)
+        self.call("GET", detail + "/reports", 403, client=doctor)
+        self.assertEqual(self.call("GET", "/pro/patients", client=doctor).json(), [])
+        for relation in self.call("GET", "/export", client=doctor).json()["community"]["relations"]:
+            self.assertFalse(relation.get("disease") or relation.get("disease_label"))
 
     def test_one_demo_patient_per_new_disease_on_restart(self):
         with self.db() as conn, conn:
@@ -96,16 +100,20 @@ class DiseaseJourney(unittest.TestCase):
                             self.assertEqual(current["data_sufficiency"]["level"], "insufficient")
                             self.assertFalse(current["episode_types"])
                         channels = client.get(API + "/forum/channels").json()
-                        self.assertEqual({c["id"] for c in channels if c["can_post"]}, {code})
+                        # Pacient: els quatre canals oberts i el de la seva malaltia; la resta, només lectura.
+                        writable = set(OPEN_CHANNELS) | {code}
+                        self.assertEqual({c["id"] for c in channels if c["can_post"]}, writable)
                         self.assertTrue(CODES <= {c["id"] for c in channels})
-                        for channel in CODES:
+                        for channel in sorted(CODES | set(OPEN_CHANNELS) | {"professionals"}):
                             url = API + f"/forum/channels/{channel}/posts"
                             self.assertEqual(client.get(url).status_code, 200)
-                            posted = client.post(url, json={"body": "Missatge de prova"})
-                            self.assertEqual(posted.status_code, 201 if code == channel else 403, posted.text)
+                            posted = client.post(url, json={"body": f"Missatge de prova {code}"})
+                            self.assertEqual(posted.status_code, 201 if channel in writable else 403, posted.text)
                         client.put(API + "/consents", json=dict(consents, health=False)).raise_for_status()
                         self.assertEqual(client.get(API + "/predictions").status_code, 403)
+                        # Sense consentiment de salut no s'exposa la malaltia: el canal propi es tanca, els oberts no.
                         self.assertEqual(client.post(API + f"/forum/channels/{code}/posts",
                                                      json={"body": "Privat"}).status_code, 403)
-                        self.assertFalse(any(c["can_post"] for c in client.get(API + "/forum/channels").json()))
+                        self.assertEqual({c["id"] for c in client.get(API + "/forum/channels").json() if c["can_post"]},
+                                         set(OPEN_CHANNELS))
 
