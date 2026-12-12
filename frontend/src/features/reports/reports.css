@@ -14,3 +14,4 @@
 .report-unread { font-size: .75rem; font-weight: 800; padding: .1rem .5rem; border-radius: 999px; background: var(--primary); color: #fff; }
 .reports-sharing { display: flex; gap: .4rem; align-items: flex-start; font-size: .9rem; margin: 0 0 .75rem; color: var(--muted); }
 .reports-sharing.on { color: var(--primary-dark); }
+.report-error { margin: .35rem 0 0; font-size: .875rem; font-weight: 600; color: #8a2f1f; }
