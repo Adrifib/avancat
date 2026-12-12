@@ -189,7 +189,9 @@ export default function App() {
     setSession(next);
     setState("ready");
     if (!next) setOnboarding(false);
-    if (next?.user.id !== previous?.user.id || next?.consents.health !== previous?.consents.health) {
+    if (next?.user.id !== previous?.user.id ||
+        next?.consents.health !== previous?.consents.health ||
+        next?.consents.weather !== previous?.consents.weather) {
       updates.current?.postMessage(null);
     }
   }, []);
