@@ -86,24 +86,64 @@ function fallback(): Disease[] {
 }
 
 let cache: Promise<Disease[]> | null = null;
+const TIMEOUT_MS = 8000;
 
-/** GET /diseases una sola vegada per pàgina; si el servidor encara no el té, la llista de reserva. */
-export function loadDiseases(): Promise<Disease[]> {
-  cache ??= api<Disease[]>("/diseases").then(
-    (list) => (Array.isArray(list) && list.length ? list : fallback()),
-    () => { cache = null; return fallback(); },
-  );
+/** GET /diseases una sola vegada per pàgina. Només es desa una resposta bona: un error o un temps
+ * d'espera esgotat es poden tornar a provar. */
+export function fetchDiseases(): Promise<Disease[]> {
+  cache ??= (async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    try {
+      const list = await api<Disease[]>("/diseases", { signal: controller.signal });
+      if (!Array.isArray(list) || !list.length) throw new Error("Llista de malalties buida");
+      return list;
+    } finally {
+      clearTimeout(timer);
+    }
+  })();
+  cache.catch(() => { cache = null; });
   return cache;
 }
 
+/** Compatibilitat: si el servidor falla, la llista de reserva (només noms i signes d'EM). */
+export function loadDiseases(): Promise<Disease[]> {
+  return fetchDiseases().catch(() => fallback());
+}
+
 export function useDiseases() {
-  const [list, setList] = useState<Disease[] | null>(null);
+  return useDiseaseList().list ?? null;
+}
+
+export type DiseaseList = { list: Disease[] | null; loading: boolean; failed: boolean; retry: () => void };
+
+/** Estat complet de GET /diseases: permet ensenyar «carregant» o «error» amb un botó per reintentar. */
+export function useDiseaseList(): DiseaseList {
+  const [state, setState] = useState<{ status: "loading" | "ok" | "failed"; list: Disease[] | null }>({ status: "loading", list: null });
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
-    void loadDiseases().then((value) => { if (live) setList(value); });
+    setState((current) => ({ ...current, status: "loading" }));
+    fetchDiseases().then(
+      (list) => { if (live) setState({ status: "ok", list }); },
+      () => { if (live) setState({ status: "failed", list: fallback() }); },
+    );
     return () => { live = false; };
-  }, []);
-  return list;
+  }, [attempt]);
+  return {
+    list: state.status === "loading" ? null : state.list,
+    loading: state.status === "loading",
+    failed: state.status === "failed",
+    retry: () => setAttempt((value) => value + 1),
+  };
+}
+
+/** Signes propis d'una malaltia, o null si encara no se saben (cal esperar o reintentar).
+ * En EM hi ha sempre els signes coneguts de reserva. */
+export function knownSigns(id: string | null | undefined, state: DiseaseList): { id: string; label: string }[] | null {
+  if (id === "ms" || !id) return signsFor("ms", state.failed ? null : state.list);
+  if (state.loading || state.failed) return null;
+  return signsFor(id, state.list);
 }
 
 export function signsFor(id: string | null | undefined, list: Disease[] | null): { id: string; label: string }[] {

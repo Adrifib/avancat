@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, errorMessage, write } from "../api";
-import { DISEASE_IDS, DISEASE_LABELS, isDiseaseId, useDiseases } from "../diseases";
+import { DISEASE_IDS, DISEASE_LABELS, isDiseaseId, useDiseaseList } from "../diseases";
 import { approximateLocation } from "../location";
 import type { CatalogItem, Session } from "../types";
 import { Button, ErrorState } from "../ui";
@@ -29,12 +29,17 @@ export default function Onboarding({ session, onSession, onDone }: { session: Se
   // La malaltia es tria una sola vegada i sense preselecció: després no es pot canviar.
   const locked = isDiseaseId(session.profile.disease) ? session.profile.disease : null;
   const [disease, setDisease] = useState<string>(locked ?? "");
-  const diseases = useDiseases();
+  const diseaseList = useDiseaseList();
+  const diseases = diseaseList.list;
   const ms = disease === "ms";
-  const questions = useMemo(() => {
-    const own = diseases?.find((item) => item.id === disease)?.catalog;
-    return own && own.length ? own : catalog;
-  }, [diseases, disease, catalog]);
+  // Preguntes del dia habitual de la malaltia triada. /catalog (EM) només serveix per a l'EM: fora de l'EM,
+  // si GET /diseases encara no ha respost o ha fallat, val null i no es barregen preguntes d'una altra malaltia.
+  const questions = useMemo<CatalogItem[] | null>(() => {
+    const own = diseaseList.failed ? undefined : diseases?.find((item) => item.id === disease)?.catalog;
+    if (own && own.length) return own;
+    if (disease === "ms") return catalog;
+    return diseaseList.loading || diseaseList.failed ? null : own ?? [];
+  }, [diseases, diseaseList.failed, diseaseList.loading, disease, catalog]);
 
   useEffect(() => {
     if (step !== "survey") return;
@@ -93,7 +98,9 @@ export default function Onboarding({ session, onSession, onDone }: { session: Se
         cold_sensitivity: ms ? answers.cold_sensitivity : null,
         typical_sleep: answers.typical_sleep,
         prior_frequency: answers.prior_frequency || null,
-        baseline: Object.fromEntries(Object.entries(usual).filter(([, value]) => value !== null)),
+        // Només les respostes de les preguntes de la malaltia triada (les d'una tria anterior es guarden a l'estat però no s'envien).
+        baseline: Object.fromEntries(Object.entries(usual).filter(([id, value]) => value !== null
+          && (questions ?? []).some((item) => item.id === id && USUAL_IDS.includes(item.id)))),
         location: !consents.weather ? null : gps ?? (answers.city ? { mode: "city", city: answers.city } : null),
       });
     }
@@ -185,7 +192,17 @@ export default function Onboarding({ session, onSession, onDone }: { session: Se
               <option value="never">Mai</option><option value="rare">Rarament</option><option value="monthly">Cada mes</option><option value="weekly">Cada setmana</option><option value="unknown">No ho sé</option>
             </select>
           </label>
-          {questions.length > 0 && disease && (
+          {disease && !ms && questions === null && (
+            <div className="stack" style={{ gap: ".4rem" }} data-testid="onboarding-usual-state">
+              {diseaseList.failed ? (
+                <>
+                  <p role="alert" style={{ margin: 0 }}>No s’han pogut carregar les preguntes de {DISEASE_LABELS[disease as keyof typeof DISEASE_LABELS] ?? "la teva malaltia"}. Les respostes que ja has posat es conserven; també pots desar sense aquestes preguntes.</p>
+                  <Button variant="secondary" data-testid="onboarding-retry" onClick={diseaseList.retry}>Torna-ho a provar</Button>
+                </>
+              ) : <p role="status" className="muted" style={{ margin: 0 }}>Carregant les preguntes de la teva malaltia…</p>}
+            </div>
+          )}
+          {questions && questions.length > 0 && disease && (
             <fieldset className="choice stack" data-testid="onboarding-usual">
               <legend>Com és un dia normal per a tu?</legend>
               <p className="note" style={{ margin: 0 }}>Si ara passes una mala ratxa, respon pensant en els teus dies habituals: així la previsió no pren el que és dolent com a normal.</p>

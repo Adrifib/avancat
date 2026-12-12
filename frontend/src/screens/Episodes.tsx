@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { api, errorMessage, write } from "../api";
 import { formatDateTime, fromLocalInput, localDateTimeInput } from "../format";
-import { eventWords, signsFor, useDiseases } from "../diseases";
+import { eventWords, knownSigns, useDiseaseList } from "../diseases";
 import type { DiseaseId } from "../diseases";
 import type { CatalogItem, Episode, EpisodeInput, RelationDetail, ReportedType, SymptomChange, TypeSource } from "../types";
 import { Button, Empty, ErrorState, Loading } from "../ui";
@@ -95,8 +95,10 @@ export default function Episodes({ catalog, onClose, crisis = false, disease = "
 }) {
   const { data, error, loading, reload } = useLoad(() => api<Episode[]>("/episodes"));
   const [editing, setEditing] = useState<{ id: string | null; value: EpisodeInput } | null>(crisis ? { id: null, value: crisisDraft(disease) } : null);
-  const diseases = useDiseases();
-  const signs = signsFor(disease, diseases);
+  const diseases = useDiseaseList();
+  // null: els signes d'aquesta malaltia encara no han arribat (carregant o error amb reintent).
+  const known = knownSigns(disease, diseases);
+  const signs = known ?? [];
   const signLabel = (id: string) => signs.find((sign) => sign.id === id)?.label ?? id;
   const words = eventWords(disease);
   const marker = markerFor(disease);
@@ -170,6 +172,16 @@ export default function Episodes({ catalog, onClose, crisis = false, disease = "
                 <button type="button" className={`chip ${value.reported_type !== marker ? "chip-on" : ""}`} aria-pressed={value.reported_type !== marker}
                   onClick={() => set(value.reported_type === marker ? { reported_type: null, type_source: null } : {})}>No</button>
               </div>
+              {known === null && (
+                <div className="stack" style={{ gap: ".4rem", marginTop: ".5rem" }} data-testid="episode-signs-state">
+                  {diseases.failed ? (
+                    <>
+                      <p role="alert" style={{ margin: 0 }}>No s’han pogut carregar els signes de la teva malaltia. El que ja has escrit es conserva.</p>
+                      <Button variant="secondary" data-testid="episode-signs-retry" onClick={diseases.retry}>Torna-ho a provar</Button>
+                    </>
+                  ) : <p role="status" className="muted" style={{ margin: 0 }}>Carregant els signes de la teva malaltia…</p>}
+                </div>
+              )}
               {signs.length > 0 && <>
               <p style={{ margin: ".5rem 0 0", fontWeight: 700 }}>{disease === "ms" ? "Quins signes nous tens?" : "Què ha canviat?"}</p>
               <div className="chips" role="group" aria-label={disease === "ms" ? "Signes nous" : "Signes del canvi"}>
