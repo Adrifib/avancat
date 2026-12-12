@@ -128,7 +128,14 @@ def ensure(conn, user_id, now=None):
 
 
 def _summary(row, reader_id=None, read_at=None):
-    data = json.loads(row["data"])
+    data = builder.snapshot_view(json.loads(row["data"]))
+    if row["kind"] == "weekly":
+        summary = data["summary"]
+        highlight = summary[1] if len(summary) > 1 else data["title"]
+    else:
+        episode = data["episode"]
+        fallback = "Brot declarat" if disease_of(data) == "ms" else "Episodi declarat"
+        highlight = ", ".join(episode["signs"]) or episode["type"] or fallback
     view = {
         "id": row["id"],
         "kind": row["kind"],
@@ -136,9 +143,7 @@ def _summary(row, reader_id=None, read_at=None):
         "period_start": row["period_start"],
         "period_end": row["period_end"],
         "created_at": row["created_at"],
-        "highlight": (data.get("summary") or [None, None])[1] if row["kind"] == "weekly"
-        else ", ".join(data["episode"]["signs"]) or data["episode"]["type"]
-        or ("Brot declarat" if disease_of(data) == "ms" else "Episodi declarat"),
+        "highlight": highlight,
     }
     if reader_id is not None:
         view["read_at"] = read_at

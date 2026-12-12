@@ -1,11 +1,12 @@
 """Regression checks for cross-module report generation without relying on the seed."""
 from datetime import date, timedelta
+import json
 import re
 import unittest
 from unittest.mock import patch
 
 from backend.core import catalog
-from backend.reports import builder, render
+from backend.reports import builder, render, store
 
 try:
     from tests.test_reports import Base, pdf_text
@@ -20,6 +21,62 @@ def document_text(content):
 
 
 class ReportDomains(unittest.TestCase):
+    def test_weekly_fatigue_type_in_every_disease(self):
+        episode = {
+            "id": "fatigue-case", "start_at": "2026-11-30T12:00:00Z", "intensity": 1, "impact": 1,
+            "symptoms": ["fatigue"], "reported_type": "fatigue", "type_source": "self_reported",
+        }
+        for disease in catalog.DISEASES:
+            with self.subTest(disease=disease):
+                data = builder.weekly("ponent", date(2026, 11, 30), [], [episode], "UTC", disease)
+                expected = "Fluctuació de fatiga" if disease == "ms" else "Fluctuació de cansament"
+                self.assertEqual(data["episodes"][0]["type"], expected)
+                self.assertFalse(data["episodes"][0]["crisis"])
+                pdf = render.render({"id": "test", "created_at": "2026-12-01T10:00:00Z", "data": data})
+                text = document_text(pdf)
+                self.assertIn(expected, text)
+                self.assertNotIn("Fatiga extrema", text)
+                sign, label = catalog.signs_for(disease)[0]
+                marked = {**episode, "crisis_signs": [sign]}
+                crisis = builder.crisis("ponent", marked, [], "UTC", disease)
+                pdf = render.render({"id": "test", "created_at": "2026-12-01T10:00:00Z", "data": crisis})
+                episode_text = document_text(pdf)
+                self.assertIn(expected, episode_text)
+                self.assertIn(label, episode_text)
+                if disease != "ms":
+                    self.assertNotRegex((text + episode_text).casefold(), "brot|esclerosi múltiple")
+                    for invalid in ("relapse", "pseudo"):
+                        old = {**episode, "reported_type": invalid}
+                        weekly = builder.weekly("ponent", date(2026, 11, 30), [], [old], "UTC", disease)
+                        self.assertFalse(weekly["episodes"][0]["crisis"])
+                        self.assertIsNone(weekly["episodes"][0]["type"])
+
+    def test_legacy_non_ms_snapshots_filter_foreign_signs_and_labels(self):
+        episode = {
+            "id": "old", "start_at": "2026-11-30T12:00:00Z", "intensity": 1, "impact": 1,
+            "symptoms": ["vision"], "crisis_signs": ["vision_loss"], "infection": True,
+        }
+        days = [{"date": "2026-11-30", "values": {"vision": 1, "fatigue": 0}}]
+        for reported in ("relapse", "pseudo"):
+            episode["reported_type"] = reported
+            weekly = builder.weekly("ponent", date(2026, 11, 30), days, [episode], "UTC")
+            crisis = builder.crisis("ponent", episode, days, "UTC")
+            for data in (weekly, crisis):
+                with self.subTest(kind=data["kind"], reported=reported):
+                    data["disease"] = "parkinson"
+                    entry = data["episode"] if data["kind"] == "crisis" else data["episodes"][0]
+                    entry["signs"].extend(["vision_loss", "off_episode", "Caiguda"])
+                    data.setdefault("summary", []).append("Possible brot")
+                    row = {"id": "test", "created_at": "2026-12-01T10:00:00Z", "kind": data["kind"],
+                           "period_start": "2026-11-30", "period_end": "2026-12-06", "data": json.dumps(data)}
+                    text = document_text(render.render({**row, "data": data}))
+                    self.assertIn("Malaltia de Parkinson", text)
+                    self.assertIn("Període OFF", text)
+                    self.assertIn("Caiguda", text)
+                    self.assertIn("Fatiga", text)
+                    combined = text + str(store._summary(row))
+                    self.assertNotRegex(combined.casefold(), "esclerosi múltiple|brot|visió|vision_loss|off_episode")
+
     def test_isolated_disease_domains_and_pdf(self):
         day = {"date": "2026-11-30", "values": {"motor_change": 2, "vision": 1}}
         episode = {"id": "test", "start_at": "2026-11-30T12:00:00+00:00",

@@ -3,7 +3,7 @@ from datetime import date, datetime
 
 from backend.core import catalog
 
-from .builder import date_label, scale_value
+from .builder import date_label, scale_value, snapshot_view
 from .pdf import INK, MARGIN, MUTED, Document
 
 DISCLAIMER = ("Informe generat automàticament per l’app «Demà, millor» a partir de les dades que el pacient ha "
@@ -23,7 +23,7 @@ def _number(value):
 
 
 def render(report):
-    data = report["data"]
+    data = snapshot_view(report["data"])
     generated = datetime.fromisoformat(report["created_at"]).strftime("%d/%m/%Y %H:%M")
 
     def header(doc):
