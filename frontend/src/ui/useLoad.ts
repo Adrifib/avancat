@@ -1,30 +1,32 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage } from "../api";
 
-export function useLoad<T>(load: () => Promise<T>, deps: unknown[] = []) {
+export function useLoad<T>(load: (signal: AbortSignal) => Promise<T>, deps: unknown[] = []) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const active = useRef(0);
+  const active = useRef<AbortController>(null);
 
   const reload = useCallback(async () => {
-    const ticket = ++active.current;
+    active.current?.abort();
+    const controller = new AbortController();
+    active.current = controller;
     setLoading(true);
     setError(null);
     try {
-      const value = await load();
-      if (ticket === active.current) setData(value);
+      const value = await load(controller.signal);
+      if (!controller.signal.aborted) setData(value);
     } catch (failure) {
-      if (ticket === active.current) setError(errorMessage(failure));
+      if (!controller.signal.aborted) setError(errorMessage(failure));
     } finally {
-      if (ticket === active.current) setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 
   useEffect(() => {
     void reload();
-    return () => { active.current++; };
+    return () => { active.current?.abort(); };
   }, [reload]);
 
   return { data, error, loading, reload, setData };

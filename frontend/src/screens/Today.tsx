@@ -1,6 +1,6 @@
 import { api } from "../api";
-import { formatDate, formatDateTime, formatNumber, formatSigned, formatTime } from "../format";
-import type { Daily, Forecast, Weather } from "../types";
+import { formatDate, formatDateTime, formatNumber, formatSigned } from "../format";
+import type { Forecast, Weather } from "../types";
 import { Button, Card, ErrorState, Loading } from "../ui";
 import { useLoad } from "../ui/useLoad";
 
@@ -13,13 +13,7 @@ const SOURCES: Record<Weather["source"], string> = {
 };
 const LEVELS = { insufficient: "Dades insuficients", preliminary: "Estimació preliminar", personal: "Ajustada a tu" };
 
-function band(score: number) {
-  if (score >= 67) return { label: "Més probable que un dia habitual", tone: "high" };
-  if (score >= 34) return { label: "Similar a un dia habitual", tone: "mid" };
-  return { label: "Menys probable que un dia habitual", tone: "low" };
-}
-
-export function WeatherBlock({ weather }: { weather: Weather | null }) {
+function WeatherBlock({ weather, timezone }: { weather: Weather | null; timezone: string }) {
   if (!weather || weather.source === "missing") {
     return <p className="note">Sense dades meteorològiques. Pots activar-les a Perfil amb una ciutat.</p>;
   }
@@ -31,22 +25,27 @@ export function WeatherBlock({ weather }: { weather: Weather | null }) {
         <div><dt>Pressió (nivell del mar)</dt><dd>{formatNumber(weather.pressure_hpa, "hPa", 0)}</dd></div>
         <div><dt>Canvi tèrmic</dt><dd>{formatSigned(weather.temperature_change_c, "°C")}</dd></div>
       </dl>
-      <p className="note">
-        Origen: {SOURCES[weather.source]}{weather.provider ? ` · ${weather.provider}` : ""}.
-        {weather.valid_from && <> Vigència: {formatDateTime(weather.valid_from)} – {formatDateTime(weather.valid_to)}.</>}
-      </p>
+      <dl className="facts">
+        <div><dt>Origen</dt><dd>{SOURCES[weather.source]}
+          {weather.provider && <> · {weather.provider.startsWith("Open-Meteo")
+            ? <a href="https://open-meteo.com/">{weather.provider}</a> : weather.provider}</>}
+        </dd></div>
+        <div><dt>Emissió</dt><dd>{formatDateTime(weather.issued_at, timezone)}</dd></div>
+        <div><dt>Vigència</dt><dd>{formatDateTime(weather.valid_from, timezone)} – {formatDateTime(weather.valid_to, timezone)}</dd></div>
+      </dl>
     </div>
   );
 }
 
-export default function Today({ today, onCheckin, onEpisodes, onDiary, entryToday }: {
+export default function Today({ today, timezone, onCheckin, onEpisodes, onDiary, version }: {
   today: string;
+  timezone: string;
   onCheckin: () => void;
   onEpisodes: () => void;
   onDiary: () => void;
-  entryToday: Daily | null;
+  version: number;
 }) {
-  const { data, error, loading, reload } = useLoad(() => api<Forecast>("/predictions"), [entryToday?.updated_at]);
+  const { data, error, loading, reload } = useLoad(signal => api<Forecast>("/predictions", { signal }), [version, today]);
   const prediction = data?.current;
 
   return (
@@ -57,9 +56,8 @@ export default function Today({ today, onCheckin, onEpisodes, onDiary, entryToda
       </header>
 
       <Card className="cta">
-        <p>{entryToday ? "Ja tens el registre d’avui. El pots revisar quan vulguis." : "Encara no has fet el registre d’avui. Són 4–6 preguntes."}</p>
         <div className="row">
-          <Button data-testid="checkin-open" onClick={onCheckin}>{entryToday ? "Revisa el registre" : "Fes el registre"}</Button>
+          <Button data-testid="checkin-open" onClick={onCheckin}>Registre d’avui</Button>
           <Button variant="secondary" onClick={onEpisodes}>Episodis</Button>
         </div>
       </Card>
@@ -70,39 +68,46 @@ export default function Today({ today, onCheckin, onEpisodes, onDiary, entryToda
         <Card className="prediction" testId="prediction-card" title="Pròximes 24 hores">
           <p className="disclaimer" data-testid="prediction-disclaimer">{prediction.disclaimer || "Estimació experimental — model simulat, no validat clínicament"}</p>
           {prediction.score == null ? (
-            <p>Encara no hi ha prou registres per fer una estimació. Continua amb el registre diari.</p>
+            <p className="missing-score">Sense estimació</p>
           ) : (
-            <div className={`score score-${band(prediction.score).tone}`}>
+            <div className="score">
+              <span className="score-label">Estimació d’empitjorament autodeclarat</span>
               <span className="score-value">{prediction.score}<small>/100</small></span>
-              <span className="score-label">{band(prediction.score).label}</span>
-              <div className="meter" role="img" aria-label={`Puntuació ${prediction.score} de 100`}>
+              <div className="meter" role="meter" aria-label="Puntuació de l’estimació" aria-valuenow={prediction.score}
+                aria-valuemin={0} aria-valuemax={100}>
                 <span style={{ width: `${prediction.score}%` }} />
               </div>
             </div>
           )}
           <dl className="facts">
-            <div><dt>Finestra</dt><dd>{prediction.target_window ? `${formatDateTime(prediction.target_window.start_at)} – ${formatDateTime(prediction.target_window.end_at)}` : "—"}</dd></div>
-            <div><dt>Emesa</dt><dd>{formatTime(prediction.generated_at)}</dd></div>
+            <div><dt>Finestra</dt><dd>{prediction.target_window ? `${formatDateTime(prediction.target_window.start_at, timezone)} – ${formatDateTime(prediction.target_window.end_at, timezone)}` : "—"}</dd></div>
+            <div><dt>Emesa</dt><dd>{formatDateTime(prediction.generated_at, timezone)}</dd></div>
             <div><dt>Dades</dt><dd>{LEVELS[prediction.data_sufficiency.level]} · {Math.round(prediction.data_sufficiency.coverage * 100)}% de cobertura · {prediction.data_sufficiency.label_count} confirmacions</dd></div>
           </dl>
           {prediction.factors.length > 0 && (
             <>
-              <h3>Què hi influeix</h3>
+              <h3>Factors del model</h3>
               <ul className="factors">
-                {prediction.factors.map((factor) => (
+                {prediction.factors.slice(0, 3).map((factor) => (
                   <li key={factor.id}>
-                    <span aria-hidden="true" className={factor.contribution >= 0 ? "up" : "down"}>{factor.contribution >= 0 ? "▲" : "▼"}</span>
-                    {factor.label} <span className="muted">({factor.contribution >= 0 ? "augmenta" : "redueix"})</span>
+                    <span>{factor.label}</span>
+                    <strong aria-label={`Contribució en logit: ${formatSigned(factor.contribution, "", 2)}`}>
+                      {formatSigned(factor.contribution, "", 2)}
+                    </strong>
                   </li>
                 ))}
               </ul>
             </>
           )}
-          {prediction.missing_inputs.length > 0 && <p className="note">Falten dades: {prediction.missing_inputs.length} variables sense resposta recent.</p>}
-          <h3>Meteorologia</h3>
-          <WeatherBlock weather={prediction.weather} />
+          {prediction.missing_inputs.length > 0 && (
+            <details className="details-toggle">
+              <summary>Dades que falten ({prediction.missing_inputs.length})</summary>
+              <ul>{prediction.missing_inputs.map(input => <li key={input}>{input}</li>)}</ul>
+            </details>
+          )}
         </Card>
       )}
+      {prediction && <Card title="Meteorologia"><WeatherBlock weather={prediction.weather} timezone={timezone} /></Card>}
 
       {data && data.pending.length > 0 && (
         <Card className="cta">
@@ -111,7 +116,6 @@ export default function Today({ today, onCheckin, onEpisodes, onDiary, entryToda
         </Card>
       )}
 
-      <p className="note safety">Si notes un empitjorament important o que no passa, contacta amb el teu equip sanitari. En una emergència a Espanya, truca al 112.</p>
     </div>
   );
 }

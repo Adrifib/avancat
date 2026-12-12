@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "secondary" | "ghost" | "danger" };
@@ -13,6 +14,26 @@ export function Field({ label, hint, children, htmlFor }: { label: string; hint?
       {children}
       {hint && <p className="field-hint">{hint}</p>}
     </div>
+  );
+}
+
+export function Dialog({ labelledBy, onClose, children }: { labelledBy: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    dialog.showModal();
+    return () => { dialog.close(); };
+  }, []);
+
+  return (
+    <dialog ref={ref} className="sheet" aria-labelledby={labelledBy} onCancel={event => {
+      event.preventDefault();
+      onClose();
+    }}>
+      {children}
+    </dialog>
   );
 }
 
