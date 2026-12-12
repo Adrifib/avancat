@@ -139,6 +139,11 @@ servidor, ni fines, registros o ediciones posteriores a la emisión. `other` es 
 tiene fila. Los recuentos son descriptivos: no cambian la distribución simulada, el `score`, el
 ajuste personal ni generan confirmaciones. Se leen solo los episodios de la propia cuenta.
 
+El backend genera `recorded_at` y `updated_at` en UTC (ver `docs/contracts.md`, «Implementación en
+el backend»). Una fila anterior a la migración conserva `recorded_at = null` aunque después se le
+añada un tipo, así que nunca es elegible. La comparación usa el instante de emisión truncado al
+segundo: un informe registrado en el mismo segundo que la emisión cuenta a partir de la siguiente.
+
 ## 6. Procedencia meteorológica
 
 Cada bloque `weather` declara `source`, `provider`, `issued_at`, `valid_from` y `valid_to`.

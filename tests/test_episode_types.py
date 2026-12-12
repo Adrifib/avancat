@@ -1,76 +1,113 @@
+"""Pruebas unitarias del desglose por tipo (``dema-types-sim-1``).
+
+Sustituyen a las de ``dema-types-lit-1`` (reglas por síntomas y priors de literatura), que el
+contrato «Revisión del predictor tras PR #4» retiró.
+"""
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from backend.forecast.episode_types import (
-    LITERATURE_PRIOR,
-    TYPES,
-    base_confidence,
-    classify_episode,
-    diary_counts,
-    episode_types,
-)
+from backend.forecast import episode_types as types
 
 NOW = datetime(2026, 6, 1, 12, tzinfo=timezone.utc)
-NEUTRAL = {}
 
 
-def episode(symptoms, hours=48, infection=None, days_ago=10):
-    start = NOW - timedelta(days=days_ago)
-    return {"start_at": start.isoformat(), "end_at": (start + timedelta(hours=hours)).isoformat(),
-            "symptoms": symptoms, "infection": infection}
+def report(kind="relapse", source="clinician_reported", start_days=10, hours=48, recorded=None, updated=None,
+           symptoms=("vision",)):
+    start = NOW - timedelta(days=start_days)
+    end = start + timedelta(hours=hours) if hours is not None else None
+    recorded = recorded if recorded is not None else (end or start) + timedelta(hours=1)
+    return {
+        "start_at": start.isoformat(), "end_at": end.isoformat() if end else None,
+        "symptoms": list(symptoms), "intensity": 3, "impact": 3, "infection": None,
+        "classification": "self_reported", "symptom_change": "new",
+        "reported_type": kind, "type_source": source,
+        "recorded_at": recorded.isoformat(), "updated_at": (updated or recorded).isoformat(),
+    }
 
 
-def shares(features=NEUTRAL, profile=None, episodes=(), probability=50, confidence=50):
-    result = episode_types(features, profile or {}, list(episodes), NOW, probability, confidence)
-    return {item["id"]: item for item in result}, result
+class EligibilityTests(unittest.TestCase):
+    def test_only_closed_clinician_reports_known_at_as_of(self):
+        self.assertTrue(types.is_eligible(report(), NOW))
+        self.assertTrue(types.is_eligible(report(kind="other"), NOW))
+        for source in ("suspected", "self_reported", None):
+            self.assertFalse(types.is_eligible(report(source=source), NOW), source)
+        self.assertFalse(types.is_eligible(report(kind=None), NOW))
+        self.assertFalse(types.is_eligible(report(kind="unknown"), NOW))
+        self.assertFalse(types.is_eligible(report(hours=None), NOW))  # abierto
+        self.assertFalse(types.is_eligible(report(recorded=NOW + timedelta(seconds=1)), NOW))
+        self.assertFalse(types.is_eligible(report(updated=NOW + timedelta(seconds=1)), NOW))
+        self.assertFalse(types.is_eligible(report(start_days=1, hours=48), NOW))  # termina en el futuro
+        legacy = {**report(), "recorded_at": None, "updated_at": None}
+        self.assertFalse(types.is_eligible(legacy, NOW))
+        self.assertFalse(types.is_eligible({**report(), "recorded_at": "no és una data"}, NOW))
+        self.assertFalse(types.is_eligible(None, NOW))
+
+    def test_symptoms_never_decide_the_type(self):
+        # Mismos síntomas «focales», distinto origen: solo cuenta la valoración comunicada.
+        focal = ("vision", "weakness", "sensory", "mobility")
+        suspected = report(source="suspected", symptoms=focal)
+        reported = report(kind="fatigue", symptoms=focal)
+        counts = types.diary_counts([suspected, reported], NOW)
+        self.assertEqual(counts, {"relapse": 0, "pseudo": 0, "fatigue": 1})
+        self.assertFalse(hasattr(types, "classify_episode"))
+        self.assertFalse(hasattr(types, "LITERATURE_PRIOR"))
+
+    def test_counts_are_descriptive_and_ignore_other(self):
+        episodes = [report(), report(), report(kind="pseudo"), report(kind="other")]
+        self.assertEqual(types.diary_counts(episodes, NOW), {"relapse": 2, "pseudo": 1, "fatigue": 0})
+        self.assertEqual(types.diary_counts([], NOW), {"relapse": 0, "pseudo": 0, "fatigue": 0})
+        self.assertEqual(types.diary_counts(None, NOW), {"relapse": 0, "pseudo": 0, "fatigue": 0})
 
 
-class EpisodeTypeTests(unittest.TestCase):
-    def test_neutral_day_returns_literature_prior(self):
-        by_id, result = shares()
-        for name in TYPES:
-            self.assertEqual(by_id[name]["share"], round(100 * LITERATURE_PRIOR[name]))
-        self.assertEqual(sum(item["share"] for item in result), 100)
-        self.assertEqual(result[0]["id"], "fatigue")  # ordenado de más a menos probable
+class SyntheticReferenceTests(unittest.TestCase):
+    def test_reference_is_reproducible_and_sums_to_100(self):
+        first = types.synthetic_reference()
+        self.assertEqual(first, types.synthetic_reference(types.SIM_SEED, types.SIM_EPISODES))
+        self.assertEqual(first["seed"], 2026)
+        self.assertEqual(first["n"], 60)
+        self.assertEqual(sum(first["counts"].values()), 60)
+        self.assertEqual(sum(first["shares"].values()), 100)
+        self.assertIn("simulades", first["source"])
+        other = types.synthetic_reference(7)
+        self.assertEqual(sum(other["shares"].values()), 100)
 
-    def test_probability_is_episode_probability_times_share(self):
-        by_id, _ = shares(probability=40)
-        self.assertEqual(by_id["fatigue"]["probability"], 20)
+    def test_largest_remainder_breaks_ties_in_fixed_order(self):
+        self.assertEqual(types._largest_remainder({"relapse": 1, "pseudo": 1, "fatigue": 1}, 3),
+                         {"relapse": 34, "pseudo": 33, "fatigue": 33})
 
-    def test_signals_move_the_right_type(self):
-        self.assertEqual(shares({"infection": 1.0})[1][0]["id"], "pseudo")
-        self.assertEqual(shares({"symptoms": 0.8, "recent_worsening": 1.0, "infection": 0.0})[1][0]["id"], "relapse")
-        self.assertEqual(shares({"fatigue": 0.6, "fatigue_trend": 0.4})[1][0]["id"], "fatigue")
+    def test_joint_probability_uses_exact_fraction_and_half_up(self):
+        self.assertEqual(types.joint_probability(50, 21, 60), 18)   # 17,5 -> 18
+        self.assertEqual(types.joint_probability(47, 20, 60), 16)   # 15,67 -> 16
+        self.assertIsNone(types.joint_probability(None, 20, 60))
+        self.assertIsNone(types.joint_probability(50, 20, 0))
 
-    def test_survey_diagnosis_lowers_relapse_in_progressive_forms(self):
-        rrms = shares(profile={"diagnosis": "rrms"})[0]["relapse"]["share"]
-        ppms = shares(profile={"diagnosis": "ppms"})[0]["relapse"]["share"]
-        self.assertLess(ppms, rrms)
-        hot = shares(profile={"heat_sensitivity": 3})[0]["pseudo"]["share"]
-        self.assertGreater(hot, shares()[0]["pseudo"]["share"])
 
-    def test_diary_episodes_correct_the_prior(self):
-        relapses = [episode(["vision"], hours=72, days_ago=d) for d in (5, 40, 90)]
-        by_id, _ = shares(episodes=relapses)
-        self.assertGreater(by_id["relapse"]["share"], round(100 * LITERATURE_PRIOR["relapse"]))
-        self.assertEqual(by_id["relapse"]["diary_episodes"], 3)
-        self.assertGreater(by_id["relapse"]["confidence"], shares()[0]["relapse"]["confidence"])
+class OutputTests(unittest.TestCase):
+    def test_scope_follows_demo_flag_only(self):
+        self.assertEqual(types.type_scope({"demo": True}), "synthetic_demo")
+        self.assertEqual(types.type_scope({"demo": False, "profile": {"diagnosis": "rrms"}}), "unavailable")
+        self.assertEqual(types.type_scope({"demo": 1}), "unavailable")  # solo True explícito
+        self.assertEqual(types.type_scope(None), "unavailable")
 
-    def test_classification_rules(self):
-        self.assertEqual(classify_episode(episode(["weakness"], hours=48)), "relapse")
-        self.assertEqual(classify_episode(episode(["weakness"], hours=6)), "pseudo")
-        self.assertEqual(classify_episode(episode(["weakness"], infection=True)), "pseudo")
-        self.assertEqual(classify_episode(episode(["fatigue"])), "fatigue")
-        old = episode(["vision"], days_ago=400)
-        self.assertEqual(sum(diary_counts([old], NOW).values()), 0)
-        future = episode(["vision"], days_ago=-1)
-        self.assertEqual(sum(diary_counts([future], NOW).values()), 0)
+    def test_unavailable_rows_are_null_and_demo_rows_are_simulated(self):
+        episodes = [report(), report(kind="fatigue", source="suspected")]
+        hidden = types.episode_types("unavailable", 60, episodes, NOW)
+        self.assertEqual([row["id"] for row in hidden], ["relapse", "pseudo", "fatigue"])
+        for row in hidden:
+            self.assertEqual(set(row), {"id", "label", "share", "probability", "confidence_level", "diary_episodes"})
+            self.assertIsNone(row["share"])
+            self.assertIsNone(row["probability"])
+            self.assertEqual(row["confidence_level"], "low")
+        self.assertEqual([row["diary_episodes"] for row in hidden], [1, 0, 0])
 
-    def test_confidence_grows_with_evidence(self):
-        low = base_confidence(0.3, 0, 6, 12)
-        high = base_confidence(1.0, 5, 0, 12)
-        self.assertLess(low, high)
-        self.assertTrue(10 <= low <= 95 and 10 <= high <= 95)
+        reference = types.synthetic_reference()
+        demo = types.episode_types("synthetic_demo", 60, episodes, NOW)
+        self.assertEqual([row["share"] for row in demo], [reference["shares"][name] for name in types.TYPES])
+        self.assertLessEqual(abs(sum(row["probability"] for row in demo) - 60), 1)
+        self.assertEqual([row["diary_episodes"] for row in demo], [1, 0, 0])
+        # Los recuentos del diario no mueven la referencia simulada.
+        self.assertEqual([row["share"] for row in types.episode_types("synthetic_demo", 60, [], NOW)],
+                         [row["share"] for row in demo])
 
 
 if __name__ == "__main__":
