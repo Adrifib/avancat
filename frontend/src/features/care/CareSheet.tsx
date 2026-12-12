@@ -52,7 +52,7 @@ export default function CareSheet({ id, onClose, onChange }: { id: string; onClo
         )}
         {relation && relation.status === "active" && (
           <>
-            <p className="note">Aquest professional no veu el teu diari, episodis, prediccions ni costos. Només el que escriguis aquí.</p>
+            <p className="note">Aquest professional no veu el teu diari, episodis, prediccions ni costos: només el que escriguis aquí{relation.reports.shared ? " i els informes setmanals i de crisi que comparteixes" : ""}.</p>
             <Chat relation={relation} />
             <Requests relation={relation} onChange={onChange} />
             <Contact relation={relation} onSaved={() => void reload()} />

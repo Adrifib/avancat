@@ -22,6 +22,11 @@ const SOURCES: Record<Weather["source"], string> = {
 const LEVELS = { insufficient: "Dades insuficients", preliminary: "Estimació preliminar", personal: "Ajustada a tu" };
 
 const CONFIDENCE: Record<ConfidenceLevel, string> = { low: "baixa", medium: "mitjana", high: "alta" };
+function derivedConfidence(data: { level: string; coverage: number; label_count: number }): { level: ConfidenceLevel } {
+  if (data.level === "personal" && data.coverage >= 0.7) return { level: "high" };
+  if (data.level !== "insufficient" && data.coverage >= 0.5) return { level: "medium" };
+  return { level: "low" };
+}
 const CONFIDENCE_DOTS: Record<ConfidenceLevel, number> = { low: 1, medium: 2, high: 3 };
 const CONFIDENCE_HELP: Record<ConfidenceLevel, string> = {
   low: "Encara tenim poques dades teves: pren la xifra com una orientació aproximada.",
@@ -127,6 +132,8 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
   const prediction = data?.current;
   const firstName = session.user.name && session.user.name !== "Sense nom" ? session.user.name.split(" ")[0] : null;
   const level = prediction?.score != null ? band(prediction.score) : null;
+  // La confiança es mostra sempre: si el servidor no l'envia, es deriva de la suficiència de dades.
+  const confidence = prediction ? prediction.confidence ?? derivedConfidence(prediction.data_sufficiency) : null;
 
   return (
     <div className="screen today">
@@ -185,12 +192,12 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
                   <span className="level-pill"><level.Icon size={18} aria-hidden="true" />Probabilitat {level.word}</span>
                   <p style={{ margin: ".5rem 0 0", fontSize: ".9375rem" }}>{level.hint}</p>
                 </div>
-                {prediction.confidence && (
+                {confidence && (
                   <p className="confidence" data-testid="prediction-confidence">
                     <ShieldCheck size={18} aria-hidden="true" />
-                    <span>Evidència {CONFIDENCE[prediction.confidence.level]}</span>
+                    <span>Evidència {CONFIDENCE[confidence.level]}</span>
                     <span className="confidence-dots" aria-hidden="true">
-                      {[1, 2, 3].map((dot) => <i key={dot} className={dot <= CONFIDENCE_DOTS[prediction.confidence!.level] ? "on" : ""} />)}
+                      {[1, 2, 3].map((dot) => <i key={dot} className={dot <= CONFIDENCE_DOTS[confidence!.level] ? "on" : ""} />)}
                     </span>
                   </p>
                 )}
@@ -226,7 +233,7 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
             <h2 className="section-title" id="uncertainty-title" style={{ marginBottom: ".25rem" }}><FlaskConical size={20} aria-hidden="true" />Com llegir aquesta estimació</h2>
             <div className="uncertainty-row">
               <span className="icon-bubble" aria-hidden="true"><ShieldCheck size={18} /></span>
-              <p>{prediction.confidence ? CONFIDENCE_HELP[prediction.confidence.level] : "És una orientació aproximada, no una certesa."}</p>
+              <p>{confidence ? CONFIDENCE_HELP[confidence.level] : "És una orientació aproximada, no una certesa."}</p>
             </div>
             <div className="uncertainty-row">
               <span className="icon-bubble" aria-hidden="true"><FlaskConical size={18} /></span>
