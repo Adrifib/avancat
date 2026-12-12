@@ -3,7 +3,7 @@
 * `CostCalculationTests` treballa sobre SQLite en memòria amb una taula
   `users` mínima: valida els càlculs amb dates de referència fixes.
 * `CostIdempotencyTests` cobreix la clau d'idempotència de l'alta de
-  cobraments i el seed de 90 dies, també sobre SQLite en fitxer reobert.
+  cobraments i el seed de 200 dies, també sobre SQLite en fitxer reobert.
 * `CostHttpTests` passa per l'app completa (registre, consentiment, demo) i
   comprova el contracte HTTP v1, l'aïllament i els errors. `create_app` i
   `TestClient` s'importen dins d'aquestes proves: els casos modulars es poden
@@ -241,14 +241,15 @@ class CostCalculationTests(unittest.TestCase):
         self.assertEqual(len(exported["expenses"]), 4)
         self.assertEqual(len(exported["aids"]), 3)
         self.assertEqual(len(exported["payments"]), 1)
-        self.assertEqual(set(exported), {"expenses", "aids", "payments"})
+        self.assertEqual(set(exported), {"expenses", "aids", "payments", "care_logs", "income_losses", "receipts"})
         target = next(e for e in exported["expenses"] if e["amount_cents"] == 30_000)
         model.create_payment(self.conn, self.user, {
             "date": days(0), "amount_cents": 10_000, "expense_id": target["id"], "aid_id": None},
             TODAY, idempotency_key="cascade-key")
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM cost_payment_keys").fetchone()[0], 1)
         self.conn.execute("DELETE FROM users WHERE id = ?", (self.user,))
-        for table in ("cost_expenses", "cost_aids", "cost_payments", "cost_expense_aids", "cost_payment_keys"):
+        for table in ("cost_expenses", "cost_aids", "cost_payments", "cost_expense_aids", "cost_payment_keys",
+                      "cost_care_logs", "cost_income_losses", "cost_receipts"):
             self.assertEqual(self.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
 
 
@@ -398,7 +399,7 @@ class CostIdempotencyTests(unittest.TestCase):
         self.assertEqual(self.refund("after-upgrade"), first)
         self.assertEqual(self.balance(), 30_000)
 
-    def test_demo_seed_disability_aid_starts_90_days_ago(self):
+    def test_demo_seed_disability_aid_starts_200_days_ago(self):
         costs.seed_demo(self.conn, self.USER, TODAY)  # segona execució: no-op
         self.reopen()
         costs.seed_demo(self.conn, self.USER, TODAY)
@@ -410,9 +411,10 @@ class CostIdempotencyTests(unittest.TestCase):
         disability = next(a for a in aids if a["type"] == "disability")
         self.assertEqual(disability["status"], "pending")
         self.assertIsNone(disability["resolved_on"])
-        self.assertEqual(disability["applied_on"], days(-90))
+        self.assertEqual(disability["applied_on"], days(-200))
+        self.assertEqual(disability["assessed_on"], days(-60))
         self.assertEqual({a["type"]: a["applied_on"] for a in aids},
-                         {"disability": days(-90), "dependence": days(-50), "benefit": days(-120)})
+                         {"disability": days(-200), "dependence": days(-120), "benefit": days(-120)})
         self.assertEqual(sorted((e["status"], e["amount_cents"]) for e in expenses),
                          [("paid", 8_000), ("paid", 12_000), ("paid", 30_000), ("planned", 25_000)])
 
@@ -422,8 +424,16 @@ class CostIdempotencyTests(unittest.TestCase):
                                             "current_net_cents": 50_000})
         self.assertEqual(start["unallocated_aid_cents"], 15_000)
         row = next(r for r in start["by_aid"] if r["aid_id"] == disability["id"])
-        self.assertEqual(row["elapsed_days"], 90)
+        self.assertEqual(row["elapsed_days"], 200)
+        self.assertEqual(row["legal_days"], 180)
+        self.assertEqual(row["overdue_days"], 20)
         self.assertEqual(row["gross_cents"], 50_000)
+        dependence_row = next(r for r in start["by_aid"] if r["type"] == "dependence")
+        self.assertEqual(dependence_row["overdue_days"], 30)
+        self.assertEqual(start["income_loss"]["waiting_cents"], 60_000)
+        self.assertEqual(start["care"]["waiting_minutes"], 1_050)
+        self.assertEqual(start["care"]["waiting_value_cents"], 16_713)
+        self.assertEqual(start["burden"]["waiting_cents"], 50_000 + 60_000 + 16_713)
         self.assertEqual(sum(r["gross_cents"] for r in start["by_aid"]), 92_000)
 
         self.refund("seed-check")
@@ -487,6 +497,32 @@ class CostHttpTests(unittest.TestCase):
         self.request("GET", "/costs/summary?as_of=" + tomorrow, 422)
         self.request("GET", "/costs/summary?as_of=no-date", 422)
 
+    def test_receipt_care_and_income_routes(self):
+        today = date.fromisoformat(self.account(self.client, "DEMO-TIQUET1"))
+        expense = self.request("POST", "/expenses", json={
+            "date": today.isoformat(), "category": "medication", "amount_cents": 1_250, "status": "paid",
+            "title": "Farmàcia", "description": "Vitamina D"})
+        self.assertEqual(expense["title"], "Farmàcia")
+        self.request("GET", f"/expenses/{expense['id']}/receipt", 404)
+        stored = self.request("PUT", f"/expenses/{expense['id']}/receipt", json={"data": PNG_1PX})
+        self.assertTrue(stored["has_receipt"])
+        response = self.client.get(f"/api/v1/expenses/{expense['id']}/receipt")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["content-type"], "image/png")
+        self.assertIn("no-store", response.headers["cache-control"])
+        self.assertEqual(response.headers["x-content-type-options"], "nosniff")
+        self.request("PUT", f"/expenses/{expense['id']}/receipt", 422, json={"data": "aGVsbG8="})
+        self.request("DELETE", f"/expenses/{expense['id']}/receipt", 204)
+        log = self.request("POST", "/care-logs", json={"date": today.isoformat(), "minutes": 45, "task": "accompany"})
+        self.assertEqual(self.request("GET", "/care-logs")[0]["id"], log["id"])
+        loss = self.request("POST", "/income-losses", json={
+            "date": today.isoformat(), "amount_cents": 9_000, "reason": "reduced_hours", "person": "carer"})
+        summary = self.request("GET", "/costs/summary")
+        self.assertEqual(summary["care"]["total_minutes"], 45)
+        self.assertEqual(summary["income_loss"]["total_cents"], 9_000)
+        self.request("DELETE", "/income-losses/" + loss["id"], 204)
+        self.request("DELETE", "/care-logs/" + log["id"], 204)
+
     def test_crud_isolation_and_errors(self):
         today = date.fromisoformat(self.account(self.client, "DEMO-COSTA1"))
         aid = self.request("POST", "/aids", json={
@@ -496,7 +532,8 @@ class CostHttpTests(unittest.TestCase):
             "date": (today - timedelta(days=3)).isoformat(), "category": "transport", "amount_cents": 4_250,
             "description": "Taxi", "status": "paid", "aid_ids": [aid["id"]]})
         self.assertEqual(expense["aid_ids"], [aid["id"]])
-        self.assertEqual(set(expense), {"id", "date", "category", "amount_cents", "description", "status", "aid_ids"})
+        self.assertEqual(set(expense), {"id", "date", "category", "amount_cents", "title", "description", "status",
+                                        "aid_ids", "has_receipt"})
         updated = self.request("PUT", "/expenses/" + expense["id"], json={**{
             k: v for k, v in expense.items() if k != "id"}, "amount_cents": 5_000})
         self.assertEqual(updated["amount_cents"], 5_000)
@@ -577,3 +614,118 @@ class CostHttpTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+PNG_1PX = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+
+
+class CostBurdenTests(unittest.TestCase):
+    """Nom, descripció i tiquet de les despeses; fites del tràmit; cures i ingressos perduts."""
+
+    USER = "33333333-3333-4333-8333-333333333333"
+    OTHER = "44444444-4444-4444-8444-444444444444"
+
+    def setUp(self):
+        self.conn = open_db()
+        self.conn.executemany("INSERT INTO users (id) VALUES (?)", [(self.USER,), (self.OTHER,)])
+        self.addCleanup(self.conn.close)
+        from backend.costs import burden
+        self.burden = burden
+
+    def aid(self, **extra):
+        body = {"type": "dependence", "applied_on": days(-150), "status": "pending", "resolved_on": None}
+        body.update(extra)
+        return model.create_aid(self.conn, self.USER, body, TODAY)
+
+    def test_expense_title_description_and_receipt(self):
+        expense = model.create_expense(self.conn, self.USER, {
+            "date": days(-1), "category": "therapy", "amount_cents": 4_500, "status": "paid",
+            "title": "  Psicòloga  ", "description": "Sessió quinzenal"}, TODAY)
+        self.assertEqual(expense["title"], "Psicòloga")
+        self.assertEqual(expense["description"], "Sessió quinzenal")
+        self.assertFalse(expense["has_receipt"])
+        with self.assertRaises(HTTPException):
+            model.create_expense(self.conn, self.USER, {
+                "date": days(-1), "category": "therapy", "amount_cents": 1, "title": "x" * 81}, TODAY)
+        stored = self.burden.put_receipt(self.conn, self.USER, expense["id"], {"data": "data:image/png;base64," + PNG_1PX})
+        self.assertTrue(stored["has_receipt"])
+        self.assertTrue(model.list_expenses(self.conn, self.USER)[0]["has_receipt"])
+        mime, data = self.burden.get_receipt(self.conn, self.USER, expense["id"])
+        self.assertEqual(mime, "image/png")
+        self.assertTrue(data.startswith(b"\x89PNG"))
+        # Un altre compte no hi té accés.
+        with self.assertRaises(HTTPException) as caught:
+            self.burden.get_receipt(self.conn, self.OTHER, expense["id"])
+        self.assertEqual(caught.exception.status_code, 404)
+        # Només imatges reals (els bytes manen, no el que diu el client).
+        import base64
+        for bad in ("no-base64!!", base64.b64encode(b"<svg></svg>").decode()):
+            with self.assertRaises(HTTPException):
+                self.burden.put_receipt(self.conn, self.USER, expense["id"], {"data": bad})
+        self.assertEqual(len(model.export_data(self.conn, self.USER)["receipts"]), 1)
+        self.burden.delete_receipt(self.conn, self.USER, expense["id"])
+        self.assertFalse(model.get_expense(self.conn, self.USER, expense["id"])["has_receipt"])
+        # Esborrar la despesa esborra el tiquet en cascada.
+        self.burden.put_receipt(self.conn, self.USER, expense["id"], {"data": PNG_1PX})
+        model.delete_expense(self.conn, self.USER, expense["id"])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM cost_receipts").fetchone()[0], 0)
+
+    def test_aid_milestones(self):
+        aid = self.aid(assessed_on=days(-100))
+        self.assertEqual(aid["assessed_on"], days(-100))
+        self.assertIsNone(aid["pia_on"])
+        approved = model.update_aid(self.conn, self.USER, aid["id"], {
+            "type": "dependence", "applied_on": days(-150), "status": "approved", "resolved_on": days(-40),
+            "assessed_on": days(-100), "pia_on": days(-10), "outcome": "Grau II"}, TODAY)
+        self.assertEqual((approved["pia_on"], approved["outcome"]), (days(-10), "Grau II"))
+        for wrong in ({"assessed_on": days(-200)}, {"assessed_on": days(1)},
+                      {"pia_on": days(-10)},  # pendent: encara sense grau
+                      {"type": "disability", "status": "approved", "resolved_on": days(-40), "pia_on": days(-5)}):
+            with self.assertRaises(HTTPException):
+                self.aid(**wrong)
+        summary = costs.summarize(self.conn, self.USER, TODAY)
+        row = summary["by_aid"][0]
+        self.assertEqual((row["legal_days"], row["overdue_days"]), (90, 20))
+
+    def test_care_and_income_in_waits(self):
+        self.aid()  # espera des de fa 150 dies, encara oberta
+        self.burden.create_care_log(self.conn, self.USER, {
+            "date": days(-5), "minutes": 90, "carer": "Mare", "task": "home"}, TODAY)
+        self.burden.create_care_log(self.conn, self.USER, {
+            "date": days(-400), "minutes": 30, "task": "personal"}, TODAY)  # fora de l'espera
+        self.burden.create_income_loss(self.conn, self.USER, {
+            "date": days(-20), "amount_cents": 30_000, "reason": "sick_leave"}, TODAY)
+        for wrong in ({"date": days(1), "minutes": 10}, {"date": days(-1), "minutes": 0},
+                      {"date": days(-1), "minutes": 1441}, {"date": days(-1), "minutes": 10, "task": "x"}):
+            with self.assertRaises(HTTPException):
+                self.burden.create_care_log(self.conn, self.USER, wrong, TODAY)
+        with self.assertRaises(HTTPException):
+            self.burden.create_income_loss(self.conn, self.USER, {
+                "date": days(-1), "amount_cents": 100, "reason": "sick_leave", "person": "veí"}, TODAY)
+        summary = costs.summarize(self.conn, self.USER, TODAY)
+        self.assertEqual(summary["care"]["total_minutes"], 120)
+        self.assertEqual(summary["care"]["waiting_minutes"], 90)
+        self.assertEqual(summary["care"]["waiting_value_cents"], 1_433)
+        self.assertEqual(summary["income_loss"], {"total_cents": 30_000, "waiting_cents": 30_000,
+                                                  "by_reason": {"sick_leave": 30_000}})
+        self.assertEqual(summary["burden"]["waiting_cents"], 30_000 + 1_433)
+        self.assertEqual(summary["by_aid"][0]["care_minutes"], 90)
+        # Un altre compte no veu ni pot tocar aquests registres.
+        log = self.burden.list_care_logs(self.conn, self.USER)[0]
+        with self.assertRaises(HTTPException):
+            self.burden.delete_care_log(self.conn, self.OTHER, log["id"])
+        self.assertEqual(costs.summarize(self.conn, self.OTHER, TODAY)["care"]["total_minutes"], 0)
+        exported = model.export_data(self.conn, self.USER)
+        self.assertEqual((len(exported["care_logs"]), len(exported["income_losses"])), (2, 1))
+
+    def test_old_database_gets_new_columns(self):
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.execute("CREATE TABLE users (id TEXT PRIMARY KEY)")
+        for statement in model.SCHEMA:
+            conn.execute(statement)
+        costs.schema(conn)
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(cost_aids)")}
+        self.assertTrue({"assessed_on", "pia_on", "outcome"} <= columns)
+        costs.schema(conn)  # idempotent
+        conn.close()

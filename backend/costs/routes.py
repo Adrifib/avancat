@@ -13,7 +13,7 @@ from fastapi import APIRouter, Body, Depends, Header, Response
 
 from backend.core import db, require_health
 
-from . import model
+from . import burden, model
 from .summary import summarize
 
 router = APIRouter(tags=["costs"])
@@ -45,6 +45,76 @@ def update_expense(item_id: str, payload: Any = Body(None), user: dict = Depends
 @router.delete("/expenses/{item_id}", status_code=204)
 def delete_expense(item_id: str, user: dict = Depends(require_health), conn: sqlite3.Connection = Depends(db)):
     model.delete_expense(conn, user["id"], item_id)
+    return _no_content()
+
+
+# --- Tiquets ----------------------------------------------------------------
+
+@router.put("/expenses/{item_id}/receipt")
+def put_receipt(item_id: str, payload: Any = Body(None), user: dict = Depends(require_health),
+                conn: sqlite3.Connection = Depends(db)):
+    return burden.put_receipt(conn, user["id"], item_id, payload)
+
+
+@router.get("/expenses/{item_id}/receipt")
+def get_receipt(item_id: str, user: dict = Depends(require_health), conn: sqlite3.Connection = Depends(db)):
+    mime, data = burden.get_receipt(conn, user["id"], item_id)
+    return Response(content=data, media_type=mime, headers={
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+        "Content-Disposition": "inline"})
+
+
+@router.delete("/expenses/{item_id}/receipt", status_code=204)
+def delete_receipt(item_id: str, user: dict = Depends(require_health), conn: sqlite3.Connection = Depends(db)):
+    burden.delete_receipt(conn, user["id"], item_id)
+    return _no_content()
+
+
+# --- Hores de cura i ingressos perduts --------------------------------------
+
+@router.get("/care-logs")
+def list_care_logs(user: dict = Depends(require_health), conn: sqlite3.Connection = Depends(db)):
+    return burden.list_care_logs(conn, user["id"])
+
+
+@router.post("/care-logs")
+def create_care_log(payload: Any = Body(None), user: dict = Depends(require_health),
+                    conn: sqlite3.Connection = Depends(db)):
+    return burden.create_care_log(conn, user["id"], payload, model.user_today(user))
+
+
+@router.put("/care-logs/{item_id}")
+def update_care_log(item_id: str, payload: Any = Body(None), user: dict = Depends(require_health),
+                    conn: sqlite3.Connection = Depends(db)):
+    return burden.update_care_log(conn, user["id"], item_id, payload, model.user_today(user))
+
+
+@router.delete("/care-logs/{item_id}", status_code=204)
+def delete_care_log(item_id: str, user: dict = Depends(require_health), conn: sqlite3.Connection = Depends(db)):
+    burden.delete_care_log(conn, user["id"], item_id)
+    return _no_content()
+
+
+@router.get("/income-losses")
+def list_income_losses(user: dict = Depends(require_health), conn: sqlite3.Connection = Depends(db)):
+    return burden.list_income_losses(conn, user["id"])
+
+
+@router.post("/income-losses")
+def create_income_loss(payload: Any = Body(None), user: dict = Depends(require_health),
+                       conn: sqlite3.Connection = Depends(db)):
+    return burden.create_income_loss(conn, user["id"], payload, model.user_today(user))
+
+
+@router.put("/income-losses/{item_id}")
+def update_income_loss(item_id: str, payload: Any = Body(None), user: dict = Depends(require_health),
+                       conn: sqlite3.Connection = Depends(db)):
+    return burden.update_income_loss(conn, user["id"], item_id, payload, model.user_today(user))
+
+
+@router.delete("/income-losses/{item_id}", status_code=204)
+def delete_income_loss(item_id: str, user: dict = Depends(require_health), conn: sqlite3.Connection = Depends(db)):
+    burden.delete_income_loss(conn, user["id"], item_id)
     return _no_content()
 
 

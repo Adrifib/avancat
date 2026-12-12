@@ -3,19 +3,32 @@ import type { FormEvent, ReactNode } from "react";
 import { api } from "../../api";
 import { centsToInput, formatCents, formatDate, formatDays, formatMonth, parseEuros } from "./money";
 import {
-  AID_STATUS_LABELS, AID_TYPE_LABELS, CATEGORY_LABELS, EXPENSE_STATUS_LABELS,
+  AID_STATUS_LABELS, AID_TYPE_LABELS, CARE_TASK_LABELS, CATEGORY_LABELS, EXPENSE_STATUS_LABELS,
+  INCOME_PERSON_LABELS, INCOME_REASON_LABELS,
 } from "./types";
 import type {
-  Aid, AidInput, AidStatus, AidType, Category, CostSummary, Expense, ExpenseInput, ExpenseStatus,
-  Payment, PaymentInput,
+  Aid, AidInput, AidStatus, AidType, CareLog, CareLogInput, CareTask, Category, CostSummary, Expense, ExpenseInput,
+  ExpenseStatus, IncomeLoss, IncomeLossInput, IncomePerson, IncomeReason, Payment, PaymentInput,
 } from "./types";
+import { AidTimeline, ProcedureGuide, WaitStatus, nextAction } from "./Procedures";
+import { receiptToBase64, receiptUrl } from "./receipt";
 import "./Costs.css";
 
-type Tab = "expenses" | "aids" | "payments";
+type Tab = "expenses" | "aids" | "care" | "income" | "payments";
 type Editing = { kind: Tab; id: string | null } | null;
-type Data = { expenses: Expense[]; aids: Aid[]; payments: Payment[]; summary: CostSummary };
+type Data = {
+  expenses: Expense[]; aids: Aid[]; payments: Payment[]; careLogs: CareLog[]; incomeLosses: IncomeLoss[];
+  summary: CostSummary;
+};
+/** Canvi del tiquet demanat des del formulari de despesa. */
+type ReceiptChange = { kind: "keep" } | { kind: "set"; file: File } | { kind: "remove" };
 
-const PATHS: Record<Tab, string> = { expenses: "/expenses", aids: "/aids", payments: "/payments" };
+const PATHS: Record<Tab, string> = {
+  expenses: "/expenses", aids: "/aids", care: "/care-logs", income: "/income-losses", payments: "/payments",
+};
+const TABS: [Tab, string][] = [
+  ["expenses", "Despeses"], ["aids", "Ajudes"], ["care", "Cures"], ["income", "Ingressos"], ["payments", "Cobraments"],
+];
 /** Igual que `MIN_DATE` de `backend/costs/model.py`. */
 const MIN_CUTOFF = "2000-01-01";
 
@@ -46,9 +59,73 @@ function aidName(aid: Aid | undefined): string {
   return aid.description || `${AID_TYPE_LABELS[aid.type]} (${formatDate(aid.applied_on)})`;
 }
 
+function expenseTitle(expense: Expense): string {
+  return expense.title || expense.description || CATEGORY_LABELS[expense.category];
+}
+
 function expenseName(expense: Expense | undefined): string {
   if (!expense) return "Despesa eliminada";
-  return `${expense.description || CATEGORY_LABELS[expense.category]} · ${formatCents(expense.amount_cents)}`;
+  return `${expenseTitle(expense)} · ${formatCents(expense.amount_cents)}`;
+}
+
+function formatHours(minutes: number): string {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (!hours) return `${rest} min`;
+  return rest ? `${hours} h ${rest} min` : `${hours} h`;
+}
+
+function csvCell(value: string | number | null | undefined): string {
+  const text = value == null ? "" : String(value);
+  return /[";\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function euros(cents: number | null | undefined): string {
+  return cents == null ? "" : (cents / 100).toFixed(2).replace(".", ",");
+}
+
+/** Resum descarregable (CSV amb `;`, s'obre bé amb Excel en català) per portar a serveis socials. */
+function downloadCsv(data: Data) {
+  const { summary, aids } = data;
+  const lines: (string | number | null)[][] = [
+    ["Cost ocult · resum a", summary.as_of],
+    [],
+    ["Indicador", "Euros"],
+    ["Cost en espera (despesa neta mentre s’espera)", euros(summary.waiting.current_net_cents)],
+    ["Ingressos perduts durant l’espera", euros(summary.income_loss.waiting_cents)],
+    [`Hores de cura durant l’espera (${(summary.care.waiting_minutes / 60).toFixed(1)} h)`, euros(summary.care.waiting_value_cents)],
+    ["Càrrega total estimada durant l’espera", euros(summary.burden.waiting_cents)],
+    ["Despesa pagada total", euros(summary.gross_cents)],
+    ["Reemborsat", euros(summary.reimbursements_cents)],
+    [],
+    ["Tràmit", "Sol·licitud", "Valoració", "Resolució", "PIA", "Estat", "Resultat", "Dies d’espera", "Termini de referència", "Dies fora de termini"],
+    ...aids.map((aid) => {
+      const row = summary.by_aid.find((item) => item.aid_id === aid.id);
+      return [AID_TYPE_LABELS[aid.type], aid.applied_on, aid.assessed_on, aid.resolved_on, aid.pia_on,
+        AID_STATUS_LABELS[aid.status], aid.outcome, row ? row.days_to_resolution ?? row.elapsed_days : null,
+        row?.legal_days ?? null, row?.overdue_days ?? null];
+    }),
+    [],
+    ["Despesa", "Data", "Categoria", "Euros", "Estat", "Tiquet", "Descripció"],
+    ...data.expenses.map((row) => [expenseTitle(row), row.date, CATEGORY_LABELS[row.category], euros(row.amount_cents),
+      EXPENSE_STATUS_LABELS[row.status], row.has_receipt ? "Sí" : "No", row.title ? row.description : ""]),
+    [],
+    ["Cura", "Data", "Minuts", "Qui cuida", "Descripció"],
+    ...data.careLogs.map((row) => [CARE_TASK_LABELS[row.task], row.date, row.minutes, row.carer, row.description]),
+    [],
+    ["Ingrés perdut", "Data", "Euros", "Persona", "Descripció"],
+    ...data.incomeLosses.map((row) => [INCOME_REASON_LABELS[row.reason], row.date, euros(row.amount_cents),
+      INCOME_PERSON_LABELS[row.person], row.description]),
+  ];
+  const text = "\ufeff" + lines.map((line) => line.map(csvCell).join(";")).join("\r\n");
+  const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `cost-ocult-${summary.as_of}.csv`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export default function Costs() {
@@ -60,6 +137,8 @@ export default function Costs() {
   const [tab, setTab] = useState<Tab>("expenses");
   const [editing, setEditing] = useState<Editing>(null);
   const [notice, setNotice] = useState("");
+  // Comptador de recàrregues: invalida la imatge del tiquet en pantalla quan canvia.
+  const [version, setVersion] = useState(0);
   // Només s'aplica la resposta de la darrera càrrega: si es canvia la data de
   // referència abans que acabi l'anterior, una resposta endarrerida no pot
   // sobreescriure el resum del tall triat després.
@@ -79,14 +158,17 @@ export default function Costs() {
     setLoadError("");
     try {
       const query = cutoff ? `?as_of=${encodeURIComponent(cutoff)}` : "";
-      const [expenses, aids, payments, summary] = await Promise.all([
+      const [expenses, aids, payments, careLogs, incomeLosses, summary] = await Promise.all([
         api<Expense[]>("/expenses"),
         api<Aid[]>("/aids"),
         api<Payment[]>("/payments"),
+        api<CareLog[]>("/care-logs"),
+        api<IncomeLoss[]>("/income-losses"),
         api<CostSummary>(`/costs/summary${query}`),
       ]);
       if (ticket !== latestLoad.current) return;
-      setData({ expenses, aids, payments, summary });
+      setData({ expenses, aids, payments, careLogs, incomeLosses, summary });
+      setVersion((value) => value + 1);
       if (!cutoff) setToday(summary.as_of);
     } catch (error) {
       if (ticket !== latestLoad.current) return;
@@ -103,6 +185,22 @@ export default function Costs() {
     await send(path, id ? "PUT" : "POST", body, id ? undefined : idempotencyKey);
     setEditing(null);
     setNotice(id ? "Canvis desats." : "Registre afegit.");
+    await load(asOfRef.current);
+  }, [load]);
+
+  const saveExpense = useCallback(async (id: string | null, body: ExpenseInput, receipt: ReceiptChange) => {
+    // El tiquet es prepara abans de desar: si la foto no es pot llegir, no es crea res.
+    const encoded = receipt.kind === "set" ? await receiptToBase64(receipt.file) : null;
+    const saved = await send<Expense>(id ? `/expenses/${id}` : "/expenses", id ? "PUT" : "POST", body);
+    setEditing(null);
+    let text = id ? "Canvis desats." : "Despesa afegida.";
+    try {
+      if (encoded) await send(`/expenses/${saved.id}/receipt`, "PUT", { data: encoded });
+      if (receipt.kind === "remove") await send(`/expenses/${saved.id}/receipt`, "DELETE");
+    } catch (error) {
+      text = `La despesa s’ha desat, però el tiquet no: ${message(error)}`;
+    }
+    setNotice(text);
     await load(asOfRef.current);
   }, [load]);
 
@@ -131,7 +229,7 @@ export default function Costs() {
     );
   }
 
-  const { expenses, aids, payments, summary } = data;
+  const { expenses, aids, payments, careLogs, incomeLosses, summary } = data;
 
   return (
     <section className="costs" aria-labelledby="costs-title">
@@ -152,10 +250,11 @@ export default function Costs() {
       )}
       <p className="costs-status" role="status" aria-live="polite">{loading ? "Actualitzant…" : notice}</p>
 
-      <SummaryView summary={summary} aids={aids} today={today} asOf={asOf} loading={loading} onAsOf={changeAsOf} />
+      <SummaryView summary={summary} aids={aids} today={today} asOf={asOf} loading={loading} onAsOf={changeAsOf}
+        onExport={() => downloadCsv(data)} />
 
       <nav className="costs-tabs" aria-label="Registres de costos">
-        {([["expenses", "Despeses"], ["aids", "Ajudes"], ["payments", "Cobraments"]] as const).map(([key, label]) => (
+        {TABS.map(([key, label]) => (
           <button
             key={key}
             type="button"
@@ -181,19 +280,21 @@ export default function Costs() {
               aids={aids}
               maxDate={maxDate}
               onCancel={() => setEditing(null)}
-              onSubmit={(body) => save("expenses", id, body)}
+              onSubmit={(body, receipt) => saveExpense(id, body, receipt)}
             />
           )}
           items={expenses.map((row) => ({
             id: row.id,
-            title: row.description || CATEGORY_LABELS[row.category],
+            title: expenseTitle(row),
             amount: formatCents(row.amount_cents),
             lines: [
+              row.title && row.description ? row.description : "",
               `${CATEGORY_LABELS[row.category]} · ${EXPENSE_STATUS_LABELS[row.status]} · ${formatDate(row.date)}`,
               row.aid_ids.length
                 ? `Esperant: ${row.aid_ids.map((aidId) => aidName(aids.find((a) => a.id === aidId))).join(", ")}`
                 : "Sense ajuda vinculada",
-            ],
+            ].filter(Boolean),
+            extra: row.has_receipt ? <ReceiptThumb expense={row} version={version} /> : null,
             muted: row.status === "planned",
           }))}
           onEdit={(id) => setEditing({ kind: "expenses", id })}
@@ -221,13 +322,74 @@ export default function Costs() {
             title: aidName(row),
             amount: row.expected_cents != null ? `Previst ${formatCents(row.expected_cents)}` : "",
             lines: [
-              `${AID_TYPE_LABELS[row.type]} · ${AID_STATUS_LABELS[row.status]}`,
-              `Sol·licitada ${formatDate(row.applied_on)}${row.resolved_on ? ` · Resolta ${formatDate(row.resolved_on)}` : ""}`,
+              `${AID_TYPE_LABELS[row.type]} · ${AID_STATUS_LABELS[row.status]}${row.outcome ? ` · ${row.outcome}` : ""}`,
+              [
+                `Sol·licitada ${formatDate(row.applied_on)}`,
+                row.assessed_on ? `Valorada ${formatDate(row.assessed_on)}` : "",
+                row.resolved_on ? `Resolta ${formatDate(row.resolved_on)}` : "",
+                row.pia_on ? `PIA ${formatDate(row.pia_on)}` : "",
+              ].filter(Boolean).join(" · "),
             ],
             muted: row.status === "denied" || row.status === "withdrawn",
           }))}
           onEdit={(id) => setEditing({ kind: "aids", id })}
           onDelete={(id) => remove("aids", id)}
+        />
+      )}
+
+      {tab === "care" && (
+        <RecordList
+          title="Hores de cura"
+          intro="El temps que familiars o amics dediquen a cuidar-te sense cobrar. També és un cost, encara que no surti del compte."
+          empty="Encara no has registrat cap hora de cura."
+          addLabel="Afegeix hores de cura"
+          editing={editing?.kind === "care" ? editing : null}
+          onAdd={() => setEditing({ kind: "care", id: null })}
+          form={(id) => (
+            <CareForm
+              initial={careLogs.find((row) => row.id === id)}
+              maxDate={maxDate}
+              onCancel={() => setEditing(null)}
+              onSubmit={(body) => save("care", id, body)}
+            />
+          )}
+          items={careLogs.map((row) => ({
+            id: row.id,
+            title: CARE_TASK_LABELS[row.task],
+            amount: formatHours(row.minutes),
+            lines: [[row.carer, formatDate(row.date)].filter(Boolean).join(" · "), row.description].filter(Boolean),
+            muted: false,
+          }))}
+          onEdit={(id) => setEditing({ kind: "care", id })}
+          onDelete={(id) => remove("care", id)}
+        />
+      )}
+
+      {tab === "income" && (
+        <RecordList
+          title="Ingressos perduts"
+          intro="Diners que deixes de cobrar per la malaltia: baixes, reducció de jornada o feina perduda, teva o de qui et cuida."
+          empty="Encara no has registrat cap ingrés perdut."
+          addLabel="Afegeix un ingrés perdut"
+          editing={editing?.kind === "income" ? editing : null}
+          onAdd={() => setEditing({ kind: "income", id: null })}
+          form={(id) => (
+            <IncomeForm
+              initial={incomeLosses.find((row) => row.id === id)}
+              maxDate={maxDate}
+              onCancel={() => setEditing(null)}
+              onSubmit={(body) => save("income", id, body)}
+            />
+          )}
+          items={incomeLosses.map((row) => ({
+            id: row.id,
+            title: INCOME_REASON_LABELS[row.reason],
+            amount: formatCents(row.amount_cents),
+            lines: [`${INCOME_PERSON_LABELS[row.person]} · ${formatDate(row.date)}`, row.description].filter(Boolean),
+            muted: false,
+          }))}
+          onEdit={(id) => setEditing({ kind: "income", id })}
+          onDelete={(id) => remove("income", id)}
         />
       )}
 
@@ -269,8 +431,9 @@ export default function Costs() {
 
 /* ------------------------------------------------------------------------ */
 
-function SummaryView({ summary, aids, today, asOf, loading, onAsOf }: {
+function SummaryView({ summary, aids, today, asOf, loading, onAsOf, onExport }: {
   summary: CostSummary; aids: Aid[]; today: string; asOf: string; loading: boolean; onAsOf: (value: string) => void;
+  onExport: () => void;
 }) {
   const categories = Object.entries(summary.by_category).sort((a, b) => b[1] - a[1]);
   const months = Object.entries(summary.by_month).sort((a, b) => a[0].localeCompare(b[0]));
@@ -324,6 +487,27 @@ function SummaryView({ summary, aids, today, asOf, loading, onAsOf }: {
         </p>
       </div>
 
+      <section className="costs-burden" aria-labelledby="costs-burden-title" data-testid="costs-burden">
+        <h2 id="costs-burden-title" className="costs-subtitle">El que assumiu durant l’espera</h2>
+        <p className="costs-note">No són només diners pagats: també compten els ingressos perduts i les hores de cura de la família.</p>
+        <ul className="costs-burden-parts">
+          <li><span>Despesa neta</span><strong>{formatCents(summary.waiting.current_net_cents)}</strong></li>
+          <li><span>Ingressos perduts</span><strong>{formatCents(summary.income_loss.waiting_cents)}</strong></li>
+          <li>
+            <span>Cures ({formatHours(summary.care.waiting_minutes)})</span>
+            <strong>{formatCents(summary.care.waiting_value_cents)}</strong>
+          </li>
+        </ul>
+        <p className="costs-burden-total">
+          <span>Càrrega total estimada</span>
+          <strong data-testid="costs-burden-total">{formatCents(summary.burden.waiting_cents)}</strong>
+        </p>
+        <p className="costs-note">
+          Les hores de cura es valoren a {formatCents(summary.care.hour_value_cents)}/h, el salari mínim per hora del treball
+          a la llar (2026): és una estimació prudent del que costaria pagar-les.
+        </p>
+      </section>
+
       <dl className="costs-cards">
         <Card label="Cost històric fins al tall de cada espera" value={summary.waiting.historical_net_cents} />
         <Card label="Despesa pagada total" value={summary.gross_cents} />
@@ -343,7 +527,7 @@ function SummaryView({ summary, aids, today, asOf, loading, onAsOf }: {
         </Breakdown>
       </div>
 
-      <h2 className="costs-subtitle">Esperes per ajuda</h2>
+      <h2 className="costs-subtitle">Els teus tràmits</h2>
       {summary.by_aid.length === 0 ? (
         <p className="costs-empty">No hi ha cap ajuda sol·licitada fins a aquesta data.</p>
       ) : (
@@ -356,6 +540,9 @@ function SummaryView({ summary, aids, today, asOf, loading, onAsOf }: {
                   {aidName(aid)}
                   {aid && <span className="costs-badge">{AID_STATUS_LABELS[aid.status]}</span>}
                 </p>
+                {aid && <AidTimeline aid={aid} row={row} />}
+                <WaitStatus row={row} />
+                {aid && <p className="costs-next" data-testid="costs-next-action"><strong>Què pots fer ara: </strong>{nextAction(aid, row)}</p>}
                 <dl className="costs-aid-grid">
                   <dt>Dies d’espera comptats</dt><dd>{formatDays(row.elapsed_days)} (fins a {formatDate(row.cutoff)})</dd>
                   <dt>Fins a la resolució</dt><dd>{row.days_to_resolution == null ? "Sense resoldre" : formatDays(row.days_to_resolution)}</dd>
@@ -364,12 +551,23 @@ function SummaryView({ summary, aids, today, asOf, loading, onAsOf }: {
                   <dt>Pagat durant l’espera</dt><dd>{formatCents(row.gross_cents)}</dd>
                   <dt>Cost al tall</dt><dd>{formatCents(row.historical_net_cents)}</dd>
                   <dt>Cost actual</dt><dd>{formatCents(row.current_net_cents)}</dd>
+                  {row.income_loss_cents > 0 && <><dt>Ingressos perduts</dt><dd>{formatCents(row.income_loss_cents)}</dd></>}
+                  {row.care_minutes > 0 && <><dt>Hores de cura</dt><dd>{formatHours(row.care_minutes)}</dd></>}
                 </dl>
               </li>
             );
           })}
         </ul>
       )}
+
+      <ProcedureGuide />
+
+      <div className="costs-export">
+        <button type="button" className="costs-button costs-button-secondary" data-testid="costs-export" onClick={onExport}>
+          Descarrega el resum (CSV)
+        </button>
+        <p className="costs-note">Per portar-lo a la treballadora social, a l’associació o adjuntar-lo a una reclamació.</p>
+      </div>
     </div>
   );
 }
@@ -405,10 +603,10 @@ function Bar({ label, value, max }: { label: string; value: number; max: number 
 
 /* ------------------------------------------------------------------------ */
 
-type Item = { id: string; title: string; amount: string; lines: string[]; muted: boolean };
+type Item = { id: string; title: string; amount: string; lines: string[]; muted: boolean; extra?: ReactNode };
 
-function RecordList({ title, empty, addLabel, items, editing, onAdd, onEdit, onDelete, form }: {
-  title: string; empty: string; addLabel: string; items: Item[]; editing: Editing;
+function RecordList({ title, intro, empty, addLabel, items, editing, onAdd, onEdit, onDelete, form }: {
+  title: string; intro?: string; empty: string; addLabel: string; items: Item[]; editing: Editing;
   onAdd: () => void; onEdit: (id: string) => void; onDelete: (id: string) => Promise<void>;
   form: (id: string | null) => ReactNode;
 }) {
@@ -437,6 +635,7 @@ function RecordList({ title, empty, addLabel, items, editing, onAdd, onEdit, onD
           <button type="button" className="costs-button" onClick={onAdd}>{addLabel}</button>
         )}
       </div>
+      {intro && <p className="costs-note">{intro}</p>}
       {error && <p className="costs-alert" role="alert">{error}</p>}
       {editing && editing.id === null && form(null)}
       {items.length === 0 ? (
@@ -452,6 +651,7 @@ function RecordList({ title, empty, addLabel, items, editing, onAdd, onEdit, onD
                     {item.amount && <p className="costs-item-amount">{item.amount}</p>}
                   </div>
                   {item.lines.map((line) => <p key={line} className="costs-item-line">{line}</p>)}
+                  {item.extra}
                   <div className="costs-actions">
                     {confirming === item.id ? (
                       <>
@@ -533,16 +733,31 @@ function FormShell({ title, busy, error, onCancel, onSubmit, children }: {
   );
 }
 
+function ReceiptThumb({ expense, version }: { expense: Expense; version: number }) {
+  const src = receiptUrl(expense.id, String(version));
+  return (
+    <a className="costs-receipt" href={src} target="_blank" rel="noopener" data-testid="costs-receipt-link">
+      <img src={src} alt={`Tiquet de ${expenseTitle(expense)}`} loading="lazy" />
+      <span>Veure el tiquet</span>
+    </a>
+  );
+}
+
 function ExpenseForm({ initial, aids, maxDate, onCancel, onSubmit }: {
-  initial?: Expense; aids: Aid[]; maxDate?: string; onCancel: () => void; onSubmit: (body: ExpenseInput) => Promise<void>;
+  initial?: Expense; aids: Aid[]; maxDate?: string; onCancel: () => void;
+  onSubmit: (body: ExpenseInput, receipt: ReceiptChange) => Promise<void>;
 }) {
+  const [title, setTitle] = useState(initial?.title ?? "");
+  const [receipt, setReceipt] = useState<ReceiptChange>({ kind: "keep" });
+  const [preview, setPreview] = useState("");
+  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
   const [date, setDate] = useState(initial?.date ?? maxDate ?? "");
   const [category, setCategory] = useState<Category>(initial?.category ?? "therapy");
   const [amount, setAmount] = useState(centsToInput(initial?.amount_cents));
   const [status, setStatus] = useState<ExpenseStatus>(initial?.status ?? "paid");
   const [description, setDescription] = useState(initial?.description ?? "");
   const [aidIds, setAidIds] = useState<string[]>(initial?.aid_ids ?? []);
-  const { busy, error, run } = useSubmit(onSubmit);
+  const { busy, error, run } = useSubmit<ExpenseInput>((body) => onSubmit(body, receipt));
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -551,12 +766,25 @@ function ExpenseForm({ initial, aids, maxDate, onCancel, onSubmit }: {
       if (!date) return "Indica la data de la despesa.";
       if (!cents) return "Indica un import vàlid, per exemple 125,50.";
       if (status === "paid" && maxDate && date > maxDate) return "Una despesa pagada no pot tenir una data futura.";
-      return { date, category, amount_cents: cents, status, description: description.trim(), aid_ids: aidIds };
+      return {
+        date, category, amount_cents: cents, status, title: title.trim(), description: description.trim(), aid_ids: aidIds,
+      };
     });
   }
 
+  function chooseReceipt(file: File | undefined) {
+    if (!file) return;
+    setReceipt({ kind: "set", file });
+    setPreview(URL.createObjectURL(file));
+  }
+
+  const hasStored = Boolean(initial?.has_receipt) && receipt.kind === "keep";
+
   return (
     <FormShell title={initial ? "Edita la despesa" : "Nova despesa"} busy={busy} error={error} onCancel={onCancel} onSubmit={submit}>
+      <label className="costs-field"><span>Nom</span>
+        <input aria-label="Nom" value={title} maxLength={80} onChange={(e) => setTitle(e.target.value)} placeholder="p. ex. Fisioteràpia, taxi a l’hospital" />
+      </label>
       <label className="costs-field"><span>Import (€)</span>
         <input aria-label="Import (€)" inputMode="decimal" autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="125,50" required />
       </label>
@@ -575,8 +803,26 @@ function ExpenseForm({ initial, aids, maxDate, onCancel, onSubmit }: {
         </select>
       </label>
       <label className="costs-field"><span>Descripció (opcional)</span>
-        <input aria-label="Descripció (opcional)" value={description} maxLength={200} onChange={(e) => setDescription(e.target.value)} />
+        <textarea aria-label="Descripció (opcional)" rows={2} value={description} maxLength={500} onChange={(e) => setDescription(e.target.value)} />
       </label>
+      <div className="costs-field costs-receipt-field">
+        <span>Foto del tiquet (opcional)</span>
+        {preview && <img className="costs-receipt-preview" src={preview} alt="Tiquet seleccionat" />}
+        {hasStored && initial && <ReceiptThumb expense={initial} version={0} />}
+        <div className="costs-actions">
+          <label className="costs-button costs-button-secondary costs-file">
+            {hasStored || preview ? "Canvia la foto" : "Fes o tria una foto"}
+            <input type="file" accept="image/*" capture="environment" aria-label="Foto del tiquet"
+              data-testid="costs-receipt-input" onChange={(e) => chooseReceipt(e.target.files?.[0])} />
+          </label>
+          {(hasStored || preview) && (
+            <button type="button" className="costs-button costs-button-secondary"
+              onClick={() => { setPreview(""); setReceipt(initial?.has_receipt ? { kind: "remove" } : { kind: "keep" }); }}>
+              Treu la foto
+            </button>
+          )}
+        </div>
+      </div>
       <fieldset className="costs-fieldset">
         <legend>Ajudes que estàs esperant per a aquesta despesa</legend>
         {aids.length === 0 ? <p className="costs-note">Encara no has registrat cap ajuda.</p> : aids.map((aid) => (
@@ -604,8 +850,13 @@ function AidForm({ initial, maxDate, onCancel, onSubmit }: {
   const [resolvedOn, setResolvedOn] = useState(initial?.resolved_on ?? "");
   const [expected, setExpected] = useState(centsToInput(initial?.expected_cents));
   const [description, setDescription] = useState(initial?.description ?? "");
+  const [assessedOn, setAssessedOn] = useState(initial?.assessed_on ?? "");
+  const [piaOn, setPiaOn] = useState(initial?.pia_on ?? "");
+  const [outcome, setOutcome] = useState(initial?.outcome ?? "");
   const { busy, error, run } = useSubmit(onSubmit);
   const resolved = status !== "pending";
+  const withAssessment = type === "disability" || type === "dependence";
+  const withPia = type === "dependence" && status === "approved";
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -618,9 +869,12 @@ function AidForm({ initial, maxDate, onCancel, onSubmit }: {
         expectedCents = parseEuros(expected);
         if (expectedCents == null) return "Indica un import previst vàlid, per exemple 300,00.";
       }
+      if (withAssessment && assessedOn && assessedOn < appliedOn) return "La valoració no pot ser anterior a la sol·licitud.";
+      if (withPia && piaOn && resolvedOn && piaOn < resolvedOn) return "El PIA no pot ser anterior a la resolució.";
       return {
         type, applied_on: appliedOn, status, resolved_on: resolved ? resolvedOn : null,
-        expected_cents: expectedCents, description: description.trim(),
+        assessed_on: withAssessment && assessedOn ? assessedOn : null, pia_on: withPia && piaOn ? piaOn : null,
+        outcome: resolved ? outcome.trim() : "", expected_cents: expectedCents, description: description.trim(),
       };
     });
   }
@@ -635,6 +889,11 @@ function AidForm({ initial, maxDate, onCancel, onSubmit }: {
       <label className="costs-field"><span>Data de sol·licitud</span>
         <input aria-label="Data de sol·licitud" type="date" value={appliedOn} max={maxDate} onChange={(e) => setAppliedOn(e.target.value)} required />
       </label>
+      {withAssessment && (
+        <label className="costs-field"><span>{type === "dependence" ? "Data de la visita de valoració (opcional)" : "Data de la valoració al CAD (opcional)"}</span>
+          <input aria-label="Data de valoració" type="date" value={assessedOn} min={appliedOn || undefined} max={maxDate} onChange={(e) => setAssessedOn(e.target.value)} />
+        </label>
+      )}
       <label className="costs-field"><span>Estat</span>
         <select aria-label="Estat" value={status} onChange={(e) => setStatus(e.target.value as AidStatus)}>
           {Object.entries(AID_STATUS_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
@@ -643,6 +902,17 @@ function AidForm({ initial, maxDate, onCancel, onSubmit }: {
       {resolved && (
         <label className="costs-field"><span>Data de resolució</span>
           <input aria-label="Data de resolució" type="date" value={resolvedOn} min={appliedOn || undefined} max={maxDate} onChange={(e) => setResolvedOn(e.target.value)} required />
+        </label>
+      )}
+      {resolved && (
+        <label className="costs-field"><span>Resultat (opcional)</span>
+          <input aria-label="Resultat" value={outcome} maxLength={40} onChange={(e) => setOutcome(e.target.value)}
+            placeholder={type === "dependence" ? "p. ex. Grau II" : type === "disability" ? "p. ex. 45 %" : "p. ex. Concedit"} />
+        </label>
+      )}
+      {withPia && (
+        <label className="costs-field"><span>Data del PIA (opcional)</span>
+          <input aria-label="Data del PIA" type="date" value={piaOn} min={resolvedOn || undefined} max={maxDate} onChange={(e) => setPiaOn(e.target.value)} />
         </label>
       )}
       <p className="costs-note">La resolució i el primer cobrament es compten per separat: l’espera econòmica acaba amb el primer cobrament.</p>
@@ -730,6 +1000,106 @@ function PaymentForm({ initial, expenses, aids, maxDate, onCancel, onSubmit }: {
       {approvedAids.length === 0 && (
         <p className="costs-note">Per vincular-lo a una ajuda, primer marca-la com a aprovada amb la seva data de resolució.</p>
       )}
+    </FormShell>
+  );
+}
+
+function CareForm({ initial, maxDate, onCancel, onSubmit }: {
+  initial?: CareLog; maxDate?: string; onCancel: () => void; onSubmit: (body: CareLogInput) => Promise<void>;
+}) {
+  const [date, setDate] = useState(initial?.date ?? maxDate ?? "");
+  const [hours, setHours] = useState(initial ? String(Math.floor(initial.minutes / 60)) : "");
+  const [minutes, setMinutes] = useState(initial ? String(initial.minutes % 60) : "");
+  const [carer, setCarer] = useState(initial?.carer ?? "");
+  const [task, setTask] = useState<CareTask>(initial?.task ?? "accompany");
+  const [description, setDescription] = useState(initial?.description ?? "");
+  const { busy, error, run } = useSubmit(onSubmit);
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void run(() => {
+      const h = hours.trim() ? Number(hours) : 0;
+      const m = minutes.trim() ? Number(minutes) : 0;
+      if (!date) return "Indica el dia.";
+      if (maxDate && date > maxDate) return "Només es poden registrar cures ja fetes.";
+      if (!Number.isInteger(h) || !Number.isInteger(m) || h < 0 || m < 0 || m > 59) return "Indica hores i minuts enters.";
+      const total = h * 60 + m;
+      if (total <= 0 || total > 1440) return "Indica un temps entre 1 minut i 24 hores.";
+      return { date, minutes: total, carer: carer.trim(), task, description: description.trim() };
+    });
+  }
+
+  return (
+    <FormShell title={initial ? "Edita les hores de cura" : "Noves hores de cura"} busy={busy} error={error} onCancel={onCancel} onSubmit={submit}>
+      <div className="costs-row">
+        <label className="costs-field"><span>Hores</span>
+          <input aria-label="Hores" inputMode="numeric" value={hours} onChange={(e) => setHours(e.target.value)} placeholder="2" />
+        </label>
+        <label className="costs-field"><span>Minuts</span>
+          <input aria-label="Minuts" inputMode="numeric" value={minutes} onChange={(e) => setMinutes(e.target.value)} placeholder="30" />
+        </label>
+      </div>
+      <label className="costs-field"><span>Dia</span>
+        <input aria-label="Dia" type="date" value={date} max={maxDate} onChange={(e) => setDate(e.target.value)} required />
+      </label>
+      <label className="costs-field"><span>Qui t’ha cuidat</span>
+        <input aria-label="Qui t’ha cuidat" value={carer} maxLength={60} onChange={(e) => setCarer(e.target.value)} placeholder="p. ex. Parella, mare, un amic" />
+      </label>
+      <label className="costs-field"><span>Tipus de cura</span>
+        <select aria-label="Tipus de cura" value={task} onChange={(e) => setTask(e.target.value as CareTask)}>
+          {Object.entries(CARE_TASK_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
+      </label>
+      <label className="costs-field"><span>Descripció (opcional)</span>
+        <input aria-label="Descripció (opcional)" value={description} maxLength={200} onChange={(e) => setDescription(e.target.value)} />
+      </label>
+    </FormShell>
+  );
+}
+
+function IncomeForm({ initial, maxDate, onCancel, onSubmit }: {
+  initial?: IncomeLoss; maxDate?: string; onCancel: () => void; onSubmit: (body: IncomeLossInput) => Promise<void>;
+}) {
+  const [date, setDate] = useState(initial?.date ?? maxDate ?? "");
+  const [amount, setAmount] = useState(centsToInput(initial?.amount_cents));
+  const [reason, setReason] = useState<IncomeReason>(initial?.reason ?? "sick_leave");
+  const [person, setPerson] = useState<IncomePerson>(initial?.person ?? "patient");
+  const [description, setDescription] = useState(initial?.description ?? "");
+  const { busy, error, run } = useSubmit(onSubmit);
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void run(() => {
+      const cents = parseEuros(amount);
+      if (!date) return "Indica la data.";
+      if (maxDate && date > maxDate) return "Només es poden registrar ingressos ja perduts.";
+      if (!cents) return "Indica un import vàlid, per exemple 350,00.";
+      return { date, amount_cents: cents, reason, person, description: description.trim() };
+    });
+  }
+
+  return (
+    <FormShell title={initial ? "Edita l’ingrés perdut" : "Nou ingrés perdut"} busy={busy} error={error} onCancel={onCancel} onSubmit={submit}>
+      <p className="costs-note">Exemple: en una baixa, els 3 primers dies no es cobren i del 4t al 20è es cobra el 60 % de la base. Anota la diferència amb el sou habitual.</p>
+      <label className="costs-field"><span>Import perdut (€)</span>
+        <input aria-label="Import perdut (€)" inputMode="decimal" autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="350,00" required />
+      </label>
+      <label className="costs-field"><span>Data</span>
+        <input aria-label="Data" type="date" value={date} max={maxDate} onChange={(e) => setDate(e.target.value)} required />
+      </label>
+      <label className="costs-field"><span>Motiu</span>
+        <select aria-label="Motiu" value={reason} onChange={(e) => setReason(e.target.value as IncomeReason)}>
+          {Object.entries(INCOME_REASON_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
+      </label>
+      <label className="costs-field"><span>Qui deixa de cobrar</span>
+        <select aria-label="Qui deixa de cobrar" value={person} onChange={(e) => setPerson(e.target.value as IncomePerson)}>
+          {Object.entries(INCOME_PERSON_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
+      </label>
+      <label className="costs-field"><span>Descripció (opcional)</span>
+        <input aria-label="Descripció (opcional)" value={description} maxLength={200} onChange={(e) => setDescription(e.target.value)} />
+      </label>
     </FormShell>
   );
 }

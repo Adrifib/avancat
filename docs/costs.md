@@ -177,3 +177,27 @@ separa l'import i «€» amb un espai no separable: normalitza ` ` abans de co
 
 Ordres d'arrencada i proves: `README.md` («Demà, millor — arrencada i lliurament»). Recorregut de
 2–3 minuts: `docs/demo.md` (pas «Cost ocult»: 500 → 400 EUR i tall històric d'ahir).
+
+## Ampliació: càrrega de cures, ingressos perduts, fases del tràmit i tiquets (des. 2026)
+
+Objectiu del repte: quantificar no només la despesa, sinó també la **càrrega econòmica i de cures** que
+assumeixen la persona i la família mentre esperen el reconeixement de la discapacitat o la dependència.
+Extensió compatible: només s'hi afegeixen camps, taules i rutes; els existents no canvien.
+
+| Canvi | Detall |
+|---|---|
+| Despeses | Camps nous `title` (nom, ≤ 80) i `has_receipt` (només lectura). `description` admet fins a 500 caràcters. |
+| Tiquet | `PUT /expenses/{id}/receipt` amb `{"data": "<base64>"}` (JPEG/PNG/WebP detectat pels bytes, ≤ 3 MB). `GET` retorna la imatge (`no-store`, `nosniff`), `DELETE` la treu. S'esborra en cascada amb la despesa i el compte. El frontend redueix la foto a 1600 px JPEG abans d'enviar-la. |
+| Ajudes | Fites opcionals `assessed_on` (valoració), `pia_on` (només dependència aprovada, ≥ resolució) i `outcome` (p. ex. «45 %», «Grau II»). |
+| Hores de cura | `/care-logs` (CRUD): `date, minutes (1–1440), carer, task (personal/home/accompany/admin/supervision/other), description`. |
+| Ingressos perduts | `/income-losses` (CRUD): `date, amount_cents, reason (sick_leave/reduced_hours/unpaid_leave/job_loss/early_retirement/other), person (patient/carer), description`. |
+| Resum | `by_aid[]` afegeix `type, legal_days, overdue_days, care_minutes, income_loss_cents`. Nous blocs `care`, `income_loss` i `burden` (`waiting_cents` = despesa neta en espera + ingressos perduts en espera + hores de cura en espera valorades). Cada registre compta una vegada encara que caigui dins de dues esperes. |
+
+Referències: termini de dependència 90 dies (Llei 4/2026); discapacitat 180 dies com a referència (el
+Decret llei 7/2026 permet reforçar expedients de més de 6 mesos; no hi ha termini legal fix). Les hores de cura
+es valoren a 9,55 €/h (salari mínim per hora del treball a la llar, RD 126/2026). Espera real a Catalunya:
+495 dies de mitjana per al grau de discapacitat (des. 2026) i uns 270 dies per a la dependència.
+
+La pestanya mostra les fases de cada tràmit, la barra d'espera respecte al termini, «Què pots fer ara», una guia
+dels tràmits (discapacitat, dependència i què fer si l'espera s'allarga) i un resum descarregable en CSV per portar
+a serveis socials. El seed demo manté els 500 € en espera (i 400 € després del reemborsament del guió).
