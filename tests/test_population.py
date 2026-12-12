@@ -151,6 +151,23 @@ class PopulationTests(Base):
         self.call("POST", "/pro/auth/login", 401, client=self.open_client(),
                   json={"username": "lluna_mar", "password": population.DEMO_PASSWORD})
 
+    def test_extra_doctor_has_own_password_patients_and_is_added_to_existing_population(self):
+        doctor = self.open_client()
+        self.call("POST", "/pro/auth/login", 401, client=doctor, json={"username": "dr.mijo", "password": population.DEMO_PASSWORD})
+        me = self.call("POST", "/pro/auth/login", client=doctor, json={"username": "dr.mijo", "password": "mijomijo"}).json()
+        self.assertEqual((me["username"], me["badge"]), ("dr.mijo", "verified_professional"))
+        patients = self.call("GET", "/pro/patients", client=doctor).json()
+        self.assertEqual({item["counterpart"]["username"] for item in patients if item["status"] == "active"},
+                         {"lluna_mar", "pol_runner", "aina.tarda", "marc_bcn"})
+        self.assertEqual(len(self.call("GET", f"/care/relations/{patients[0]['id']}/messages", client=doctor).json()), 2)
+        # En una BD poblada abans d'existir el compte, el següent arrencada l'afegeix una sola vegada.
+        with self.db() as conn, conn:
+            conn.execute("DELETE FROM users WHERE alias = 'DEMO-DRMIJO'")
+            self.assertFalse(population.seed(conn))
+            self.assertFalse(population.seed(conn))
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM users WHERE alias = 'DEMO-DRMIJO'")[0][0], 1)
+        self.call("POST", "/pro/auth/login", client=self.open_client(), json={"username": "dr.mijo", "password": "mijomijo"})
+
 
 class StartupTests(unittest.TestCase):
     def start(self, flag):
