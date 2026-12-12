@@ -36,9 +36,9 @@ FEATURES = (
 LABELS = {
     "fatigue": "Fatiga respecte a l'habitual",
     "fatigue_trend": "Tendència recent de la fatiga",
-    "sleep": "Son pitjor que l'habitual",
+    "sleep": "Son respecte a l'habitual",
     "stress": "Estrès respecte a l'habitual",
-    "mood": "Ànim més baix que l'habitual",
+    "mood": "Ànim respecte a l'habitual",
     "symptoms": "Altres símptomes respecte a l'habitual",
     "activity": "Activitat respecte a l'habitual",
     "infection": "Infecció o febre indicada",
