@@ -198,6 +198,9 @@ async function run() {
     await page.getByTestId("reminders").waitFor({ state: "detached" });
     await unsubscribed(page);
     await page.getByTestId("profile-health-toggle").click();
+    // Restoring consent remounts the private app on Avui. The old Perfil tab
+    // is still clickable while the PUT is pending.
+    await page.getByTestId("nav-avui").waitFor();
     await page.getByTestId("nav-perfil").click();
     await state(page, "off");
     assert.equal((await status(context)).active, false);
