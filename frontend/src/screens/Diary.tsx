@@ -1,4 +1,4 @@
-import { CalendarDays, CheckCircle2, Flame, Pencil, TrendingUp } from "lucide-react";
+import { CalendarDays, CheckCircle2, Pencil, TrendingUp } from "lucide-react";
 import { useState } from "react";
 import { EMOJI, valueLabel } from "../symptoms";
 import { api, errorMessage, write } from "../api";
@@ -6,7 +6,6 @@ import { EMPTY, formatDateTime, formatShortDate, plural } from "../format";
 import type { CatalogItem, Daily, Forecast, Journal, Outcome, Window } from "../types";
 import { Button, Card, Empty, ErrorState, Loading } from "../ui";
 import { useLoad } from "../ui/useLoad";
-import ReportsList from "../features/reports/ReportsList";
 
 const WELLBEING = new Set(["fatigue", "sleep_quality", "activity", "stress", "mood"]);
 
@@ -48,7 +47,12 @@ function Trend({ entries, today }: { entries: Daily[]; today: string }) {
       </div>
       <figcaption>
         <p>{summary}</p>
-        <p className="legend"><span className="key key-bar" /> Fatiga (0–3) <span className="key key-worse" /> Dia amb empitjorament <span className="key key-missing" /> Sense resposta <span className="key key-none" /> Sense registre</p>
+        <p className="legend">
+          <span><i className="key key-bar" />Fatiga (0–3)</span>
+          <span><i className="key key-worse" />Dia amb empitjorament</span>
+          <span><i className="key key-missing" />Sense resposta</span>
+          <span><i className="key key-none" />Sense registre</span>
+        </p>
         {missing > 0 && <p className="note">{missing} dels últims 14 dies no tenen registre: no es compten com a dies sense empitjorament.</p>}
       </figcaption>
     </figure>
@@ -99,7 +103,7 @@ export default function Diary({ catalog, onEdit, version, today }: { catalog: Ca
     <div className="screen">
       <header className="screen-head">
         <h1>Diari</h1>
-        {journal.data && <p className="streak"><Flame size={18} aria-hidden="true" />Ratxa: {plural(journal.data.streak.current, "dia", "dies")} · millor {plural(journal.data.streak.best, "dia", "dies")}</p>}
+        {journal.data && <p className="muted">Millor ratxa: {plural(journal.data.streak.best, "dia", "dies")}</p>}
       </header>
 
       {forecast.error && <ErrorState message={forecast.error} onRetry={forecast.reload} />}
@@ -169,7 +173,6 @@ export default function Diary({ catalog, onEdit, version, today }: { catalog: Ca
           </Card>
         </>
       )}
-      <ReportsList version={version} />
     </div>
   );
 }
