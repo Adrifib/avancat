@@ -148,3 +148,23 @@ export type Relation = {
   revoked_at: string | null;
   permissions: Permissions;
 };
+
+// Relació amb un professional: canals que s'obren en acceptar-la (docs/professional-web.md).
+export type PatientContact = { phone: string | null; email: string | null; preferred: "chat" | "phone" | "email"; notes: string };
+export type ProfessionalContact = { center: string; phone: string | null; email: string | null; hours: string };
+export type RelationDetail = Relation & {
+  requested_by: "patient" | "professional";
+  can_answer: boolean;
+  unread: number;
+  open_medication_requests: number;
+  reports: { available: boolean };
+  professional_contact?: ProfessionalContact | null;
+  my_contact?: PatientContact | null;
+};
+export type CareMessage = { id: string; from: "patient" | "professional"; body: string; created_at: string; mine: boolean; read_at: string | null };
+export type MedicationKind = "renewal" | "new" | "change" | "other";
+export type MedicationRequest = {
+  id: string; kind: MedicationKind; medication: string; note: string;
+  status: "pending" | "accepted" | "rejected" | "needs_visit" | "cancelled"; response: string | null;
+  created_at: string; answered_at: string | null;
+};

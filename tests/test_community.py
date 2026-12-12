@@ -345,6 +345,8 @@ class ProfessionalWebTests(Base):
         detail = self.call("GET", f"/pro/patients/{invited['id']}", client=pro).json()
         self.assertEqual(detail["unread"], 0)
         self.assertEqual(self.call("GET", f"/care/relations/{invited['id']}").json()["unread"], 1)
+        listed = self.call("GET", "/care/relations").json()[0]
+        self.assertEqual((listed["unread"], listed["professional_contact"], listed["reports"]), (1, None, {"available": False}))
 
         self.call("POST", f"/care/relations/{invited['id']}/medication-requests", 403, client=pro,
                   json={"kind": "renewal", "medication": "X"})
@@ -373,7 +375,8 @@ class ProfessionalWebTests(Base):
         self.assertEqual(patient_view["professional_contact"]["center"], "Centre fictici")
 
         # Revocar tanca el xat i amaga el contacte.
-        self.call("PUT", f"/care/relations/{invited['id']}", json={"action": "revoke"})
+        revoked = self.call("PUT", f"/care/relations/{invited['id']}", json={"action": "revoke"}).json()
+        self.assertEqual((revoked["status"], revoked["professional_contact"]), ("revoked", None))
         self.call("GET", f"/care/relations/{invited['id']}/messages", 409, client=pro)
         self.assertIsNone(self.call("GET", f"/pro/patients/{invited['id']}", client=pro).json()["patient_contact"])
 

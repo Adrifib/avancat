@@ -295,6 +295,14 @@ def relations(conn, user_id):
     return [relation_view(conn, row, user_id) for row in rows]
 
 
+def relation_details(conn, user_id):
+    """La lista con no leídos, peticiones abiertas y contacto (mismo orden que relations)."""
+    rows = conn.execute("""
+        SELECT * FROM care_relations WHERE patient_id = ? OR professional_id = ? ORDER BY requested_at DESC
+    """, (user_id, user_id)).fetchall()
+    return [relation_detail(conn, row, user_id) for row in rows]
+
+
 def relation(conn, relation_id):
     return conn.execute("SELECT * FROM care_relations WHERE id = ?", (relation_id,)).fetchone()
 

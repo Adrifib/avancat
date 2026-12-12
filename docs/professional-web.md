@@ -47,6 +47,7 @@ y el contacto son canales que el paciente abre al aceptar la relación, y que ci
 ### Relación: cambios y canales (paciente y profesional, `docs/forum.md` §5 más esto)
 
 - `Relation` añade `requested_by: "patient" | "professional"` y `can_answer: boolean`.
+- `GET /care/relations`, `POST /care/relations` y los `PUT` de acción y permisos devuelven `RelationDetail` (con `unread`, contacto e informes), para que la lista del paciente muestre los no leídos.
 - `accept` y `reject` los hace **quien no hizo la petición**. Para activarla, el profesional debe estar verificado.
 - `revoke` lo pueden hacer las dos partes.
 
@@ -88,7 +89,7 @@ Una petición de medicación es una **solicitud administrativa**, no una prescri
   - backend: `backend/community/{pro,store,routes,seed}.py` y `tests/test_community.py`;
   - web profesional: `frontend/pro/index.html`, `frontend/src/pro/**`, `frontend/tests/pro/**`, `frontend/vite.config.ts` (entrada `pro`) y `frontend/public/sw.js` (no captura `/pro/`);
   - este documento.
-- **codex-andres (lado paciente en la app):** `frontend/src/features/care/**`, `frontend/src/features/profile/CareRelations.tsx`,
+- **Lado paciente en la app** (asignado a codex-andres; su worker falló y lo hizo el coordinador: ficha en `features/care/CareSheet.tsx`, E2E `frontend/tests/care/care-e2e.mjs`): `frontend/src/features/care/**`, `frontend/src/features/profile/CareRelations.tsx`,
   `frontend/src/types.ts` y `frontend/tests/care/**`.
 - La pestaña Fòrum de la web reutiliza `ForumScreen` (`frontend/src/features/forum`) sin cambiarlo.
 - Nadie toca `App.tsx` (Guillem), `docs/demo.md` ni `main`.

@@ -144,7 +144,7 @@ def delete_post(post_id: str, user: User, conn: Db):
 
 @router.get("/care/relations")
 def list_relations(user: User, conn: Db):
-    return store.relations(conn, user["id"])
+    return store.relation_details(conn, user["id"])
 
 
 @router.post("/care/relations", status_code=201)
@@ -163,7 +163,7 @@ def create_relation(body: RelationInput, user: User, conn: Db):
     created = store.request_relation(conn, user["id"], row["user_id"], "patient")
     if created is None:
         raise HTTPException(409, "Ja hi ha una sol·licitud pendent o una relació activa amb aquest professional.")
-    return store.relation_view(conn, created, user["id"])
+    return store.relation_detail(conn, created, user["id"])
 
 
 def own_relation(conn, relation_id, user_id):
@@ -194,7 +194,7 @@ def update_relation(relation_id: str, body: RelationAction, user: User, conn: Db
         if row["status"] not in ("pending", "active"):
             raise HTTPException(409, "Aquesta relació ja no està activa.")
         row = store.transition(conn, relation_id, "revoked", "revoked_at")
-    return store.relation_view(conn, row, user["id"])
+    return store.relation_detail(conn, row, user["id"])
 
 
 def active_relation(conn, relation_id, user_id):
@@ -294,4 +294,4 @@ def update_permissions(relation_id: str, body: Permissions, user: User, conn: Db
     if row["status"] in ("rejected", "revoked"):
         raise HTTPException(409, "Aquesta relació ja no està activa.")
     row = store.set_permissions(conn, relation_id, body.model_dump())
-    return store.relation_view(conn, row, user["id"])
+    return store.relation_detail(conn, row, user["id"])
