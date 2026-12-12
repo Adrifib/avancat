@@ -19,6 +19,7 @@ import Welcome from "./screens/Welcome";
 import { refreshHomeWidget } from "./widgetBridge";
 import type { CatalogItem, Daily, Journal, Session, VoiceStatus } from "./types";
 import { Button, ErrorState, Loading } from "./ui";
+import { useBack } from "./ui/useBack";
 import { useDialog } from "./ui/useDialog";
 import { useLoad } from "./ui/useLoad";
 
@@ -92,6 +93,8 @@ function Private({ session, onSession }: { session: Session; onSession: (session
   // La comunitat no fa servir dades de salut: es manté encara que es retiri aquest permís.
   const tabs = health ? TABS : TABS.filter((item) => item.id === "perfil" || item.id === "comunitat");
   const active = health || tab === "comunitat" ? tab : "perfil";
+  const home: Tab = health ? "avui" : "perfil";
+  useBack(() => setTab(home), active !== home);
 
   return (
     <div className={voiceAvailable ? "app has-voice" : "app"}>

@@ -5,6 +5,7 @@ import { ApiError, api, errorMessage, write } from "../../api";
 import { formatDateTime, formatTime, plural } from "../../format";
 import type { Channel, Me, Post, PostsPage } from "../../types";
 import { Button, Empty, ErrorState, Field, Loading } from "../../ui";
+import { useBack } from "../../ui/useBack";
 import { useLoad } from "../../ui/useLoad";
 import Avatar from "./Avatar";
 import { CommunityBadges, UsernameForm } from "./CommunityIdentity";
@@ -35,6 +36,7 @@ function ForumSheet({ onClose }: { onClose: () => void }) {
     dialog.current?.close();
     onClose();
   }
+  useBack(close);
 
   return (
     <dialog className="forum-dialog" ref={dialog} aria-label="Comunitat" onCancel={(event) => {
@@ -55,6 +57,12 @@ export function ForumScreen({ onBack }: { onBack?: () => void }) {
   const returningToList = useRef(false);
   const channel = channels.data?.find(({ id }) => id === selected);
   const needsUsername = account.data?.username === null;
+
+  function backToList() {
+    returningToList.current = true;
+    setSelected(null);
+  }
+  useBack(backToList, Boolean(channel));
 
   useEffect(() => {
     if (!selected && returningToList.current) {
@@ -130,7 +138,7 @@ export function ForumScreen({ onBack }: { onBack?: () => void }) {
           <div className="forum-main">
             {channel ? (
               <ChannelView key={channel.id} channel={channel} onCountChange={updateCount}
-                onBack={() => { returningToList.current = true; setSelected(null); }} />
+                onBack={backToList} />
             ) : (
               <div className="forum-placeholder">
                 <MessagesSquare size={36} aria-hidden="true" />

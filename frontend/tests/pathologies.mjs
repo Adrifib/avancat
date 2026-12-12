@@ -142,6 +142,8 @@ async function run(browser, origin, database) {
     let session;
 
     async function go(tab) {
+      // En tancar un full, l'app retira la seva entrada de l'historial; carregar al mateix instant ho interromp.
+      await page.waitForTimeout(100);
       await page.goto(origin);
       await t(`nav-${tab}`).click();
     }

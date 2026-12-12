@@ -4,6 +4,7 @@ import { DISEASE_IDS, DISEASE_LABELS, isDiseaseId, useDiseaseList } from "../dis
 import { approximateLocation } from "../location";
 import type { CatalogItem, Session } from "../types";
 import { Button, ErrorState } from "../ui";
+import { useBack } from "../ui/useBack";
 import "./Onboarding.css";
 
 const sensitivity = ["Gens", "Una mica", "Bastant", "Molt"];
@@ -12,6 +13,8 @@ const USUAL_IDS = ["fatigue", "activity", "stress", "mood"];
 
 export default function Onboarding({ session, onSession, onDone }: { session: Session; onSession: (session: Session) => void; onDone: () => void }) {
   const [step, setStep] = useState<"consent" | "survey">(session.consents.health ? "survey" : "consent");
+  const [first] = useState(step);
+  useBack(() => setStep("consent"), step !== first);
   const [consents, setConsents] = useState({ health: session.consents.health, weather: session.consents.weather, research: session.consents.research });
   const [answers, setAnswers] = useState({
     diagnosis: session.profile.diagnosis ?? "",

@@ -1,11 +1,11 @@
 .care-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
 .care-head h3 { margin: 0; }
-.care-messages { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .5rem; max-height: 18rem; overflow-y: auto; }
+.care-messages { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .5rem; max-height: 18rem; max-height: min(18rem, 45vh); overflow-y: auto; -webkit-overflow-scrolling: touch; }
 .care-message { max-width: 85%; padding: .5rem .75rem; border-radius: 14px; background: var(--bg-2); }
 .care-message p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .care-message-mine { align-self: flex-end; background: var(--primary-pastel); }
 .care-chat-form { display: flex; gap: .5rem; align-items: flex-end; }
-.care-chat-form textarea { flex: 1; min-width: 0; min-height: 3rem; }
+.care-chat-form textarea { flex: 1; min-width: 0; min-height: 3rem; max-height: 30vh; }
 .care-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .75rem; }
 .care-request { border-top: 1px solid var(--line); padding-top: .6rem; }
 .care-request p { margin: .15rem 0; overflow-wrap: anywhere; }

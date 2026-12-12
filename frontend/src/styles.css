@@ -53,7 +53,7 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; }
-body { min-height: 100dvh; background: var(--bg); -webkit-tap-highlight-color: transparent; }
+body { min-height: 100vh; min-height: 100dvh; background: var(--bg); -webkit-tap-highlight-color: transparent; }
 h1 { font-size: 1.625rem; line-height: 1.2; margin: 0 0 .25rem; font-weight: 800; letter-spacing: -.01em; }
 h2 { font-size: 1.25rem; line-height: 1.25; margin: 0 0 .5rem; font-weight: 700; }
 h3 { font-size: 1.0625rem; margin: 1rem 0 .5rem; font-weight: 700; }
@@ -121,7 +121,7 @@ input:not([type="checkbox"]):not([type="radio"]):hover, select:hover, textarea:h
 .state-empty { color: var(--muted); }
 
 /* Benvinguda i onboarding */
-.welcome, .onboarding { min-height: 100dvh; background: var(--grad-sky); }
+.welcome, .onboarding { min-height: 100vh; min-height: 100dvh; background: var(--grad-sky); }
 .welcome-inner, .onboarding-inner { max-width: 480px; margin: 0 auto; padding: 2.5rem 1.25rem 3rem; display: flex; flex-direction: column; gap: 1rem; }
 .welcome-brand { display: flex; align-items: center; gap: .75rem; }
 .brand-mark {
@@ -139,7 +139,7 @@ input:not([type="checkbox"]):not([type="radio"]):hover, select:hover, textarea:h
 .icon-bubble { width: 36px; height: 36px; border-radius: 12px; display: grid; place-items: center; background: var(--primary-pastel); color: var(--primary-dark); flex: none; }
 
 /* Shell */
-.app { min-height: 100dvh; display: flex; flex-direction: column; }
+.app { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
 .content { flex: 1; width: 100%; max-width: 560px; margin: 0 auto; padding: calc(1rem + env(safe-area-inset-top)) 1rem calc(104px + env(safe-area-inset-bottom)); }
 .screen { display: flex; flex-direction: column; gap: 1rem; }
 .screen-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: .5rem; }
@@ -322,16 +322,26 @@ dd { margin: 0; font-weight: 700; }
 .values li { background: var(--bg-2); border-radius: 999px; padding: .2rem .65rem; }
 .values span { color: var(--muted); }
 
-/* Fulls modals */
-.sheet { position: fixed; inset: 0; background: rgba(36, 70, 109, .35); display: flex; align-items: flex-end; justify-content: center; z-index: 20; animation: fade var(--t) var(--ease); }
+/* Fulls modals. L'alçada surt del contenidor fix, no de dvh: els navegadors antics ignoren dvh i el full
+   creixia fora de la pantalla sense desplaçament. --view-* (ui/viewport.ts) descompten el teclat. */
+body:has(.sheet), body:has(.forum-dialog[open]) { overflow: hidden; }
+.sheet { position: fixed; top: var(--view-top, 0); right: 0; bottom: var(--view-bottom, 0); left: 0; background: rgba(36, 70, 109, .35); display: flex; align-items: flex-end; justify-content: center; z-index: 20; animation: fade var(--t) var(--ease); }
 .sheet-body {
-  background: var(--bg); width: 100%; max-width: 560px; max-height: 94dvh; overflow-y: auto; border-radius: 28px 28px 0 0;
+  background: var(--bg); width: 100%; max-width: 560px; max-height: 94%; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; border-radius: 28px 28px 0 0;
   padding: .75rem 1.1rem calc(1.5rem + env(safe-area-inset-bottom)); box-shadow: 0 -10px 40px rgba(36, 70, 109, .18);
   animation: rise 250ms var(--ease);
 }
 .sheet-body::before { content: ""; display: block; width: 40px; height: 5px; border-radius: 3px; background: var(--line); margin: 0 auto .5rem; }
+.sheet-body > * { flex: none; }
 .sheet-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
-.sheet-head h2 { margin: 0; }
+/* El botó de tancar es veu sempre, encara que el full sigui llarg. */
+.sheet-body > .sheet-head { position: sticky; top: -.75rem; z-index: 2; margin: 0 -1.1rem; padding: .35rem 1.1rem; background: var(--bg); }
+.sheet-head h2 { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.sheet-head .btn-icon { flex: none; }
+/* Barra de desplaçament visible: es nota que el full continua. */
+.sheet-body, .care-messages { scrollbar-width: thin; scrollbar-color: var(--primary-light) transparent; }
+/* Amb el teclat obert, la barra i el botó de veu no han de tapar el que s'escriu. */
+.keyboard-open .app .tabbar, .keyboard-open .app .voice-fab { display: none; }
 @keyframes fade { from { opacity: 0; } }
 @keyframes rise { from { transform: translateY(24px); opacity: .6; } }
 

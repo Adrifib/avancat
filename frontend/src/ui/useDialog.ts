@@ -1,10 +1,12 @@
 import { useEffect, useRef } from "react";
+import { useBack } from "./useBack";
 
-/** Moves focus into a modal sheet, keeps Tab inside it, closes on Escape and restores focus. */
+/** Moves focus into a modal sheet, keeps Tab inside it, closes on Escape or the phone's back button and restores focus. */
 export function useDialog<T extends HTMLElement>(onClose: () => void) {
   const ref = useRef<T>(null);
   const close = useRef(onClose);
   close.current = onClose;
+  useBack(onClose);
 
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;

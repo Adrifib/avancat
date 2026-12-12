@@ -19,7 +19,7 @@
   display: flex; justify-content: center; padding: 0 .5rem; animation: rise 250ms var(--ease);
 }
 .voice-dock-body {
-  width: 100%; max-width: 544px; max-height: 45dvh; overflow-y: auto; gap: .35rem; padding: .4rem .8rem .55rem;
+  width: 100%; max-width: 544px; max-height: 45vh; max-height: 45dvh; overflow-y: auto; gap: .35rem; padding: .4rem .8rem .55rem;
   background: var(--surface); border: 2px solid var(--primary); border-radius: 22px; box-shadow: 0 -8px 30px rgba(36, 70, 109, .25);
 }
 .voice-dock-body .sheet-head h2 { flex: 1; font-size: 1.25rem; }
@@ -34,7 +34,7 @@
 }
 .voice-dock-body::before { display: none; }
 .voice-time { margin: 0; text-align: center; font-size: .75rem; color: var(--muted); }
-.voice-sheet .sheet-body { max-height: 80dvh; }
+.voice-sheet .sheet-body { max-height: 80%; }
 .today-listening { padding-bottom: 260px; }
 @media (min-width: 600px) { .voice-dock { bottom: 92px; } }
 .voice-none { margin: 0; padding: .9rem 1rem; border-radius: var(--radius); background: var(--warn-soft); border: 2px solid var(--warn); }
@@ -48,6 +48,6 @@
 
 /* In a forum channel the message box sits at the bottom: keep the button, smaller and above it. */
 body:has(.forum-composer) .voice-fab {
-  left: auto; right: 12px; transform: none; bottom: calc(194px + env(safe-area-inset-bottom));
+  left: auto; right: 12px; transform: none; bottom: calc(262px + env(safe-area-inset-bottom));
   width: 56px; padding: 0; justify-content: center; gap: 0; font-size: 0;
 }

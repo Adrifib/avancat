@@ -1,6 +1,8 @@
 package cat.demamillor.app;
 
 import android.os.Bundle;
+import android.webkit.WebView;
+import androidx.activity.OnBackPressedCallback;
 import androidx.activity.EdgeToEdge;
 import com.getcapacitor.BridgeActivity;
 
@@ -12,6 +14,15 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(WidgetBridgePlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
+        // Enrere recorre l'historial de la web (tanca fulls i torna a Avui); només surt si ja no en queda.
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                WebView webView = getBridge() == null ? null : getBridge().getWebView();
+                if (webView != null && webView.canGoBack()) webView.goBack();
+                else moveTaskToBack(true);
+            }
+        });
     }
 
     @Override
