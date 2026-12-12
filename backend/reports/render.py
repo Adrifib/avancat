@@ -3,7 +3,7 @@ from datetime import date, datetime
 
 from backend.core import catalog
 
-from .builder import date_label, scale_value, snapshot_view
+from .builder import date_label, items_for, scale_value, snapshot_view
 from .pdf import INK, MARGIN, MUTED, Document
 
 DISCLAIMER = ("Informe generat automàticament per l’app «Demà, millor» a partir de les dades que el pacient ha "
@@ -105,7 +105,7 @@ def _episode(doc, episode, disease):
     if episode["signs"]:
         pairs.append(("Signes declarats", ", ".join(episode["signs"])))
     # Les instantànies antigues poden contenir tant codis com etiquetes.
-    labels = {item["id"]: item["label"] for item in catalog.catalog_for(disease)}
+    labels = {item["id"]: item["label"] for item in items_for(disease)}
     symptoms = [labels.get(value, value) for value in episode["symptoms"]
                 if value in labels or value in labels.values()]
     if symptoms:

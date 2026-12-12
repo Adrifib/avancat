@@ -9,8 +9,31 @@ from zoneinfo import ZoneInfo
 from backend.core import catalog
 
 
+# Marca dels informes d'una persona que encara no ha triat malaltia. Una instantània sense el camp ``disease`` és
+# d'abans de l'ampliació i continua sent d'EM: per això cal un valor propi i no n'hi ha prou amb ometre'l.
+UNDECLARED = "undeclared"
+
+
+def profile_disease(profile):
+    """Malaltia amb què es redacta l'informe. Sense enquesta no se n'afirma cap."""
+    if not profile.get("complete") and not profile.get("disease"):
+        return UNDECLARED
+    return catalog.disease_of(profile)
+
+
+def disease_label(disease):
+    if disease == UNDECLARED:
+        return "Malaltia encara no indicada"
+    return "Esclerosi múltiple" if disease == "ms" else catalog.DISEASES[disease]
+
+
+def items_for(disease):
+    # Abans de triar, el diari admet el catàleg per defecte: se'n fan servir només els noms dels símptomes.
+    return catalog.CATALOG if disease == UNDECLARED else catalog.catalog_for(disease)
+
+
 def _domains(disease):
-    if disease == "ms":
+    if disease in ("ms", UNDECLARED):
         items, signs = catalog.CATALOG, catalog.CRISIS_SIGNS
     else:
         items, signs = catalog.catalog_for(disease), catalog.signs_for(disease)
@@ -67,14 +90,14 @@ def _episode_view(episode, zone, labels, signs, disease):
         "intensity": episode.get("intensity"),
         "impact": episode.get("impact"),
         "infection": episode.get("infection"),
-        "crisis": (disease == "ms" and reported == "relapse") or bool(selected),
+        "crisis": (disease in ("ms", UNDECLARED) and reported == "relapse") or bool(selected),
     }
 
 
 def snapshot_view(data):
     """Adapta instantànies antigues al catàleg actual sense modificar el registre desat."""
     disease = catalog.disease_of(data)
-    if disease == "ms":
+    if disease in ("ms", UNDECLARED):
         return data
     row_ids, labels, signs = _domains(disease)
     sign_labels = {**signs, **{label: label for label in signs.values()}}
@@ -175,7 +198,7 @@ def weekly(username, week_start, days, episodes, zone_name, disease="ms"):
         "title": "Informe setmanal de continuïtat",
         "username": username,
         "disease": disease,
-        "disease_label": "Esclerosi múltiple" if disease == "ms" else catalog.DISEASES[disease],
+        "disease_label": disease_label(disease),
         "period": {"start": dates[0].isoformat(), "end": dates[-1].isoformat()},
         "dates": [day.isoformat() for day in dates],
         "registered_days": registered,
@@ -226,7 +249,7 @@ def crisis(username, episode, days, zone_name, disease="ms"):
         "title": "Informe de brot" if disease == "ms" else "Informe d’episodi",
         "username": username,
         "disease": disease,
-        "disease_label": "Esclerosi múltiple" if disease == "ms" else catalog.DISEASES[disease],
+        "disease_label": disease_label(disease),
         "period": {"start": window[0].isoformat(), "end": window[-1].isoformat()},
         "crisis_day": start_day.isoformat(),
         "episode": view,
