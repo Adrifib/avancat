@@ -646,6 +646,20 @@ class MessageTests(HttpTests):
                           (channel, self.professional, datetime.now(UTC).isoformat()))
         self.assertEqual(self.notices(), [])
 
+    def test_relink_at_identical_timestamp_only_notifies_current_generation(self):
+        self.enable()
+        stamp = datetime.now(UTC).isoformat()
+        with patch.object(self.community, "now", return_value=stamp):
+            self.write()
+            self.community.transition(self.conn, self.relation, "revoked", "revoked_at")
+            link = self.community.request_relation(self.conn, self.patient, self.professional)
+            self.assertEqual(link["id"], self.relation)
+            self.community.transition(self.conn, self.relation, "active", "accepted_at")
+            self.assertEqual(self.notices(), [])
+            self.write()
+            self.assertEqual(self.notices(), ["message"])
+            self.assertEqual(self.notices(), [])
+
     def test_relation_verification_and_reading_are_respected(self):
         self.enable()
         changes = (

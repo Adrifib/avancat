@@ -70,8 +70,8 @@ function NotifyTeam({ episode, disease, signLabel, onDone }: { episode: Episode;
   return (
     <section className="card stack brot-notify" data-testid="brot-notify" aria-labelledby="brot-notify-title">
       <h3 id="brot-notify-title" className="row" style={{ gap: ".4rem", margin: 0 }}><CheckCircle2 size={20} aria-hidden="true" />{disease === "ms" ? "Brot desat" : "Episodi desat"}</h3>
-      <p style={{ margin: 0 }}>S’ha generat l’informe {disease === "ms" ? "del brot" : "de l’episodi"}: el tens a Diari → «Informes mèdics». Els professionals amb qui comparteixes els informes el veuran com a pendent de llegir.</p>
-      {data && team.length === 0 && <p className="note" style={{ margin: 0 }}>Encara no tens cap professional associat. Ho pots fer a Perfil → Professionals associats.</p>}
+      <p style={{ margin: 0 }}>S’ha generat l’informe {disease === "ms" ? "del brot" : "de l’episodi"}: el tens a Menú → «Informes». Els professionals amb qui comparteixes els informes el veuran com a pendent de llegir.</p>
+      {data && team.length === 0 && <p className="note" style={{ margin: 0 }}>Encara no tens cap professional associat. Ho pots fer a Menú → Contacte professional.</p>}
       {team.length > 0 && (
         <>
           <p style={{ margin: 0, fontWeight: 700 }}>Vols avisar ara el teu equip pel xat?</p>
