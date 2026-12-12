@@ -14,7 +14,11 @@ from fastapi import HTTPException
 from backend import forecast
 from backend.forecast import evaluate, generator, service, weather
 from backend.forecast.features import build_features
-from backend.forecast.model import fit_logistic, population_weights
+from backend.forecast.features import FEATURES, vector
+from backend.forecast.model import (
+    PRELIMINARY_BOUNDS, calibrated_logit, dot, fit_logistic, logit, population_weights, predict, prior_weights,
+    sigmoid, soft_bound,
+)
 
 UTC = timezone.utc
 T0 = datetime(2026, 3, 10, 18, 0, tzinfo=UTC)  # 19:00 a Europe/Madrid
@@ -138,6 +142,78 @@ class FeatureAndModelTests(ForecastCase):
         weights = population_weights()
         self.assertEqual(len(weights), len(forecast.service.LABELS) + 1)
         self.assertGreater(weights[1], 0)  # fatiga
+
+
+def extreme(sign):
+    """Todas las características en su extremo (o en 0 las que no admiten signo negativo)."""
+    top = {"fatigue": 1.0, "fatigue_trend": 1.0, "sleep": 1.0, "stress": 1.0, "mood": 1.0, "symptoms": 1.0,
+           "activity": 1.0, "infection": 1.0, "heat": 3.0, "cold": 3.0, "temp_change": 3.0,
+           "recent_worsening": 1.0}
+    if sign > 0:
+        return top
+    return {name: (-1.0 if name in ("fatigue", "fatigue_trend", "sleep", "stress", "mood", "symptoms",
+                                     "activity") else 0.0) for name in FEATURES}
+
+
+class CalibrationTests(ForecastCase):
+    """El prior sin etiquetas propias no da probabilidades extremas (cuenta demo al 99 %)."""
+
+    LOW, HIGH = PRELIMINARY_BOUNDS
+
+    def test_soft_bound_is_identity_inside_monotone_and_never_reaches_the_limits(self):
+        lo, hi = logit(self.LOW), logit(self.HIGH)
+        self.assertEqual(soft_bound(0.3, lo, hi), 0.3)
+        values = [soft_bound(z / 10.0, lo, hi) for z in range(-80, 81)]
+        self.assertTrue(all(a < b for a, b in zip(values, values[1:])))
+        self.assertTrue(all(lo < v < hi for v in values))
+        self.assertAlmostEqual(soft_bound(hi - 1.0 + 1e-9, lo, hi), hi - 1.0, places=6)  # continua
+
+    def test_extreme_inputs_stay_inside_preliminary_bounds_for_any_prior_offset(self):
+        for frequency in ("never", "monthly", "weekly"):
+            weights = prior_weights({"prior_frequency": frequency}, population_weights())
+            high = predict(weights, extreme(+1), 0)[0]
+            low = predict(weights, extreme(-1), 0)[0]
+            self.assertLess(high, self.HIGH, frequency)
+            self.assertGreater(low, self.LOW, frequency)
+            self.assertLess(low, high)
+            # Sin calibrar, el mismo vector superaba con creces el límite.
+            self.assertGreater(sigmoid(dot(weights, vector(extreme(+1)))), self.HIGH, frequency)
+
+    def test_prediction_moves_towards_the_uncalibrated_model_as_labels_arrive(self):
+        weights = prior_weights({"prior_frequency": "monthly"}, population_weights())
+        features = {**extreme(+1), "heat": 0.0, "cold": 0.0, "temp_change": 0.0}
+        base = weights[0]
+        distances = [abs(logit(predict(weights, features, n)[0]) - base) for n in range(0, 7)]
+        self.assertTrue(all(a <= b + 1e-12 for a, b in zip(distances, distances[1:])), distances)
+        self.assertLess(distances[0], distances[5])
+        self.assertAlmostEqual(predict(weights, features, 5)[0], sigmoid(dot(weights, vector(features))))
+        self.assertEqual(predict(weights, features, 5)[0], predict(weights, features, 9)[0])
+        # Sin características desviadas (todo «com sempre») no cambia la frecuencia base.
+        neutral = {name: 0.0 for name in FEATURES}
+        self.assertAlmostEqual(predict(weights, neutral, 5)[0], sigmoid(base), places=6)
+        self.assertLess(abs(predict(weights, neutral, 0)[0] - sigmoid(base)), 0.02)
+
+    def test_factor_contributions_are_scaled_like_the_score(self):
+        weights = prior_weights({}, population_weights())
+        features = {**{name: 0.0 for name in FEATURES}, "fatigue": 0.67, "stress": 0.33, "recent_worsening": 1.0}
+        _, raw = predict(weights, features, 5)
+        _, shrunk = predict(weights, features, 0)
+        scale = calibrated_logit(weights, vector(features), 0)[1]
+        self.assertLess(scale, 1.0)
+        for name, value in raw.items():
+            self.assertAlmostEqual(shrunk[name], scale * value)
+
+    def test_new_account_with_elevated_inputs_gets_a_moderate_score(self):
+        self.days[self.user["id"]] = (
+            [entry(o) for o in range(1, 6)]
+            + [entry(0, fatigue=3, stress=3, sleep_quality=0, worsening=True)]
+        )
+        prediction = forecast.issue(self.conn, self.user, T0, forecast.missing_weather())
+        self.assertEqual(prediction["data_sufficiency"]["level"], "preliminary")
+        self.assertEqual(prediction["data_sufficiency"]["label_count"], 0)
+        self.assertLessEqual(prediction["score"], round(self.HIGH * 100))
+        self.assertGreaterEqual(prediction["score"], 20)
+        self.assertLessEqual(len(prediction["factors"]), 3)
 
 
 class WindowTests(ForecastCase):
@@ -504,6 +580,17 @@ class SyntheticSourceGateTests(unittest.TestCase):
         self.consent(True)  # reactivar clima no devuelve la ubicación: sigue sin clima
         self.assertIsNone(self.call("GET", "/auth/session")["profile"].get("location"))
         self.assert_missing()
+
+    def test_fresh_demo_account_is_not_extreme_without_personal_labels(self):
+        self.enterContext(mock.patch.dict(os.environ, {"DEMA_WEATHER_MODE": "live"}))
+        self.call("POST", "/auth/demo")
+        state = self.call("GET", "/predictions")
+        current = state["current"]
+        self.assertEqual(state["model"]["label_count"], 0)
+        self.assertEqual(current["data_sufficiency"]["level"], "preliminary")
+        self.assertIsNotNone(current["score"])
+        self.assertTrue(20 <= current["score"] <= round(PRELIMINARY_BOUNDS[1] * 100), current["score"])
+        self.assertLessEqual(len(current["factors"]), 3)
 
     def test_synthetic_mode_respects_consent_and_location(self):
         self.enterContext(mock.patch.dict(os.environ, {"DEMA_WEATHER_MODE": "synthetic"}))

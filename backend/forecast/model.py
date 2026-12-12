@@ -13,12 +13,18 @@ from functools import lru_cache
 
 from .features import FEATURES, vector
 
-MODEL_VERSION = "dema-logit-synth-1"
+MODEL_VERSION = "dema-logit-synth-2"
 N_WEIGHTS = len(FEATURES) + 1
 PRIOR_OFFSETS = {"never": -0.6, "rare": -0.3, "monthly": 0.0, "weekly": 0.5, "unknown": 0.0}
 POPULATION_L2 = (0.01,) + (1.0,) * len(FEATURES)
 PERSONAL_L2 = (0.5,) + (2.0,) * len(FEATURES)
 MIN_PERSONAL_LABELS = 5
+
+# Calibración del prior sin evidencia personal (ver ``calibrated_logit``).
+SHRINK_NO_LABELS = 0.5                 # peso de las características con 0 etiquetas (1.0 con 5+)
+PRELIMINARY_BOUNDS = (0.01, 0.85)    # probabilidad mínima/máxima servida con 0 etiquetas
+PERSONAL_BOUNDS = (0.005, 0.995)       # cotas a las que se relaja con la evidencia personal
+SOFT_MARGIN = 1.0                      # zona (en logit) donde empieza la saturación suave
 
 
 def sigmoid(z: float) -> float:
@@ -154,12 +160,74 @@ def personal_fit(samples, prior) -> list:
     return fit_logistic(X, y, prior, PERSONAL_L2)
 
 
-def predict(weights, features):
-    """Probabilidad y contribuciones firmadas en logit de las entradas disponibles."""
+def logit(p: float) -> float:
+    return math.log(p / (1.0 - p))
+
+
+def evidence(label_count) -> float:
+    """Fracción de evidencia personal: 0 sin etiquetas, 1 con ``MIN_PERSONAL_LABELS`` o más."""
+    try:
+        n = int(label_count or 0)
+    except (TypeError, ValueError):
+        n = 0
+    return min(max(n, 0), MIN_PERSONAL_LABELS) / MIN_PERSONAL_LABELS
+
+
+def shrinkage(label_count) -> float:
+    """Factor (0,1] que reduce la parte de las características respecto a la frecuencia base."""
+    e = evidence(label_count)
+    return SHRINK_NO_LABELS + (1.0 - SHRINK_NO_LABELS) * e
+
+
+def soft_bound(z: float, lo: float, hi: float, margin: float = SOFT_MARGIN) -> float:
+    """Identidad dentro de ``[lo+margin, hi-margin]`` y saturación suave (tanh) hacia ``lo``/``hi``.
+
+    Continua, derivable y estrictamente monótona: nunca alcanza los extremos, así que dos entradas
+    distintas siguen dando logits distintos.
+    """
+    upper = hi - margin
+    lower = lo + margin
+    if z > upper:
+        return upper + margin * math.tanh((z - upper) / margin)
+    if z < lower:
+        return lower - margin * math.tanh((lower - z) / margin)
+    return z
+
+
+def calibrated_logit(weights, x, label_count=0):
+    """Logit servido y factor de reducción aplicado a las contribuciones.
+
+    El prior poblacional es sintético y sus pesos pueden sumar valores extremos cuando varias
+    características se apartan a la vez de la referencia (p. ej. una cuenta nueva con fatiga, estrés
+    y empeoramiento reciente). Sin etiquetas propias eso no es evidencia suficiente para una
+    probabilidad extrema, así que:
+
+    1. la suma de contribuciones se reduce hacia la frecuencia base (``weights[0]``) con ``shrinkage``;
+    2. el logit se satura suavemente entre ``PRELIMINARY_BOUNDS``; el margen se relaja
+       linealmente con la evidencia personal y desaparece con ``MIN_PERSONAL_LABELS`` etiquetas.
+    """
+    e = evidence(label_count)
+    scale = shrinkage(label_count)
+    z = weights[0] * x[0] + scale * dot(weights[1:], x[1:])
+    if e < 1.0:
+        (low_p, high_p), (low_full, high_full) = PRELIMINARY_BOUNDS, PERSONAL_BOUNDS
+        lo = logit(low_p) + e * (logit(low_full) - logit(low_p))
+        hi = logit(high_p) + e * (logit(high_full) - logit(high_p))
+        z = soft_bound(z, lo, hi)
+    return z, scale
+
+
+def predict(weights, features, label_count=0):
+    """Probabilidad calibrada y contribuciones firmadas en logit de las entradas disponibles.
+
+    Las contribuciones se reescalan con el mismo factor que la puntuación, de modo que siguen
+    explicando el valor mostrado (la saturación suave final no se reparte entre factores).
+    """
     x = vector(features)
-    probability = sigmoid(dot(weights, x))
+    z, scale = calibrated_logit(weights, x, label_count)
+    probability = sigmoid(z)
     contributions = {
-        name: weights[i + 1] * x[i + 1]
+        name: scale * weights[i + 1] * x[i + 1]
         for i, name in enumerate(FEATURES)
         if features.get(name) is not None
     }

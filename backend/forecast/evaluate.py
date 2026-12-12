@@ -17,7 +17,9 @@ from .features import FEATURES, vector
 from .generator import (
     N_DAYS, N_PROFILES, SEED, make_profile, simulate, simulate_cohort, split_profiles, training_matrix,
 )
-from .model import MODEL_VERSION, dot, fit_population, logit_offset, personal_fit, prior_weights, sigmoid
+from .model import (
+    MODEL_VERSION, calibrated_logit, dot, fit_population, logit_offset, personal_fit, prior_weights, sigmoid,
+)
 
 NOTICE = ("Dades i avaluació sintètiques: no hi ha dades de pacients ni validació clínica. "
           "Datos y evaluación sintéticos; no miden rendimiento clínico.")
@@ -113,14 +115,18 @@ def run_evaluation(seed: int = SEED, n_profiles: int = N_PROFILES, n_days: int =
     X, y = training_matrix(train)
     weights = fit_population(X, y)
     base_rate = sum(y) / len(y)
-    probabilities, labels, windows = [], [], 0
+    probabilities, served, labels, windows = [], [], [], 0
     for sp, samples in test:
         offset = logit_offset(sp.profile)
+        shifted = prior_weights(sp.profile, weights)
         for sample in samples:
             windows += 1
             if not sample.meta["sufficient"]:
                 continue
-            probabilities.append(sigmoid(dot(weights, vector(sample.features)) + offset))
+            x = vector(sample.features)
+            probabilities.append(sigmoid(dot(weights, x) + offset))
+            # Lo que ve una persona sin etiquetas propias: prior encogido y acotado.
+            served.append(sigmoid(calibrated_logit(shifted, x, 0)[0]))
             labels.append(sample.label)
     return {
         "synthetic": True,
@@ -137,7 +143,9 @@ def run_evaluation(seed: int = SEED, n_profiles: int = N_PROFILES, n_days: int =
         "mean_predicted_test": _r(sum(probabilities) / len(probabilities)) if probabilities else None,
         "brier_model": _r(brier(probabilities, labels)),
         "brier_frequency": _r(brier([base_rate] * len(labels), labels)),
+        "brier_preliminary": _r(brier(served, labels)),
         "auroc": _r(auroc(probabilities, labels)),
+        "auroc_preliminary": _r(auroc(served, labels)),
         "coverage": _r(len(labels) / windows) if windows else None,
         "adaptation": adaptation_test(weights, seed),
         "population_weights": {name: _r(weights[i]) for i, name in enumerate(("intercept",) + FEATURES)},
@@ -155,6 +163,8 @@ def format_report(result: dict) -> str:
         (f"Brier model {result['brier_model']} · Brier freqüència ({result['base_rate_train']}) "
          f"{result['brier_frequency']} · AUROC {result['auroc']} · cobertura {result['coverage']}"),
         (f"Taxa observada {result['observed_rate_test']} · probabilitat mitjana {result['mean_predicted_test']}"),
+        (f"Sense etiquetes pròpies (prior encongit i acotat): Brier {result['brier_preliminary']} · "
+         f"AUROC {result['auroc_preliminary']}"),
         "Adaptació personal (dos perfils sintètics, avaluació en dies posteriors):",
     ]
     for item in result["adaptation"]:

@@ -5,7 +5,7 @@
 > datos de pacientes. Todas las cifras de este documento proceden de datos **sintéticos**.
 
 Código: `backend/forecast/` (`features.py`, `model.py`, `service.py`, `weather.py`, `generator.py`,
-`evaluate.py`). Versión del modelo: `dema-logit-synth-1`.
+`evaluate.py`). Versión del modelo: `dema-logit-synth-2` (la `-1` servía el prior sin calibrar; ver §4.1).
 
 ## 1. Objetivo autodeclarado
 
@@ -72,6 +72,28 @@ actividad, infección/fiebre, calor, frío, cambio de temperatura y empeoramient
 4. Corregir o retirar una etiqueta recalcula el ajuste desde cero. La `revision` del modelo es un
    hash del conjunto de etiquetas, de modo que volver a un estado anterior reproduce su revisión.
 
+### 4.1 Calibración sin evidencia personal
+
+El prior sintético suma contribuciones lineales en logit. Cuando varias características se apartan a
+la vez de la referencia (p. ej. una cuenta nueva con fatiga, estrés y empeoramiento reciente), la
+suma puede dar probabilidades del 99 % sin una sola etiqueta propia, algo poco creíble para un
+modelo simulado. Al **servir** la predicción (`model.calibrated_logit`) se aplica:
+
+1. **Encogimiento hacia la frecuencia base:** el logit servido es `w₀ + s·Σ wⱼxⱼ`, con
+   `s = 0,5 + 0,5·e` y `e = min(etiquetas, 5)/5`. Con 0 etiquetas las características pesan la mitad;
+   con 5 o más, `s = 1`.
+2. **Saturación suave:** con menos de 5 etiquetas el logit se acota entre `PRELIMINARY_BOUNDS`
+   (1 % – 85 % con 0 etiquetas; los límites se relajan linealmente hasta 0,5 % – 99,5 % con `e = 1`) con
+   una curva `tanh` de margen 1 logit: es la identidad por debajo de la rodilla, continua, estrictamente
+   monótona y nunca alcanza el límite. Con 5 o más etiquetas no se aplica.
+3. Las contribuciones de los factores se multiplican por `s`, de modo que siguen explicando la
+   puntuación mostrada (la saturación final no se reparte entre factores).
+
+Esto **no** cambia el ajuste poblacional ni el personal (`POPULATION_L2`, `PERSONAL_L2`): es una
+decisión de calibración al servir, no un nuevo entrenamiento. Los límites y el factor `s` son
+supuestos de diseño, no valores estimados con datos reales. `MODEL_VERSION` pasa a `-2` para que
+las ventanas ya emitidas reciban una revisión con la calibración nueva.
+
 ## 5. Procedencia meteorológica
 
 Cada bloque `weather` declara `source`, `provider`, `issued_at`, `valid_from` y `valid_to`.
@@ -124,6 +146,12 @@ python -m unittest tests.test_forecast -v
 | AUROC | 0,8137 |
 | Cobertura | 553/600 ventanas |
 
+Las cuatro filas anteriores corresponden al modelo **sin calibrar** (`evaluate.py` las sigue
+calculando igual: el ajuste poblacional no cambió, por lo que no deberían variar). El informe añade
+`brier_preliminary` y `auroc_preliminary`, que miden el modelo tal como se sirve sin etiquetas propias
+(§4.1). **Pendiente de medir:** esos dos valores no se han ejecutado todavía y no figuran en la tabla;
+hay que lanzar `python -m backend.forecast.evaluate --json` y añadirlos.
+
 Estas cifras miden cuánto recupera el modelo la señal **que el propio generador sintético
 introdujo**; no son rendimiento esperado en personas reales. La prueba automática
 (`tests/test_forecast.py`) comprueba que el Brier del modelo es menor que el de la frecuencia, que
@@ -136,7 +164,8 @@ el AUROC es mayor que 0,5 y que el ajuste personal reduce el Brier en los perfil
 - **Etiqueta subjetiva:** la autodeclaración depende de la memoria y del criterio de cada persona y
   puede no coincidir con un episodio clínico.
 - **Pocas etiquetas:** con menos de 5 el modelo es `preliminary`; el ajuste personal es suave y
-  puede tardar en reflejar la realidad de la persona.
+  puede tardar en reflejar la realidad de la persona. Las puntuaciones preliminares están encogidas
+  hacia la frecuencia base y acotadas (≤ 85 %, §4.1): un valor alto es una señal débil, no una certeza.
 - **Clima:** la ubicación es aproximada y la previsión puede faltar o ser antigua; la calor/frío se
   ponderan con una sensibilidad declarada, no medida.
 - **Ausencias:** los datos que faltan se imputan como neutros al puntuar; una puntuación con muchos

@@ -182,7 +182,7 @@ def _build_prediction(prediction_id, window, as_of, model, features, meta, weath
         level = "preliminary"
     score, factors = None, []
     if meta["sufficient"]:
-        probability, contributions = predict(model["weights"], features)
+        probability, contributions = predict(model["weights"], features, label_count)
         score = max(0, min(100, int(round(probability * 100))))
         ranked = sorted(
             ((name, value) for name, value in contributions.items() if abs(value) >= FACTOR_MIN),
