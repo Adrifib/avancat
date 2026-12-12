@@ -1,6 +1,10 @@
 """Proves API dels canals públics i l'accés clínic per relació."""
 
-from backend.community import admin
+import sqlite3
+from datetime import UTC, datetime, timedelta
+from unittest import mock
+
+from backend.community import admin, store
 from backend.core import catalog
 
 from test_community import Base
@@ -206,3 +210,96 @@ class DiseaseCommunityTests(Base):
         path_ab = f"/care/relations/{key_ab}"
         no_disease(self.call("GET", path_ab, client=pro_a).json())
         self.call("GET", path_ab + "/messages", 403, client=pro_a)
+
+
+    def relink_with_clock(self, clock, suffix):
+        """Vincula, escriu, revoca i reaccepta amb el rellotge de la comunitat controlat."""
+        doctor = self.professional(f"DEMO-PROFC{suffix}", f"rellotge_{suffix.lower()}")
+        self.register(f"DEMO-PATC{suffix}", f"pacient_{suffix.lower()}")
+        self.complete_patient_profile("ms")
+        with mock.patch.object(store, "now", clock):
+            key = self.call("POST", "/pro/patients", 201, client=doctor,
+                            json={"patient_username": f"pacient_{suffix.lower()}"}).json()["id"]
+            care, detail = f"/care/relations/{key}", f"/pro/patients/{key}"
+            self.call("PUT", care, json={"action": "accept"})
+            self.call("POST", care + "/messages", 201, json={"body": "Missatge antic"})
+            old = self.call("POST", care + "/medication-requests", 201,
+                            json={"kind": "renewal", "medication": "Antic"}).json()
+            self.assertEqual(self.call("GET", detail, client=doctor).json()["unread"], 1)
+            self.call("PUT", care, json={"action": "revoke"})
+            self.call("GET", care + "/messages", 409, client=doctor)
+            self.call("GET", care + "/medication-requests", 409, client=doctor)
+            self.call("POST", care + "/messages", 409, client=doctor, json={"body": "No"})
+            self.call("PUT", f"{care}/medication-requests/{old['id']}", 409, client=doctor,
+                      json={"status": "accepted"})
+            self.call("POST", "/pro/patients", 201, client=doctor,
+                      json={"patient_username": f"pacient_{suffix.lower()}"})
+            self.call("PUT", care, json={"action": "accept"})
+
+            self.assertEqual(self.call("GET", care + "/messages", client=doctor).json(), [])
+            self.assertEqual(self.call("GET", care + "/medication-requests", client=doctor).json(), [])
+            view = self.call("GET", detail, client=doctor).json()
+            self.assertEqual((view["unread"], view["open_medication_requests"]), (0, 0))
+            self.call("PUT", f"{care}/medication-requests/{old['id']}", 404, client=doctor,
+                      json={"status": "accepted"})
+            exported = self.call("GET", "/export", client=doctor).json()["community"]
+            self.assertEqual((exported["care_messages"], exported["medication_requests"]), ([], []))
+
+            self.call("POST", care + "/messages", 201, json={"body": "Missatge nou"})
+            new = self.call("POST", care + "/medication-requests", 201,
+                            json={"kind": "renewal", "medication": "Nou"}).json()
+            self.assertEqual(self.call("GET", detail, client=doctor).json()["unread"], 1)
+            self.assertEqual([m["body"] for m in self.call("GET", care + "/messages", client=doctor).json()],
+                             ["Missatge nou"])
+            self.assertEqual([q["id"] for q in self.call("GET", care + "/medication-requests",
+                                                          client=doctor).json()], [new["id"]])
+            self.call("PUT", f"{care}/medication-requests/{new['id']}", client=doctor,
+                      json={"status": "accepted"})
+            exported = self.call("GET", "/export", client=doctor).json()["community"]
+            self.assertEqual([m["body"] for m in exported["care_messages"]], ["Missatge nou"])
+            self.assertEqual([q["id"] for q in exported["medication_requests"]], [new["id"]])
+
+            history = self.call("GET", "/export").json()["community"]
+            self.assertEqual(sorted(m["body"] for m in history["care_messages"]), ["Missatge antic", "Missatge nou"])
+            self.assertEqual(len(history["medication_requests"]), 2)
+            # El xat del pacient, com abans, mostra el vincle actual; l'historial complet es conserva a l'export.
+            self.assertEqual([m["body"] for m in self.call("GET", care + "/messages").json()], ["Missatge nou"])
+
+    def test_relink_hides_old_history_with_a_stopped_clock(self):
+        fixed = datetime(2026, 12, 12, 12, 0, tzinfo=UTC).isoformat()
+        self.relink_with_clock(lambda: fixed, "FIX")
+
+    def test_relink_hides_old_history_when_the_clock_goes_back(self):
+        ticks = iter(range(10_000))
+        start = datetime(2026, 12, 12, 12, 0, tzinfo=UTC)
+
+        def backwards():
+            return (start - timedelta(milliseconds=next(ticks) * 30_000 // 50)).isoformat()
+
+        self.relink_with_clock(backwards, "BACK")
+
+    def test_legacy_rows_before_the_current_link_stay_hidden(self):
+        doctor = self.professional("DEMO-PROFLEG", "legacy_metgessa")
+        self.register("DEMO-PATLEG", "pacient_legacy")
+        self.complete_patient_profile("ms")
+        key = self.call("POST", "/pro/patients", 201, client=doctor,
+                        json={"patient_username": "pacient_legacy"}).json()["id"]
+        care = f"/care/relations/{key}"
+        self.call("PUT", care, json={"action": "accept"})
+        self.call("POST", care + "/messages", 201, json={"body": "Abans"})
+        with sqlite3.connect(self.path) as conn:
+            conn.execute("UPDATE care_relations SET requested_at = '2999-01-01T00:00:00+00:00' WHERE id = ?", (key,))
+            for table in ("care_messages", "medication_requests"):
+                conn.execute(f"ALTER TABLE {table} DROP COLUMN generation")
+            conn.execute("ALTER TABLE care_relations DROP COLUMN link_generation")
+        patient, pro = self.open_client(), self.open_client()
+        self.call("POST", "/auth/login", client=patient,
+                  json={"alias": "DEMO-PATLEG", "password": "contrasenya fictícia"})
+        self.call("POST", "/pro/auth/login", client=pro,
+                  json={"username": "legacy_metgessa", "password": "contrasenya fictícia"})
+        self.assertEqual([m["body"] for m in self.call("GET", "/export", client=patient).json()["community"]
+                          ["care_messages"]], ["Abans"])
+        self.assertEqual(self.call("GET", care + "/messages", client=pro).json(), [])
+        self.assertEqual(self.call("GET", f"/pro/patients/{key}", client=pro).json()["unread"], 0)
+        self.call("POST", care + "/messages", 201, client=patient, json={"body": "Després"})
+        self.assertEqual([m["body"] for m in self.call("GET", care + "/messages", client=pro).json()], ["Després"])

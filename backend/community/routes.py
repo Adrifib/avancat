@@ -327,7 +327,7 @@ def create_medication(relation_id: str, body: MedicationInput, user: User, conn:
 def answer_medication(relation_id: str, request_id: str, body: MedicationAnswer, user: User, conn: Db):
     row = active_relation(conn, relation_id, user["id"])
     request = store.medication_request(conn, request_id)
-    if request is None or request["relation_id"] != row["id"] or request["created_at"] < row["requested_at"]:
+    if request is None or request["relation_id"] != row["id"] or request["generation"] != row["link_generation"]:
         raise HTTPException(404, "No s’ha trobat la petició.")
     if request["status"] != "pending":
         raise HTTPException(409, "Aquesta petició ja està resolta.")

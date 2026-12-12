@@ -43,6 +43,14 @@ def now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def _add_column(conn, table, name, declaration):
+    try:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {declaration}")
+    except sqlite3.OperationalError as error:
+        if "duplicate column" not in str(error).lower():
+            raise
+
+
 def schema(conn):
     conn.executescript("""
         CREATE TABLE IF NOT EXISTS account_roles (
@@ -130,13 +138,21 @@ def schema(conn):
     for name, declaration in (
         ("requested_by", "TEXT NOT NULL DEFAULT 'patient' CHECK (requested_by IN ('patient', 'professional'))"),
         ("patient_contact", "TEXT"),
+        # Generació del vincle: puja cada vegada que una relació tancada es torna a sol·licitar.
+        ("link_generation", "INTEGER NOT NULL DEFAULT 0"),
     ):
         if name not in existing:
-            try:
-                conn.execute(f"ALTER TABLE care_relations ADD COLUMN {name} {declaration}")
-            except sqlite3.OperationalError as error:
-                if "duplicate column" not in str(error).lower():
-                    raise
+            _add_column(conn, "care_relations", name, declaration)
+    # Cada missatge i petició pertany a la generació del vincle en què es va crear. Així l'accés no depèn
+    # del rellotge (created_at >= requested_at falla si el rellotge s'atura o va enrere).
+    for table in ("care_messages", "medication_requests"):
+        if "generation" not in {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}:
+            _add_column(conn, table, "generation", "INTEGER NOT NULL DEFAULT 0")
+            # Dades antigues: el que es va crear abans de l'última sol·licitud era d'un vincle anterior.
+            conn.execute(f"""
+                UPDATE {table} SET generation = -1 WHERE created_at < (
+                    SELECT r.requested_at FROM care_relations r WHERE r.id = {table}.relation_id)
+            """)
     disease_channels = tuple(
         (disease, label, f"Converses de la comunitat sobre {label.lower()}.", False)
         for disease, label in diseases().items()
@@ -393,7 +409,8 @@ def request_relation(conn, patient_id, professional_id, requested_by="patient"):
             return None
         return conn.execute("""
             UPDATE care_relations SET status = 'pending', requested_at = ?, accepted_at = NULL, rejected_at = NULL,
-                revoked_at = NULL, permissions = ?, requested_by = ?, patient_contact = NULL WHERE id = ? RETURNING *
+                revoked_at = NULL, permissions = ?, requested_by = ?, patient_contact = NULL,
+                link_generation = link_generation + 1 WHERE id = ? RETURNING *
         """, (stamp, json.dumps(NO_PERMISSIONS), requested_by, existing["id"])).fetchone()
     return conn.execute("""
         INSERT INTO care_relations (id, patient_id, professional_id, status, requested_at, permissions, requested_by)
@@ -428,28 +445,29 @@ def message_view(row, relation, viewer_id):
 
 def messages(conn, relation, viewer_id, after=None):
     rows = conn.execute("""
-        SELECT * FROM care_messages WHERE relation_id = ? AND created_at >= ? AND (? IS NULL OR created_at > ?)
+        SELECT * FROM care_messages WHERE relation_id = ? AND generation = ? AND (? IS NULL OR created_at > ?)
         ORDER BY created_at, id LIMIT 200
-    """, (relation["id"], relation["requested_at"], after, after)).fetchall()
+    """, (relation["id"], relation["link_generation"], after, after)).fetchall()
     conn.execute("""
         UPDATE care_messages SET read_at = ?
-        WHERE relation_id = ? AND created_at >= ? AND sender_id <> ? AND read_at IS NULL
-    """, (now(), relation["id"], relation["requested_at"], viewer_id))
+        WHERE relation_id = ? AND generation = ? AND sender_id <> ? AND read_at IS NULL
+    """, (now(), relation["id"], relation["link_generation"], viewer_id))
     return [message_view(row, relation, viewer_id) for row in rows]
 
 
 def add_message(conn, relation, sender_id, body):
     row = conn.execute("""
-        INSERT INTO care_messages (id, relation_id, sender_id, body, created_at) VALUES (?, ?, ?, ?, ?) RETURNING *
-    """, (str(uuid4()), relation["id"], sender_id, body, now())).fetchone()
+        INSERT INTO care_messages (id, relation_id, sender_id, body, created_at, generation)
+        VALUES (?, ?, ?, ?, ?, (SELECT link_generation FROM care_relations WHERE id = ?)) RETURNING *
+    """, (str(uuid4()), relation["id"], sender_id, body, now(), relation["id"])).fetchone()
     return message_view(row, relation, sender_id)
 
 
 def unread(conn, relation, viewer_id):
     return conn.execute(
-        "SELECT COUNT(*) FROM care_messages WHERE relation_id = ? AND created_at >= ? AND sender_id <> ? "
+        "SELECT COUNT(*) FROM care_messages WHERE relation_id = ? AND generation = ? AND sender_id <> ? "
         "AND read_at IS NULL",
-        (relation["id"], relation["requested_at"], viewer_id),
+        (relation["id"], relation["link_generation"], viewer_id),
     ).fetchone()[0]
 
 
@@ -460,17 +478,17 @@ def medication_view(row):
 
 def medication_requests(conn, relation):
     rows = conn.execute(
-        "SELECT * FROM medication_requests WHERE relation_id = ? AND created_at >= ? ORDER BY created_at DESC",
-        (relation["id"], relation["requested_at"]),
+        "SELECT * FROM medication_requests WHERE relation_id = ? AND generation = ? ORDER BY created_at DESC",
+        (relation["id"], relation["link_generation"]),
     ).fetchall()
     return [medication_view(row) for row in rows]
 
 
 def add_medication_request(conn, relation_id, kind, medication, note):
     return medication_view(conn.execute("""
-        INSERT INTO medication_requests (id, relation_id, kind, medication, note, status, created_at)
-        VALUES (?, ?, ?, ?, ?, 'pending', ?) RETURNING *
-    """, (str(uuid4()), relation_id, kind, medication, note, now())).fetchone())
+        INSERT INTO medication_requests (id, relation_id, kind, medication, note, status, created_at, generation)
+        VALUES (?, ?, ?, ?, ?, 'pending', ?, (SELECT link_generation FROM care_relations WHERE id = ?)) RETURNING *
+    """, (str(uuid4()), relation_id, kind, medication, note, now(), relation_id)).fetchone())
 
 
 def medication_request(conn, request_id):
@@ -521,8 +539,8 @@ def relation_detail(conn, row, viewer_id):
     if active:
         view["unread"] = unread(conn, row, viewer_id)
         view["open_medication_requests"] = conn.execute(
-            "SELECT COUNT(*) FROM medication_requests WHERE relation_id = ? AND created_at >= ? AND status = 'pending'",
-            (row["id"], row["requested_at"]),
+            "SELECT COUNT(*) FROM medication_requests WHERE relation_id = ? AND generation = ? AND status = 'pending'",
+            (row["id"], row["link_generation"]),
         ).fetchone()[0]
     view["disease"] = view["disease_label"] = None
     if view["my_side"] == "patient":
@@ -574,13 +592,13 @@ def export_data(conn, user_id):
             SELECT m.relation_id, m.body, m.created_at, CASE WHEN m.sender_id = ? THEN 'me' ELSE 'other' END AS sender
             FROM care_messages m JOIN care_relations r ON r.id = m.relation_id
             WHERE r.patient_id = ?
-                OR (r.professional_id = ? AND r.status = 'active' AND ? AND m.created_at >= r.requested_at)
+                OR (r.professional_id = ? AND r.status = 'active' AND ? AND m.generation = r.link_generation)
             ORDER BY m.created_at
         """, (user_id, user_id, user_id, verified))],
         "medication_requests": [dict(medication_view(row), relation_id=row["relation_id"]) for row in conn.execute("""
             SELECT q.* FROM medication_requests q JOIN care_relations r ON r.id = q.relation_id
             WHERE r.patient_id = ?
-                OR (r.professional_id = ? AND r.status = 'active' AND ? AND q.created_at >= r.requested_at)
+                OR (r.professional_id = ? AND r.status = 'active' AND ? AND q.generation = r.link_generation)
             ORDER BY q.created_at
         """, (user_id, user_id, verified))],
     }
