@@ -1,47 +1,49 @@
 # Modelo de predicción — Demà, millor
 
 > **Estimació experimental — model simulat, no validat clínicament.**
-> El modelo es un prototipo. No diagnostica, no recomienda tratamiento y no ha sido evaluado con
-> datos de pacientes. Todas las cifras de este documento proceden de datos **sintéticos**.
+> El modelo es un prototipo. No diagnostica, no clasifica episodios, no recomienda tratamiento y no
+> ha sido evaluado con datos de pacientes. Todas las cifras de este documento proceden de datos
+> **sintéticos** y ninguna constituye una garantía clínica.
 
-Código: `backend/forecast/` (`features.py`, `model.py`, `service.py`, `weather.py`, `generator.py`,
-`evaluate.py`). Versión del modelo: `dema-logit-synth-2` (la `-1` servía el prior sin calibrar; ver §4.1).
+Código: `backend/forecast/` (`features.py`, `model.py`, `service.py`, `episode_types.py`,
+`weather.py`, `generator.py`, `evaluate.py`). Versiones: binario `dema-logit-synth-2`; desglose de
+tipos `dema-types-sim-1` (sustituye a `dema-types-lit-1`, que derivaba tipos con reglas).
 
-## 1. Objetivo autodeclarado
+## 1. Evento predicho
 
-La etiqueta que se predice es la respuesta que la propia persona da al cerrarse una ventana: «¿has
-notado un empeoramiento?» (`worsening` = sí / no, `PUT /api/v1/outcomes/{id}`).
+El evento es que la persona **confirme un empeoramiento autodeclarado en las próximas 24 horas**.
+La etiqueta es la respuesta explícita que da al cerrarse una ventana («¿has notado un
+empeoramiento?», `PUT /api/v1/outcomes/{id}` con `true`, `false` o `null` para retirarla).
 
-- Es una **autodeclaración**: no hay validación clínica, ni criterio de recaída, ni revisión médica.
-- Un episodio registrado puede **sugerir** que se confirme una ventana (`episode_suggested`), pero
-  nunca la etiqueta por sí solo. Solo cuentan las respuestas explícitas.
-- La salida es una puntuación 0–100 (`score`) sin interpretación clínica, hasta tres factores
-  («qué ha pesado más») y un indicador de suficiencia de datos. Sin datos suficientes `score` es
-  `null` y la interfaz debe mostrar «sense estimació»: ausencia de estimación no es 0.
-- Todas las respuestas llevan el texto
-  «Estimació experimental — model simulat, no validat clínicament».
+- Es una **autodeclaración**: no hay criterio clínico de recaída ni revisión profesional detrás.
+- Un episodio registrado puede **sugerir** que se confirme una ventana (`episode_suggested`:
+  episodio propio que se solapa y con intensidad o impacto ≥ 2), pero nunca la etiqueta. Tampoco lo
+  hace un informe de tipo, aunque sea una valoración profesional comunicada.
+- `current.score` es un entero 0–100 en **toda** respuesta autorizada de `GET /predictions`,
+  también con historial vacío. Va acompañado de la suficiencia de datos (§3), hasta tres factores y
+  el texto «Estimació experimental — model simulat, no validat clínicament».
+- Las respuestas 401/403 y los errores de red no producen ninguna predicción.
 
-## 2. Ventanas y snapshots de primera emisión
+## 2. Ventanas e instantáneas de primera emisión
 
 - Una ventana es un intervalo **semiabierto `[start_at, end_at)` de 24 h exactas**.
-- Empieza en la primera emisión con datos suficientes posterior al cierre de la anterior. Las
-  ventanas de una misma persona **nunca se solapan** (índice único por `(user_id, start_at)` y
-  comprobación de solape en `service._window_for`). Una emisión anterior a una ventana existente
-  no crea nada.
-- Al crearse, la ventana guarda un **snapshot** del vector de características de su **primera
-  emisión** (`forecast_windows.features`). Ese snapshot no se modifica nunca; es lo que se usa para
-  entrenar.
-- Emisiones posteriores dentro de la misma ventana generan **revisiones** (nuevas filas en
-  `forecast_predictions`) solo si cambian los datos, el modelo, el clima o la **cobertura**; si no,
-  se devuelve la última. La revisión puede mostrarse al usuario, pero no sustituye al snapshot.
+- Empieza en la primera emisión **con datos suficientes** posterior al cierre de la anterior. Este
+  umbral es el único que abre ventanas entrenables. Las ventanas de una persona **nunca se solapan**
+  (índice único por `(user_id, start_at)` y comprobación en `service._window_for`). Una emisión
+  anterior a una ventana existente no crea nada.
+- Al crearse, la ventana guarda una **instantánea** del vector de características de su primera
+  emisión (`forecast_windows.features`). No se modifica nunca y es lo que se usa para entrenar.
+- Emisiones posteriores dentro de la ventana generan **revisiones** (`forecast_predictions`) solo si
+  cambian datos, modelo, clima, cobertura, ámbito del desglose o recuentos de informes elegibles.
+  Las instantáneas guardadas no se reescriben: las anteriores a esta versión conservan sus campos
+  (p. ej. `confidence` o tipos inferidos) en la exportación, y un consumidor debe admitir `score`
+  nulo al leer el historial. Solo `current` garantiza `score` numérico.
 - Las características usan solo datos **disponibles en el instante de emisión**: una entrada del
-  diario cuenta si su fecha local no es posterior y tanto `created_at` como `updated_at` son
-  anteriores o iguales a la emisión. Una entrada editada después se excluye de esa emisión. La
-  disponibilidad se evalúa con la precisión real del instante (el diario guarda microsegundos);
-  los instantes persistidos de ventanas y predicciones se truncan al segundo.
-- Una ventana se puede etiquetar únicamente cuando `as_of >= end_at` (antes: `409`). Las ventanas
-  cerradas sin respuesta quedan pendientes 14 días. La respuesta se puede repetir (idempotente),
-  corregir o retirar (`null`).
+  diario cuenta si su fecha local no es posterior y `created_at` y `updated_at` no son posteriores a
+  la emisión. La disponibilidad se evalúa con la precisión real del instante (el diario guarda
+  microsegundos); los instantes persistidos se truncan al segundo.
+- Una ventana solo se confirma cuando `as_of >= end_at` (antes, `409`). Las cerradas sin respuesta
+  quedan pendientes 14 días. La respuesta es idempotente, corregible y retirable (`null`).
 
 ## 3. Características y suficiencia
 
@@ -49,52 +51,100 @@ Doce características centradas en la referencia personal (0 = «com sempre») y
 aproximadamente [-1, 1]: fatiga, tendencia de fatiga, sueño, estrés, ánimo, otros síntomas,
 actividad, infección/fiebre, calor, frío, cambio de temperatura y empeoramiento reciente.
 
-- **Referencia personal:** valor de línea base del perfil; si falta, media de los últimos 28 días
-  (mínimo 3 valores); si no, un valor por defecto.
-- **Ausente ≠ cero.** Un valor `0` es un dato real. Un valor ausente (`null`) se imputa como neutro
-  solo al puntuar y se declara en `missing_inputs`. «Com sempre» (`usual`) cuenta como línea base.
-- **Suficiencia:** `insufficient` si hay menos de 3 entradas en los últimos 7 días o ninguna de hoy
-  o ayer (sin puntuación ni ventana); `preliminary` con menos de 5 etiquetas propias; `personal` con
-  5 o más.
+- **Referencia personal:** línea base del perfil; si falta, media de los últimos 28 días (mínimo 3
+  valores); si no, un valor por defecto.
+- **Ausente ≠ cero.** Un `0` es un dato. Un `null` se imputa como neutro solo al puntuar y se declara
+  en `missing_inputs`. «Com sempre» (`usual`) cuenta como línea base.
+- **Suficiencia** (`data_sufficiency = {level, coverage, label_count}`):
+
+| `level` | Condición | Ventana | Qué es el `score` |
+| --- | --- | --- | --- |
+| `insufficient` | < 3 entradas en los últimos 7 días o ninguna de hoy/ayer | no (`target_window = null`, `id = null`, no se persiste) | **estimación base**: mismo predictor con las entradas disponibles; sin diario, solo referencia sintética + encuesta (+ ajuste personal si ya existe) |
+| `preliminary` | suficiente, < 5 confirmaciones propias | sí | prior encogido y acotado (§4.1) |
+| `personal` | suficiente, ≥ 5 confirmaciones | sí | ajuste personal sin acotar |
+
+`coverage` es la fracción de los últimos 7 días con entrada (2 decimales) y `label_count` el número
+de confirmaciones explícitas vigentes. La interfaz debe presentar la suficiencia por separado de la
+probabilidad: un porcentaje con `insufficient` describe sobre todo la referencia simulada, no a la
+persona.
 
 ## 4. Modelo poblacional y ajuste personal
 
 1. **Poblacional:** regresión logística en Python puro (Newton-Raphson con búsqueda lineal,
-   regularización L2) ajustada con perfiles del **generador sintético**. No hay datos reales detrás.
-   Es determinista: misma semilla, mismos pesos. Se declara `model_source: "synthetic_population"`.
-2. **Prior personal:** pesos poblacionales con un desplazamiento del término independiente según la
-   frecuencia previa declarada (`never` −0,6; `rare` −0,3; `monthly` 0; `weekly` +0,5; `unknown` 0).
-3. **Ajuste personal:** con las etiquetas explícitas de la persona se minimiza
-   `logloss + ½·Σ λⱼ (wⱼ − priorⱼ)²`, con λ mayor (2,0) en las características que en el modelo
-   poblacional (1,0), de modo que unas pocas etiquetas no desplazan mucho los pesos. Se entrena
-   con los **snapshots de primera emisión**, no con revisiones posteriores. `model_source` pasa a
-   `personal_adjusted` con al menos una etiqueta.
-4. Corregir o retirar una etiqueta recalcula el ajuste desde cero. La `revision` del modelo es un
-   hash del conjunto de etiquetas, de modo que volver a un estado anterior reproduce su revisión.
+   regularización L2) ajustada con perfiles del **generador sintético** (`generator.py`). No hay
+   datos reales detrás. Determinista: misma semilla, mismos pesos. `model_source:
+   "synthetic_population"`.
+2. **Encuesta:** desplazamiento del término independiente según la frecuencia previa declarada
+   (`never` −0,6; `rare` −0,3; `monthly` 0; `weekly` +0,5; `unknown` 0). Supuesto de diseño.
+3. **Ajuste personal:** con las confirmaciones explícitas de **ventanas cerradas** se minimiza
+   `logloss + ½·Σ λⱼ (wⱼ − priorⱼ)²` (λ 2,0 en características, 0,5 en el término independiente)
+   sobre las **instantáneas de primera emisión**. `model_source` pasa a `personal_adjusted` con al
+   menos una confirmación. Un `false` explícito cuenta igual que un `true`.
+4. Corregir o retirar una confirmación recalcula el ajuste desde cero. La `revision` es un hash del
+   conjunto de confirmaciones: volver a un estado anterior reproduce su revisión. Las estimaciones
+   base en frío usan el mismo ajuste persistido y no lo modifican.
 
 ### 4.1 Calibración sin evidencia personal
 
-El prior sintético suma contribuciones lineales en logit. Cuando varias características se apartan a
-la vez de la referencia (p. ej. una cuenta nueva con fatiga, estrés y empeoramiento reciente), la
-suma puede dar probabilidades del 99 % sin una sola etiqueta propia, algo poco creíble para un
-modelo simulado. Al **servir** la predicción (`model.calibrated_logit`) se aplica:
+Al **servir** (`model.calibrated_logit`), con menos de 5 confirmaciones:
 
-1. **Encogimiento hacia la frecuencia base:** el logit servido es `w₀ + s·Σ wⱼxⱼ`, con
-   `s = 0,5 + 0,5·e` y `e = min(etiquetas, 5)/5`. Con 0 etiquetas las características pesan la mitad;
-   con 5 o más, `s = 1`.
-2. **Saturación suave:** con menos de 5 etiquetas el logit se acota entre `PRELIMINARY_BOUNDS`
-   (1 % – 85 % con 0 etiquetas; los límites se relajan linealmente hasta 0,5 % – 99,5 % con `e = 1`) con
-   una curva `tanh` de margen 1 logit: es la identidad por debajo de la rodilla, continua, estrictamente
-   monótona y nunca alcanza el límite. Con 5 o más etiquetas no se aplica.
-3. Las contribuciones de los factores se multiplican por `s`, de modo que siguen explicando la
-   puntuación mostrada (la saturación final no se reparte entre factores).
+1. **Encogimiento:** logit `w₀ + s·Σ wⱼxⱼ`, con `s = 0,5 + 0,5·e` y `e = min(etiquetas, 5)/5`.
+2. **Saturación suave** entre `PRELIMINARY_BOUNDS` (1 %–85 % con 0 etiquetas, relajándose hasta
+   0,5 %–99,5 % con `e = 1`), curva `tanh` de margen 1 logit, estrictamente monótona.
+3. Las contribuciones de los factores se multiplican por `s`.
 
-Esto **no** cambia el ajuste poblacional ni el personal (`POPULATION_L2`, `PERSONAL_L2`): es una
-decisión de calibración al servir, no un nuevo entrenamiento. Los límites y el factor `s` son
-supuestos de diseño, no valores estimados con datos reales. `MODEL_VERSION` pasa a `-2` para que
-las ventanas ya emitidas reciban una revisión con la calibración nueva.
+Es una decisión de presentación, no un reentrenamiento. Límites y `s` son supuestos de diseño, no
+valores estimados. La misma calibración se aplica a la estimación base en frío.
 
-## 5. Procedencia meteorológica
+## 5. Desglose por tipo de episodio (`dema-types-sim-1`)
+
+No existe un modelo de tipos validado. El sistema **no** clasifica episodios ni deduce brot,
+pseudobrot o fatiga a partir de síntomas, duración, infección o diagnóstico declarado, y **no**
+atribuye proporciones ni pesos a la literatura clínica. La documentación clínica consultada
+(`docs/evidence.md`) describe asociaciones y criterios de evaluación profesional; no aporta
+probabilidades de tipo, priors numéricos ni reglas automáticas, y aquí no se usa como tal.
+
+Cada predicción trae `type_scope` y tres filas `episode_types` en orden fijo `relapse`, `pseudo`,
+`fatigue` con `{id, label, share, probability, confidence_level, diary_episodes}`:
+
+| Campo | `type_scope = "synthetic_demo"` (cuentas demo) | `type_scope = "unavailable"` (resto) |
+| --- | --- | --- |
+| `share` | % condicional a empeorar de la referencia simulada (suma 100) | `null` |
+| `probability` | % conjunto a 24 h derivado de `score` y la cuota | `null` |
+| `confidence_level` | `"low"`: etiquetas simuladas no son evidencia sobre la persona | `"low"` |
+| `diary_episodes` | recuento descriptivo de informes elegibles (§5.2) | ídem |
+
+Fuera de la demo la interfaz debe indicar que no hay estimación validada del tipo, sin ocultar el
+porcentaje global. En la demo debe rotular «simulació» junto a cada cifra.
+
+### 5.1 Procedencia de la simulación
+
+`episode_types.synthetic_reference(seed=2026, n=60)`: `random.Random(2026)` sortea 60 etiquetas
+**simuladas** de forma **uniforme** entre los tres tipos. Las cuotas son el recuento de cada tipo
+sobre 60 convertido a enteros que suman 100 por el método del mayor resto (empates en el orden fijo).
+Su alejamiento de un tercio es ruido de muestreo de la simulación; no representa frecuencias en
+personas con EM. Misma semilla, mismo resultado.
+
+`probability = ⌊score · recuento/60 + 0,5⌋` (redondeo medio hacia arriba con la fracción exacta, no
+con la cuota redondeada); la suma de las tres puede diferir de `score` en ±1.
+
+### 5.2 Elegibilidad temporal de informes
+
+`episode_types.is_eligible(episode, as_of)` solo acepta episodios con `reported_type` explícito
+(`relapse|pseudo|fatigue|other`), `type_source == "clinician_reported"` (la persona comunica una
+valoración profesional recibida), y `start_at`, `end_at`, `recorded_at` y `updated_at` presentes,
+`end_at ≥ start_at` y `end_at`, `recorded_at`, `updated_at ≤ as_of`. No son elegibles: sospecha,
+descripción propia, origen ausente o nulo, episodio abierto, filas antiguas sin timestamps de
+servidor, ni fines, registros o ediciones posteriores a la emisión. `other` es elegible pero no
+tiene fila. Los recuentos son descriptivos: no cambian la distribución simulada, el `score`, el
+ajuste personal ni generan confirmaciones. Se leen solo los episodios de la propia cuenta.
+
+El backend genera `recorded_at` y `updated_at` en UTC (ver `docs/contracts.md`, «Implementación en
+el backend»). Una fila anterior a la migración conserva `recorded_at = null` aunque después se le
+añada un tipo, así que nunca es elegible. La comparación usa el instante de emisión truncado al
+segundo: un informe registrado en el mismo segundo que la emisión cuenta a partir de la siguiente.
+
+## 6. Procedencia meteorológica
 
 Cada bloque `weather` declara `source`, `provider`, `issued_at`, `valid_from` y `valid_to`.
 
@@ -103,24 +153,16 @@ Cada bloque `weather` declara `source`, `provider`, `issued_at`, `valid_from` y 
 | `forecast` | Previsión Open-Meteo obtenida ahora (`Open-Meteo (CC BY 4.0)`). |
 | `cache` | Respuesta de Open-Meteo reutilizada (válida 1 h; si falla la red, hasta 12 h). |
 | `synthetic` | Clima ficticio determinista (cuentas demo o `DEMA_WEATHER_MODE=synthetic`); sin red. |
-| `missing` | Sin clima: todos los campos numéricos son `null` y `provider` es `null`. |
-| `live` | Reservado: figura en `SOURCES` y en el tipo `Weather` del frontend, pero ningún camino lo emite hoy (la previsión recién obtenida se declara `forecast`). |
+| `missing` | Sin clima: campos numéricos y `provider` nulos. |
+| `live` | Reservado; ningún camino lo emite hoy. |
 
-- Solo se consulta con **consentimiento climático** (`consents.weather`, independiente del de
-  salud) y ubicación aproximada. Se envían únicamente coordenadas redondeadas a un decimal (~11 km)
-  y nunca identificadores; timeout de 4 s; si falla, no bloquea la predicción.
-- Sin consentimiento climático, o con salud activa pero **sin ubicación**, el resultado es
-  `missing`. Esta comprobación se hace **antes de elegir la fuente**, así que también se aplica a
-  las cuentas demo y a `DEMA_WEATHER_MODE=synthetic`: la fuente `synthetic` solo aparece con
-  consentimiento climático y ubicación. `DEMA_WEATHER_MODE=off` (también `missing` o `none`) se
-  evalúa **antes** de la rama sintética y fuerza `missing` en todas las cuentas, demo incluidas.
-- Revocar el consentimiento climático borra la ubicación y la caché.
-- `GET /api/v1/weather` exige consentimiento de **salud** (`require_health`): tras revocarlo
-  devuelve `403`, igual que `/predictions`. `issue` y `day_weather` no hacen llamadas de red.
+- Solo se consulta con consentimiento climático y ubicación aproximada; se envían coordenadas
+  redondeadas a un decimal, sin identificadores; timeout de 4 s; un fallo no bloquea la predicción.
+- Sin consentimiento o sin ubicación el resultado es `missing`, también en demo y en modo
+  sintético. `DEMA_WEATHER_MODE=off` fuerza `missing` en todas las cuentas.
+- Revocar el consentimiento climático borra ubicación y caché. `issue` y `day_weather` no usan red.
 
-## 6. Reproducción
-
-Evaluación sintética, determinista y sin red:
+## 7. Evaluación binaria (sintética)
 
 ```
 python -X utf8 -m backend.forecast.evaluate --json
@@ -128,103 +170,87 @@ python -m backend.forecast.evaluate            # informe de texto; seguro en CP1
 python -m unittest tests.test_forecast -v
 ```
 
-- `--seed N` cambia la semilla (por defecto 2026). `--json` imprime UTF-8 y no se modifica; en
-  consolas Windows con CP1252 conviene `-X utf8`. El informe de texto sustituye los caracteres no
-  representables (p. ej. «→») en lugar de fallar.
-- Diseño: 40 perfiles sintéticos × 60 días; partición **por perfil** (25 % para evaluación, sin
-  perfiles compartidos entre entrenamiento y evaluación).
-- Se comparan el Brier del modelo con el de la frecuencia base del entrenamiento, el AUROC y la
-  cobertura (ventanas con datos suficientes sobre el total). Además hay una prueba de adaptación
-  con dos perfiles sintéticos que se apartan del prior.
+- 40 perfiles sintéticos × 60 días, semilla 2026; partición **por perfil** (25 % para evaluación,
+  sin perfiles compartidos). Adaptación personal con dos perfiles que se apartan del prior.
+- Métricas del predictor binario: **Brier** (error cuadrático de la probabilidad) frente a la
+  **referencia de frecuencia base** del entrenamiento, y **AUROC** (discriminación por rangos).
+  No hay métricas para el desglose de tipos porque no hay etiquetas de tipo, ni reales ni simuladas
+  con señal: evaluarlo no tendría sentido.
 
-### Métricas sintéticas observadas (semilla 2026)
+| Clave JSON | Qué mide |
+| --- | --- |
+| `brier_model`, `brier_frequency`, `auroc` | modelo poblacional sin calibrar vs. frecuencia, ventanas suficientes |
+| `brier_preliminary`, `auroc_preliminary` | tal como se sirve sin etiquetas propias (§4.1), ventanas suficientes |
+| `cold.{windows,observed_rate,brier,brier_frequency,auroc}` | estimación base servida en ventanas insuficientes |
+| `served_all.{windows,brier,brier_frequency,auroc}` | todas las ventanas de evaluación tal como se sirven |
+| `coverage` | ventanas suficientes / total de ventanas de evaluación |
+| `adaptation[*].brier_population/brier_personal` | Brier antes y después del ajuste personal |
+
+### 7.1 Resultados (semilla 2026)
+
+Observados por el coordinador en la revisión `56ca324` (el ajuste poblacional no ha cambiado
+desde entonces):
 
 | Métrica | Valor |
 | --- | --- |
 | Brier del modelo | 0,1653 |
 | Brier de la frecuencia base | 0,2246 |
-| Brier preliminar (sin etiquetas propias, servido) | 0,1973 |
+| Brier preliminar (servido) | 0,1973 |
 | AUROC | 0,8137 |
 | AUROC preliminar | 0,8161 |
-| Cobertura de evaluación | 553/600 = 0,9217 ventanas |
+| Cobertura de evaluación | 553/600 = 0,9217 |
 
-Brier del modelo, Brier de la frecuencia base y AUROC corresponden al modelo **sin calibrar**
-(`evaluate.py` los calcula igual que antes: el ajuste poblacional no cambió). Las filas
-«preliminar» (`brier_preliminary`, `auroc_preliminary`) miden el modelo tal como se sirve sin
-etiquetas propias, con el prior encogido y acotado (§4.1). Valores observados por el coordinador en
-la revisión `56ca324` (semilla 2026) con `python -m backend.forecast.evaluate --json`.
+Ese corte histórico se calcula solo sobre las **553 ventanas con entradas suficientes** y no
+incluye la estimación en frío.
 
-### Dos coberturas distintas
+Las métricas de lo que realmente se sirve se observaron en `d42571f`+`de88f7f` con
+`python -X utf8 -m backend.forecast.evaluate --json` (semilla 2026, datos exclusivamente
+sintéticos). Son resultados de un experimento sintético, no rendimiento clínico:
 
-- **`coverage` de la respuesta** (`data_sufficiency.coverage`): fracción de los últimos 7 días con
-  entrada de diario disponible en la emisión (`entradas recientes / 7`, redondeada a 2 decimales).
-  Describe a una persona concreta y la interfaz la presenta como «dies amb registre (últims 7)».
-- **`coverage` de `evaluate`**: ventanas sintéticas con datos suficientes sobre el total de
-  ventanas de los perfiles de evaluación (553/600). Es una propiedad del experimento sintético y
-  no se muestra en la aplicación.
+| Muestra (clave JSON) | Ventanas | Brier del modelo | Brier de la frecuencia base de entrenamiento | AUROC |
+| --- | --- | --- | --- | --- |
+| `cold`: estimación base servida en ventanas insuficientes | 47 | 0,1554 | 0,1901 | 0,9167 |
+| `served_all`: todas las ventanas de evaluación tal como se sirven | 600 | 0,1941 | 0,2219 | 0,8205 |
 
-No son comparables entre sí ni se derivan una de otra.
+Las tres muestras (553 suficientes, 47 en frío, 600 servidas) no son intercambiables: no deben
+compararse sus métricas como si midieran lo mismo.
 
-### Tramos de color del score
+Con tan pocas ventanas en frío su AUROC es muy inestable (o `null` si no hay positivos o
+negativos). La prueba automática exige Brier del modelo < frecuencia, AUROC > 0,5 y mejora del Brier
+con el ajuste personal.
 
-`Today.tsx` colorea el score con umbrales en 34 y 67 (`band`, `Today.tsx:17`). Son **solo de
-presentación**: no tienen interpretación clínica ni equivalen a niveles de riesgo. Además, el score
-preliminar está acotado a ≤ 85 % (§4.1), de modo que con pocas etiquetas el tramo más alto solo
-puede alcanzarse dentro de ese tope y no indica mayor certeza.
+### 7.2 Dos coberturas distintas
 
-Estas cifras miden cuánto recupera el modelo la señal **que el propio generador sintético
-introdujo**; no son rendimiento esperado en personas reales. La prueba automática
-(`tests/test_forecast.py`) comprueba que el Brier del modelo es menor que el de la frecuencia, que
-el AUROC es mayor que 0,5 y que el ajuste personal reduce el Brier en los perfiles de prueba.
+`data_sufficiency.coverage` describe a una persona (días con registro de los últimos 7) y la
+interfaz la presenta como «dies amb registre (últims 7)». `coverage` de `evaluate` es una propiedad
+del experimento sintético. No son comparables.
 
-## 7. Limitaciones
+### 7.3 Tramos de color
 
-- **Datos sintéticos:** no hay datos de pacientes ni validación clínica, interna o externa.
-  Ninguna métrica anterior debe leerse como precisión real.
-- **Etiqueta subjetiva:** la autodeclaración depende de la memoria y del criterio de cada persona y
-  puede no coincidir con un episodio clínico.
-- **Pocas etiquetas:** con menos de 5 el modelo es `preliminary`; el ajuste personal es suave y
-  puede tardar en reflejar la realidad de la persona. Las puntuaciones preliminares están encogidas
-  hacia la frecuencia base y acotadas (≤ 85 %, §4.1): un valor alto es una señal débil, no una certeza.
-- **Clima:** la ubicación es aproximada y la previsión puede faltar o ser antigua; la calor/frío se
-  ponderan con una sensibilidad declarada, no medida.
-- **Ausencias:** los datos que faltan se imputan como neutros al puntuar; una puntuación con muchos
-  `missing_inputs` es menos informativa.
-- **Sin causalidad ni recomendaciones:** los factores indican qué entradas pesaron más en la
-  puntuación, no por qué empeoraría una persona, y no sustituyen la consulta médica.
+`Today.tsx` colorea el score con umbrales de presentación; no tienen interpretación clínica ni
+equivalen a niveles de riesgo.
+
+## 8. Representatividad y límites por salida
+
+- **Representatividad:** el generador fija pesos «verdaderos», ruido, ausencias y frecuencias como
+  supuestos de simulación para que el problema sea aprendible. No reproduce ninguna población real
+  ni subtipo de EM. Las métricas miden cuánto recupera el modelo la señal **que el propio generador
+  introdujo**; no son rendimiento esperado en personas reales. La calibración en personas exigiría
+  datos de validación externos que no existen.
+- **`score` con `preliminary`/`personal`:** probabilidad experimental del evento autodeclarado;
+  depende de la memoria y criterio de cada persona. Con < 5 confirmaciones está encogida y acotada
+  (≤ 85 %): un valor alto es una señal débil.
+- **`score` con `insufficient`:** estimación base dominada por la referencia sintética y la encuesta
+  (y el ajuste personal si existe); no abre ventana ni se aprende de ella. No debe leerse como
+  conocimiento de la situación actual de la persona.
+- **`factors`:** qué entradas pesaron más en la puntuación; no son causas ni recomendaciones.
+- **Desglose de tipos en demo:** números simulados sin significado clínico ni relación con la
+  persona; `confidence_level` siempre `low`.
+- **Desglose fuera de demo:** no estimable (`null`); `diary_episodes` solo cuenta informes
+  comunicados y elegibles, sin verificarlos.
+- **Clima:** ubicación aproximada, previsión que puede faltar o ser antigua; la sensibilidad al
+  calor/frío es declarada, no medida.
+- **Ausencias:** se imputan como neutras; muchos `missing_inputs` hacen la puntuación menos
+  informativa.
 - **Prototipo:** una sola instancia SQLite, sin auditoría de seguridad ni garantías de
-  disponibilidad.
-
-## 8. Tipo de episodio y confianza (`dema-types-lit-1`)
-
-Código: `backend/forecast/episode_types.py`; pruebas: `tests/test_episode_types.py`. Cuando hay
-puntuación, cada predicción añade `confidence` (`{value, level}`) y `episode_types`: tres tipos
-ordenados de más a menos probable, cada uno con `share` (probabilidad del tipo **si** hay
-empeoramiento, suman ~100), `probability` (`score · share`, probabilidad del tipo en la ventana),
-`confidence`, `confidence_level` y `diary_episodes`. Sin puntuación la lista está vacía.
-
-| Tipo | Criterio de la literatura |
-| --- | --- |
-| `relapse` — Brot (recaiguda) | Síntomas neurológicos nuevos o que empeoran > 24 h sin fiebre ni infección ([PMC8780774](https://pmc.ncbi.nlm.nih.gov/articles/PMC8780774/)). |
-| `pseudo` — Pseudobrot | Empeoramiento transitorio por fiebre/infección, calor (Uhthoff) o estrés ([PMC8780774](https://pmc.ncbi.nlm.nih.gov/articles/PMC8780774/), [PubMed 35963205](https://pubmed.ncbi.nlm.nih.gov/35963205/)). |
-| `fatigue` — Fluctuació de fatiga | Variación diaria de la fatiga ligada a sueño, actividad, calor y estrés ([NICE NG220](https://www.nice.org.uk/guidance/ng220/chapter/Recommendations), [PMC5613039](https://pmc.ncbi.nlm.nih.gov/articles/PMC5613039/)). |
-
-Softmax en tres capas:
-
-1. **Prior de literatura:** proporciones de partida (brot 20 %, pseudobrot 30 %, fatiga 50 %) y
-   pesos con la dirección que indica la literatura (p. ej. infección → pseudobrot y en contra de
-   brot; síntomas neurológicos y empeoramiento reciente → brot). Los valores son **supuestos de
-   diseño**, no estimados con datos de pacientes.
-2. **Encuesta inicial:** diagnóstico (PPMS −2,5 y SPMS −0,7 en el logit de brot; por definición la
-   forma primaria progresiva no cursa con brotes), sensibilidad al calor (pseudobrot) y frecuencia
-   semanal de empeoramientos (fatiga).
-3. **Diario:** los episodios del último año se clasifican con las reglas de la tabla (infección →
-   pseudobrot; síntoma focal ≥ 24 h → brot, < 24 h → pseudobrot; fatiga/concentración/dolor →
-   fatiga) y actualizan el prior como un Dirichlet con 4 pseudo-conteos.
-
-**Confianza** (0–100; baja < 40 ≤ media < 70 ≤ alta): heurística declarada, no una probabilidad.
-Global = `100·(0,35·cobertura + 0,35·min(etiquetas,5)/5 + 0,30·entradas presentes)`, acotada a
-10–95. Por tipo = `0,6·global + 25·entradas clave presentes + 15·min(episodios del tipo,3)/3`.
-
-La probabilidad de empeoramiento (§4) no cambia. El fingerprint de revisión incluye
-`dema-types-lit-1` y los conteos del diario, de modo que un episodio nuevo genera una revisión.
+  disponibilidad. No sustituye la consulta profesional.

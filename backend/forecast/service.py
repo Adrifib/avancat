@@ -10,6 +10,11 @@ Reglas:
   etiqueta no cambia nada; corregirla o retirarla (null) recalcula el ajuste personal
   desde cero de forma determinista. La revisión del modelo es un hash del conjunto de
   etiquetas, así que volver a un estado anterior reproduce su revisión.
+* Toda emisión devuelve ``score`` entero 0–100. Sin datos suficientes es una estimación base
+  (``data_sufficiency.level = "insufficient"``) con ``target_window = None``: no abre ventana,
+  no se persiste y no puede recibir confirmaciones. El umbral de suficiencia sigue siendo el
+  único que abre ventanas entrenables.
+* Las instantáneas guardadas no se reescriben; las anteriores pueden carecer de ``type_scope``.
 * Ningún módulo hace commit: la transacción pertenece a ``backend.core.db``.
 """
 from __future__ import annotations
@@ -21,8 +26,8 @@ from datetime import timedelta
 
 from fastapi import HTTPException
 
-from .episode_types import TYPE_MODEL_VERSION, base_confidence, confidence_block, diary_counts, episode_types
-from .features import FEATURES, LABELS, build_features, number
+from .episode_types import SCOPE_UNAVAILABLE, TYPE_MODEL_VERSION, diary_counts, episode_types, type_scope
+from .features import LABELS, build_features, number
 from .model import MIN_PERSONAL_LABELS, MODEL_VERSION, logit_offset, personal_fit, predict, prior_weights
 from .timeutil import iso, to_utc
 from .weather import normalize_weather, resolve_weather
@@ -173,7 +178,14 @@ def ensure_model(conn, user, as_of) -> dict:
 
 # --- Emisión -----------------------------------------------------------------------------
 
-def _build_prediction(prediction_id, window, as_of, model, features, meta, weather, profile=None, episodes=()) -> dict:
+def _build_prediction(prediction_id, window, as_of, model, features, meta, weather, scope=SCOPE_UNAVAILABLE,
+                      episodes=()) -> dict:
+    """Predicción servida. ``score`` es siempre un entero 0–100.
+
+    Con datos insuficientes el mismo predictor regularizado (referencia sintética + encuesta +
+    ajuste personal si lo hay) puntúa con las entradas disponibles, imputando las ausentes como
+    neutras: es una estimación base declarada como ``insufficient`` y no abre ventana.
+    """
     label_count = model["label_count"]
     if not meta["sufficient"]:
         level = "insufficient"
@@ -181,20 +193,15 @@ def _build_prediction(prediction_id, window, as_of, model, features, meta, weath
         level = "personal"
     else:
         level = "preliminary"
-    score, factors, types, confidence = None, [], [], None
-    if meta["sufficient"]:
-        probability, contributions = predict(model["weights"], features, label_count)
-        score = max(0, min(100, int(round(probability * 100))))
-        ranked = sorted(
-            ((name, value) for name, value in contributions.items() if abs(value) >= FACTOR_MIN),
-            key=lambda item: (-abs(item[1]), item[0]),
-        )
-        factors = [{"id": name, "label": LABELS[name], "contribution": round(value, 2)}
-                   for name, value in ranked[:FACTOR_LIMIT]]
-        missing = sum(features.get(name) is None for name in FEATURES)
-        overall = base_confidence(meta["coverage"], label_count, missing, len(FEATURES))
-        confidence = confidence_block(overall)
-        types = episode_types(features, profile or {}, episodes, as_of, score, overall)
+    probability, contributions = predict(model["weights"], features, label_count)
+    score = max(0, min(100, int(round(probability * 100))))
+    ranked = sorted(
+        ((name, value) for name, value in contributions.items() if abs(value) >= FACTOR_MIN),
+        key=lambda item: (-abs(item[1]), item[0]),
+    )
+    factors = [{"id": name, "label": LABELS[name], "contribution": round(value, 2)}
+               for name, value in ranked[:FACTOR_LIMIT]]
+    types = episode_types(scope, score, episodes, as_of)
     return {
         "id": prediction_id,
         "target_window": window,
@@ -203,7 +210,7 @@ def _build_prediction(prediction_id, window, as_of, model, features, meta, weath
         "model_version": MODEL_VERSION,
         "model_source": "personal_adjusted" if label_count > 0 else "synthetic_population",
         "data_sufficiency": {"level": level, "coverage": meta["coverage"], "label_count": label_count},
-        "confidence": confidence,
+        "type_scope": scope,
         "episode_types": types,
         "type_model_version": TYPE_MODEL_VERSION,
         "factors": factors,
@@ -258,15 +265,17 @@ def issue(conn, user, as_of, weather=None) -> dict:
         weather = normalize_weather(weather)
     features, meta = build_features(_read_days(conn, user_id), profile, weather, instant)
     model = ensure_model(conn, user, as_of)
-    episodes = _read_episodes(conn, user_id) if meta["sufficient"] else []
-    extra = (profile, episodes)
+    scope = type_scope(user)
+    episodes = _read_episodes(conn, user_id)
+    extra = (scope, episodes)
     if not meta["sufficient"]:
+        # Estimación base: score numérico, sin ventana entrenable ni instantánea persistida.
         return _build_prediction(None, None, as_of, model, features, meta, weather, *extra)
     window = _window_for(conn, user_id, as_of, features)
     if window is None:
         return _build_prediction(None, None, as_of, model, features, meta, weather, *extra)
     fingerprint = _digest([features, model["revision"], weather, meta["coverage"],
-                           TYPE_MODEL_VERSION, diary_counts(episodes, as_of)])
+                           TYPE_MODEL_VERSION, scope, diary_counts(episodes, as_of)])
     last = conn.execute(
         "SELECT fingerprint, payload FROM forecast_predictions WHERE window_id = ? AND user_id = ? "
         "ORDER BY generated_at DESC, rowid DESC LIMIT 1",

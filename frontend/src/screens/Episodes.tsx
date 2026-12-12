@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { api, errorMessage, write } from "../api";
 import { formatDateTime, fromLocalInput, localDateTimeInput } from "../format";
-import type { CatalogItem, Episode, EpisodeInput } from "../types";
+import type { CatalogItem, Episode, EpisodeInput, ReportedType, SymptomChange, TypeSource } from "../types";
 import { Button, Empty, ErrorState, Loading } from "../ui";
 import { useLoad } from "../ui/useLoad";
 import { useDialog } from "../ui/useDialog";
@@ -12,6 +12,27 @@ const blank = (): EpisodeInput => ({
   start_at: new Date().toISOString(), end_at: null, symptoms: [], intensity: 1, impact: 0,
   infection: null, classification: "self_reported", notes: "",
 });
+
+const CHANGES: Record<SymptomChange, string> = { new: "Símptomes nous", usual_worse: "Els habituals, però pitjor", unknown: "No ho sé" };
+const TYPES: Record<ReportedType, string> = { relapse: "Brot (recaiguda)", pseudo: "Pseudobrot", fatigue: "Fluctuació de fatiga", other: "Un altre" };
+const SOURCES: Record<TypeSource, string> = {
+  suspected: "Ho sospito jo",
+  self_reported: "És la meva descripció",
+  clinician_reported: "M’ho ha dit un professional sanitari",
+};
+
+/** Only the input fields go back to the server (never id or server timestamps). Provenance is always
+ * sent, with explicit nulls, so that choosing «Sense tipus» really clears a stored type. */
+function payload(value: EpisodeInput): EpisodeInput {
+  const { start_at, end_at, symptoms, intensity, impact, infection, classification, notes } = value;
+  const paired = Boolean(value.reported_type && value.type_source);
+  return {
+    start_at, end_at, symptoms, intensity, impact, infection, classification, notes,
+    symptom_change: value.symptom_change ?? null,
+    reported_type: paired ? value.reported_type : null,
+    type_source: paired ? value.type_source : null,
+  };
+}
 
 export default function Episodes({ catalog, onClose }: { catalog: CatalogItem[]; onClose: () => void }) {
   const { data, error, loading, reload } = useLoad(() => api<Episode[]>("/episodes"));
@@ -26,10 +47,14 @@ export default function Episodes({ catalog, onClose }: { catalog: CatalogItem[];
   async function save(event: FormEvent) {
     event.preventDefault();
     if (!editing) return;
+    if (Boolean(editing.value.reported_type) !== Boolean(editing.value.type_source)) {
+      setFormError("Si indiques un tipus, digues també d’on ve (i al revés).");
+      return;
+    }
     setBusy(true);
     setFormError(null);
     try {
-      await write<Episode>(editing.id ? `/episodes/${editing.id}` : "/episodes", editing.value, editing.id ? "PUT" : "POST");
+      await write<Episode>(editing.id ? `/episodes/${editing.id}` : "/episodes", payload(editing.value), editing.id ? "PUT" : "POST");
       setEditing(null);
       await reload();
     } catch (failure) {
@@ -102,6 +127,36 @@ export default function Episodes({ catalog, onClose }: { catalog: CatalogItem[];
                 <option value="self_reported">Autodeclarat</option><option value="pending_review">Pendent de valorar amb l’equip sanitari</option>
               </select>
             </label>
+            <label className="field">Canvi en els símptomes (opcional)
+              <select aria-label="Canvi en els símptomes (opcional)" value={value.symptom_change ?? ""}
+                onChange={(event) => set({ symptom_change: (event.target.value || null) as SymptomChange | null })}>
+                <option value="">Sense resposta</option>
+                {Object.entries(CHANGES).map(([id, text]) => <option key={id} value={id}>{text}</option>)}
+              </select>
+            </label>
+            <fieldset className="choice" data-testid="episode-provenance">
+              <legend>Tipus d’episodi (opcional)</legend>
+              <p className="muted" style={{ margin: 0 }}>Anota’l només si en tens una valoració o una sospita. Els símptomes no en determinen el tipus i l’app no en fa cap diagnòstic.</p>
+              <label className="field">Tipus
+                <select aria-label="Tipus d’episodi" value={value.reported_type ?? ""}
+                  onChange={(event) => {
+                    const next = (event.target.value || null) as ReportedType | null;
+                    set(next ? { reported_type: next } : { reported_type: null, type_source: null });
+                  }}>
+                  <option value="">Sense tipus</option>
+                  {Object.entries(TYPES).map(([id, text]) => <option key={id} value={id}>{text}</option>)}
+                </select>
+              </label>
+              {value.reported_type && (
+                <label className="field">D’on ve aquest tipus
+                  <select aria-label="D’on ve aquest tipus" value={value.type_source ?? ""}
+                    onChange={(event) => set({ type_source: (event.target.value || null) as TypeSource | null })}>
+                    <option value="">Tria’n l’origen</option>
+                    {Object.entries(SOURCES).map(([id, text]) => <option key={id} value={id}>{text}</option>)}
+                  </select>
+                </label>
+              )}
+            </fieldset>
             <label className="field">Notes
               <textarea aria-label="Notes" rows={3} maxLength={500} value={value.notes} onChange={(event) => set({ notes: event.target.value })} />
             </label>
@@ -111,18 +166,18 @@ export default function Episodes({ catalog, onClose }: { catalog: CatalogItem[];
           </form>
         ) : (
           <>
-            <Button onClick={() => setEditing({ id: null, value: blank() })}><Plus size={20} aria-hidden="true" />Registra un episodi</Button>
+            <Button onClick={() => { setFormError(null); setEditing({ id: null, value: blank() }); }}><Plus size={20} aria-hidden="true" />Registra un episodi</Button>
             {loading && !data && <Loading />}
             {error && <ErrorState message={error} onRetry={reload} />}
             {formError && <ErrorState message={formError} />}
             {data && (data.length === 0 ? <Empty>No hi ha episodis registrats.</Empty> : (
               <ul className="entries">
                 {data.map((episode) => (
-                  <li key={episode.id} className="entry">
+                  <li key={episode.id} className="entry" data-testid={`episode-${episode.id}`}>
                     <div className="entry-head">
                       <strong>{formatDateTime(episode.start_at)}</strong>
                       <div className="row">
-                        <Button variant="ghost" onClick={() => { const { id, ...input } = episode; setEditing({ id, value: input }); }}>Edita</Button>
+                        <Button variant="ghost" onClick={() => { setFormError(null); setEditing({ id: episode.id, value: payload(episode) }); }}>Edita</Button>
                         {confirming === episode.id ? (
                           <>
                             <Button variant="danger" disabled={busy} onClick={() => { setConfirming(null); void remove(episode.id); }}>Confirma l’eliminació</Button>
@@ -133,6 +188,10 @@ export default function Episodes({ catalog, onClose }: { catalog: CatalogItem[];
                     </div>
                     <p className="muted">Intensitat {episode.intensity} · impacte {episode.impact}{episode.end_at ? ` · fins ${formatDateTime(episode.end_at)}` : ""}</p>
                     {episode.symptoms.length > 0 && <p>{episode.symptoms.map(label).join(", ")}</p>}
+                    {episode.reported_type && episode.type_source && (
+                      <p className="muted" data-testid={`episode-type-${episode.id}`}>Tipus anotat: {TYPES[episode.reported_type]} · {SOURCES[episode.type_source].toLowerCase()}</p>
+                    )}
+                    {episode.symptom_change && <p className="muted">{CHANGES[episode.symptom_change]}</p>}
                     {episode.notes && <p className="muted">{episode.notes}</p>}
                   </li>
                 ))}

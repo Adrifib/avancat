@@ -57,6 +57,39 @@ def schema(conn):
         );
         CREATE INDEX IF NOT EXISTS episodes_user_start_idx ON episodes(user_id, start_at);
     """)
+    migrate_episodes(conn)
+
+
+# Procedencia de episodios, añadida de forma aditiva. Las filas anteriores conservan null.
+EPISODE_PROVENANCE_COLUMNS = (
+    ("symptom_change", "TEXT CHECK (symptom_change IN ('new', 'usual_worse', 'unknown'))"),
+    ("reported_type", "TEXT CHECK (reported_type IN ('relapse', 'pseudo', 'fatigue', 'other'))"),
+    ("type_source", "TEXT CHECK (type_source IN ('suspected', 'self_reported', 'clinician_reported'))"),
+    ("recorded_at", "TEXT"),
+    ("updated_at", "TEXT"),
+)
+PROVENANCE_FIELDS = ("symptom_change", "reported_type", "type_source")
+EDITABLE_EPISODE_FIELDS = (
+    "start_at", "end_at", "symptoms", "intensity", "impact", "notes", "infection", "classification",
+) + PROVENANCE_FIELDS
+
+
+def migrate_episodes(conn):
+    """Idempotente: añade solo las columnas que faltan. Tolera otro proceso migrando a la vez."""
+    existing = {row[1] for row in conn.execute("PRAGMA table_info(episodes)")}
+    for name, declaration in EPISODE_PROVENANCE_COLUMNS:
+        if name in existing:
+            continue
+        try:
+            conn.execute(f"ALTER TABLE episodes ADD COLUMN {name} {declaration}")
+        except sqlite3.OperationalError as error:
+            if "duplicate column" not in str(error).lower():
+                raise
+
+
+def utc_now():
+    """Reloj del servidor para timestamps de episodios (sustituible en pruebas)."""
+    return datetime.now(UTC)
 
 
 def db(request: Request):
@@ -162,6 +195,11 @@ def episode_from_row(row):
         "notes": row["notes"],
         "infection": optional_bool(row["infection"]),
         "classification": row["classification"],
+        "symptom_change": row["symptom_change"],
+        "reported_type": row["reported_type"],
+        "type_source": row["type_source"],
+        "recorded_at": row["recorded_at"],
+        "updated_at": row["updated_at"],
     }
 
 
@@ -170,12 +208,59 @@ def read_episodes(conn, user_id):
     return [episode_from_row(row) for row in rows]
 
 
-def insert_episode(conn, user_id, episode_id, entry):
+def insert_episode(conn, user_id, episode_id, entry, now=None):
+    stamp = (now or utc_now()).astimezone(UTC).isoformat()
+    params = {
+        **episode_params(user_id, episode_id, entry),
+        **{name: None for name in PROVENANCE_FIELDS},
+        **entry.provenance(),
+        "recorded_at": stamp,
+        "updated_at": stamp,
+    }
     row = conn.execute("""
-        INSERT INTO episodes (id, user_id, start_at, end_at, symptoms, intensity, impact, notes, infection, classification)
-        VALUES (:id, :user_id, :start_at, :end_at, :symptoms, :intensity, :impact, :notes, :infection, :classification)
+        INSERT INTO episodes (
+            id, user_id, start_at, end_at, symptoms, intensity, impact, notes, infection, classification,
+            symptom_change, reported_type, type_source, recorded_at, updated_at
+        )
+        VALUES (
+            :id, :user_id, :start_at, :end_at, :symptoms, :intensity, :impact, :notes, :infection, :classification,
+            :symptom_change, :reported_type, :type_source, :recorded_at, :updated_at
+        )
         RETURNING *
-    """, episode_params(user_id, episode_id, entry)).fetchone()
+    """, params).fetchone()
+    return episode_from_row(row)
+
+
+def update_episode(conn, user_id, episode_id, entry, now=None):
+    """Edita un episodio propio. Devuelve None si no existe para esta cuenta.
+
+    Los campos de procedencia omitidos conservan su valor. ``recorded_at`` no cambia nunca (una fila
+    anterior a la migración lo mantiene null) y ``updated_at`` solo avanza si algo cambia, de modo que
+    reintentar el mismo PUT es idempotente.
+    """
+    current = conn.execute(
+        "SELECT * FROM episodes WHERE id = ? AND user_id = ?", (episode_id, user_id),
+    ).fetchone()
+    if current is None:
+        return None
+    params = {
+        **episode_params(user_id, episode_id, entry),
+        **{name: current[name] for name in PROVENANCE_FIELDS},
+        **entry.provenance(),
+    }
+    # EpisodeInput exige enviar tipo y origen juntos, así que la fusión mantiene el par coherente.
+    if all(params[name] == current[name] for name in EDITABLE_EPISODE_FIELDS):
+        return episode_from_row(current)
+    params["updated_at"] = (now or utc_now()).astimezone(UTC).isoformat()
+    row = conn.execute("""
+        UPDATE episodes SET
+            start_at = :start_at, end_at = :end_at, symptoms = :symptoms, intensity = :intensity,
+            impact = :impact, notes = :notes, infection = :infection, classification = :classification,
+            symptom_change = :symptom_change, reported_type = :reported_type, type_source = :type_source,
+            updated_at = :updated_at
+        WHERE id = :id AND user_id = :user_id
+        RETURNING *
+    """, params).fetchone()
     return episode_from_row(row)
 
 

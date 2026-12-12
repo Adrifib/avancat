@@ -48,21 +48,28 @@ export type Daily = {
   updated_at: string;
 };
 export type Journal = { entries: Daily[]; streak: { current: number; best: number } };
+export type SymptomChange = "new" | "usual_worse" | "unknown";
+export type ReportedType = "relapse" | "pseudo" | "fatigue" | "other";
+export type TypeSource = "suspected" | "self_reported" | "clinician_reported";
 export type EpisodeInput = {
   start_at: string; end_at: string | null; symptoms: string[]; intensity: number;
   impact: number; infection: boolean | null; classification: string; notes: string;
+  /** Optional provenance (contract "Revisión del predictor tras PR #4"). Older rows may lack it. */
+  symptom_change?: SymptomChange | null;
+  reported_type?: ReportedType | null;
+  type_source?: TypeSource | null;
 };
-export type Episode = EpisodeInput & { id: string };
+export type Episode = EpisodeInput & { id: string; recorded_at?: string | null; updated_at?: string | null };
 export type Window = { id: string; start_at: string; end_at: string; episode_suggested?: boolean };
 export type Outcome = Window & { worsening: boolean | null; updated_at: string };
 export type Factor = { id: string; label: string; contribution: number };
 export type ConfidenceLevel = "low" | "medium" | "high";
+export type TypeScope = "synthetic_demo" | "unavailable";
 export type EpisodeType = {
   id: "relapse" | "pseudo" | "fatigue";
   label: string;
-  share: number;
-  probability: number;
-  confidence: number;
+  share: number | null;
+  probability: number | null;
   confidence_level: ConfidenceLevel;
   diary_episodes: number;
 };
@@ -75,6 +82,7 @@ export type Prediction = {
   model_source: string;
   data_sufficiency: { level: "insufficient" | "preliminary" | "personal"; coverage: number; label_count: number };
   confidence?: { value: number; level: ConfidenceLevel } | null;
+  type_scope?: TypeScope;
   episode_types?: EpisodeType[];
   type_model_version?: string;
   factors: Factor[];
@@ -95,4 +103,76 @@ export type VoiceResult = {
   mentioned: string[];
   usual: boolean;
   worsening: boolean | null;
+};
+
+export type UsernameCode = "format" | "reserved" | "identifier" | "taken";
+export type UsernameCheck = { available: boolean; code: UsernameCode | null; detail: string | null };
+export type AccountRole = "patient" | "professional";
+export type Verification = "pending" | "verified" | "rejected";
+export type Badge = "verified_professional" | null;
+export type Me = {
+  username: string | null;
+  role: AccountRole;
+  verification: Verification | null;
+  badge: Badge;
+  fictitious: boolean;
+  can_post_professional: boolean;
+};
+export type Author = { username: string; badge: Badge; fictitious: boolean };
+export type Channel = {
+  id: "general" | "consells" | "experiencies" | "professionals" | "fora-de-context";
+  name: string;
+  description: string;
+  professional_only: boolean;
+  can_post: boolean;
+  post_count: number;
+  last_post_at: string | null;
+};
+export type Post = {
+  id: string;
+  channel_id: string;
+  body: string;
+  created_at: string;
+  author: Author;
+  mine: boolean;
+  reply_to: string | null;
+};
+export type PostsPage = { posts: Post[]; next_before: string | null };
+export type Permissions = {
+  daily: boolean;
+  episodes: boolean;
+  predictions: boolean;
+  costs: boolean;
+  reports: boolean;
+};
+export type Relation = {
+  id: string;
+  status: "pending" | "active" | "rejected" | "revoked";
+  my_side: AccountRole;
+  counterpart: Author;
+  requested_at: string;
+  accepted_at: string | null;
+  rejected_at: string | null;
+  revoked_at: string | null;
+  permissions: Permissions;
+};
+
+// Relació amb un professional: canals que s'obren en acceptar-la (docs/professional-web.md).
+export type PatientContact = { phone: string | null; email: string | null; preferred: "chat" | "phone" | "email"; notes: string };
+export type ProfessionalContact = { center: string; phone: string | null; email: string | null; hours: string };
+export type RelationDetail = Relation & {
+  requested_by: "patient" | "professional";
+  can_answer: boolean;
+  unread: number;
+  open_medication_requests: number;
+  reports: { available: boolean };
+  professional_contact?: ProfessionalContact | null;
+  my_contact?: PatientContact | null;
+};
+export type CareMessage = { id: string; from: "patient" | "professional"; body: string; created_at: string; mine: boolean; read_at: string | null };
+export type MedicationKind = "renewal" | "new" | "change" | "other";
+export type MedicationRequest = {
+  id: string; kind: MedicationKind; medication: string; note: string;
+  status: "pending" | "accepted" | "rejected" | "needs_visit" | "cancelled"; response: string | null;
+  created_at: string; answered_at: string | null;
 };

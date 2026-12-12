@@ -74,10 +74,13 @@ async function run() {
     await noOverflow("Avui");
   });
 
-  await step("Veure el tipus d’episodi probable i la confiança", async () => {
-    await target("prediction-confidence").filter({ hasText: /Confiança (baixa|mitjana|alta)/ }).waitFor();
-    await target("prediction-types").waitFor();
+  await step("Veure el tipus d’episodi (simulació de demo) i el nivell d’evidència", async () => {
     const { current } = await successful(await api("/predictions"));
+    assert.equal(typeof current.score, "number", "El score global ha de ser numèric en una resposta autoritzada");
+    assert.equal(current.type_scope, "synthetic_demo");
+    await target("prediction-types").filter({ hasText: /Evidència (baixa|mitjana|alta)/ }).waitFor();
+    await target("types-simulated").waitFor();
+    assert.equal(await target("prediction-types").filter({ hasText: "/100" }).count(), 0, "No s’ha de mostrar un percentatge de confiança");
     assert.equal(current.episode_types.length, 3);
     assert.equal(current.episode_types.reduce((sum, item) => sum + item.share, 0) >= 99, true);
     for (const item of current.episode_types) await target(`type-${item.id}`).waitFor();
@@ -120,6 +123,40 @@ async function run() {
     const saved = await mutation("PUT", `/outcomes/${expired.id}`, () => no.click());
     assert.equal(saved.id, expired.id);
     assert.equal(saved.worsening, false);
+  });
+
+  await step("Registrar i editar un episodi amb procedència opcional", async () => {
+    await target("nav-avui").click();
+    await target("episodes-open").click();
+    await button("Registra un episodi").click();
+    const symptom = page.getByRole("dialog").locator("fieldset.choice .chip").first();
+    await symptom.click();
+    const created = await mutation("POST", "/episodes", () => button("Desa l’episodi").click());
+    assert(created.id, "L’episodi creat ha de tenir id");
+    await noOverflow("Episodis");
+    // Editing sends only input fields: never id or server timestamps.
+    const row = target(`episode-${created.id}`);
+    await row.getByRole("button", { name: "Edita", exact: true }).click();
+    await page.getByLabel("Intensitat", { exact: true }).selectOption("2");
+    assert("type_source" in created, "El backend ha de retornar la procedència de l’episodi");
+    await page.getByLabel("Canvi en els símptomes (opcional)", { exact: true }).selectOption("usual_worse");
+    await page.getByLabel("Tipus d’episodi", { exact: true }).selectOption("pseudo");
+    await page.getByLabel("D’on ve aquest tipus", { exact: true }).selectOption("clinician_reported");
+    const edited = await mutation("PUT", `/episodes/${created.id}`, () => button("Desa l’episodi").click());
+    assert.equal(edited.id, created.id);
+    assert.equal(edited.intensity, 2);
+    assert.equal(edited.symptom_change, "usual_worse");
+    assert.equal(edited.reported_type, "pseudo");
+    assert.equal(edited.type_source, "clinician_reported");
+    await target(`episode-type-${created.id}`).waitFor();
+    // «Sense tipus» clears both fields of the pair.
+    await row.getByRole("button", { name: "Edita", exact: true }).click();
+    await page.getByLabel("Tipus d’episodi", { exact: true }).selectOption("");
+    const cleared = await mutation("PUT", `/episodes/${created.id}`, () => button("Desa l’episodi").click());
+    assert.equal(cleared.reported_type, null);
+    assert.equal(cleared.type_source, null);
+    assert.equal(cleared.symptom_change, "usual_worse");
+    await page.getByRole("dialog").getByRole("button", { name: "Tanca", exact: true }).click();
   });
 
   await step("Registrar un reemborsament i veure el cost d’espera de 500 a 400 €", async () => {
@@ -183,6 +220,24 @@ async function run() {
     await target("profile-logout").click();
     await target("welcome-demo").waitFor();
     assert.equal((await api("/auth/session")).status(), 401);
+  });
+
+  await step("Compte nou: estimació freda numèrica i tipus no estimables", async () => {
+    const alias = `DEMO-E2E${Date.now() % 1_000_000}`;
+    await successful(await context.request.post(apiUrl("/auth/register"), {
+      data: { alias, password: "contrasenya-de-prova-1", name: "Prova" } }));
+    await successful(await context.request.put(apiUrl("/consents"), {
+      data: { health: true, weather: false, research: false } }));
+    await page.goto(origin);
+    await page.getByRole("button", { name: "Salta les preguntes", exact: true }).click();
+    await target("prediction-card").waitFor();
+    const { current } = await successful(await api("/predictions"));
+    assert.equal(typeof current.score, "number", "Historial buit: el score continua sent numèric");
+    assert.equal(current.type_scope, "unavailable");
+    assert(current.episode_types.every((item) => item.share === null && item.probability === null));
+    await target("types-unavailable").waitFor();
+    assert.equal(await target("prediction-types").filter({ hasText: "%" }).count(), 0, "Sense percentatges per tipus fora de la demo");
+    await noOverflow("Avui (compte nou)");
   });
 }
 

@@ -4,8 +4,9 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api";
+import { ForumEntry } from "../features/forum/ForumScreen";
 import { formatDateTime, formatLongDate, formatNumber, formatSigned, formatTime, plural } from "../format";
-import type { CatalogItem, ConfidenceLevel, Daily, EpisodeType, Forecast, Session, VoiceStatus, Weather } from "../types";
+import type { CatalogItem, ConfidenceLevel, Daily, EpisodeType, Forecast, Session, TypeScope, VoiceStatus, Weather } from "../types";
 import { Button, ErrorState, Loading } from "../ui";
 import Gauge from "../ui/Gauge";
 import { useLoad } from "../ui/useLoad";
@@ -29,27 +30,55 @@ const CONFIDENCE_HELP: Record<ConfidenceLevel, string> = {
   high: "Hi ha prou registres teus, però continua sent una estimació, no una certesa.",
 };
 
-export function EpisodeTypes({ types }: { types: EpisodeType[] }) {
+const TYPE_NAMES: Record<EpisodeType["id"], [string, string]> = {
+  relapse: ["brot anotat", "brots anotats"],
+  pseudo: ["pseudobrot anotat", "pseudobrots anotats"],
+  fatigue: ["fluctuació de fatiga anotada", "fluctuacions de fatiga anotades"],
+};
+
+/** Breakdown by episode type. Only a simulated reference in explicit demo accounts; never a diagnosis. */
+export function EpisodeTypes({ types, scope }: { types: EpisodeType[]; scope: TypeScope | undefined }) {
   if (types.length === 0) return null;
-  const [main, ...rest] = types;
+  const reported = types.filter((item) => item.diary_episodes > 0);
+  const diary = reported.length > 0 && (
+    <p className="note" style={{ margin: 0 }} data-testid="types-diary">
+      Al teu diari, segons valoracions professionals que has anotat: {reported.map((item) => plural(item.diary_episodes, ...TYPE_NAMES[item.id])).join(", ")}.
+    </p>
+  );
+  const simulated = scope === "synthetic_demo" && types.every((item) => item.share != null && item.probability != null);
+  if (!simulated) {
+    return (
+      <section className="card types" data-testid="prediction-types" aria-labelledby="types-title">
+        <h2 className="section-title" id="types-title"><Sparkles size={20} aria-hidden="true" />Tipus d’episodi</h2>
+        <p data-testid="types-unavailable"><strong>No estimable.</strong> Encara no hi ha cap model de tipus validat, així que no et mostrem percentatges per tipus. La probabilitat d’empitjorament de dalt no canvia.</p>
+        <ul className="type-others">
+          {types.map((item) => <li key={item.id} data-testid={`type-${item.id}`}><strong>{item.label}</strong>: sense estimació</li>)}
+        </ul>
+        {diary}
+        <p className="note" style={{ margin: 0 }}>Si el teu equip sanitari t’ha dit de quin tipus era un episodi, pots anotar-ho a «Registrar un empitjorament». No és un diagnòstic de l’app.</p>
+      </section>
+    );
+  }
+  const [main, ...rest] = [...types].sort((a, b) => (b.share ?? 0) - (a.share ?? 0));
   return (
     <section className="card types" data-testid="prediction-types" aria-labelledby="types-title">
-      <h2 className="section-title" id="types-title"><Sparkles size={20} aria-hidden="true" />Tipus d’episodi més probable</h2>
+      <h2 className="section-title" id="types-title"><Sparkles size={20} aria-hidden="true" />Tipus d’episodi (simulació de demo)</h2>
       <div className="type-main" data-testid={`type-${main.id}`}>
         <p className="type-name"><strong>{main.label}</strong></p>
         <p>
-          <span className="type-share">{main.share} %</span> dels empitjoraments previstos · {main.probability} % en 24 h
+          <span className="type-share">{main.share} %</span> dels empitjoraments simulats · {main.probability} % en 24 h
         </p>
-        <p>Confiança {CONFIDENCE[main.confidence_level]} ({main.confidence}/100)</p>
+        <p>Evidència {CONFIDENCE[main.confidence_level]}</p>
       </div>
       <ul className="type-others">
         {rest.map((item) => (
           <li key={item.id} data-testid={`type-${item.id}`}>
-            <strong>{item.label}</strong>: {item.share} % · {item.probability} % en 24 h · confiança {CONFIDENCE[item.confidence_level]} ({item.confidence}/100)
+            <strong>{item.label}</strong>: {item.share} % · {item.probability} % en 24 h · evidència {CONFIDENCE[item.confidence_level]}
           </li>
         ))}
       </ul>
-      <p className="note" style={{ margin: 0 }}>Tipus segons la literatura clínica sobre EM; s’ajusta amb la teva enquesta inicial i els episodis del teu diari. No és un diagnòstic.</p>
+      {diary}
+      <p className="note" style={{ margin: 0 }} data-testid="types-simulated">Repartiment d’etiquetes fictícies generat per a la demostració. No és una freqüència real en persones amb EM ni un diagnòstic.</p>
     </section>
   );
 }
@@ -135,6 +164,8 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
           onSaved={(entry) => { setVoiceSaves((value) => value + 1); onSaved(entry); }} onClose={() => setVoiceOpen(false)} />
       )}
 
+      <ForumEntry />
+
       {loading && !data && <Loading label="Calculant l’estimació…" />}
       {error && <ErrorState message={error} onRetry={reload} />}
 
@@ -164,7 +195,7 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
                 {prediction.confidence && (
                   <p className="confidence" data-testid="prediction-confidence">
                     <ShieldCheck size={18} aria-hidden="true" />
-                    <span>Confiança {CONFIDENCE[prediction.confidence.level]} ({prediction.confidence.value}/100)</span>
+                    <span>Evidència {CONFIDENCE[prediction.confidence.level]}</span>
                     <span className="confidence-dots" aria-hidden="true">
                       {[1, 2, 3].map((dot) => <i key={dot} className={dot <= CONFIDENCE_DOTS[prediction.confidence!.level] ? "on" : ""} />)}
                     </span>
@@ -195,7 +226,7 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
               </ul>
             </section>
           )}
-          {prediction.score != null && <EpisodeTypes types={prediction.episode_types ?? []} />}
+          <EpisodeTypes types={prediction.episode_types ?? []} scope={prediction.type_scope} />
 
           {/* 6. Incertesa i caràcter experimental */}
           <section className="card uncertainty" aria-labelledby="uncertainty-title" data-testid="prediction-uncertainty">

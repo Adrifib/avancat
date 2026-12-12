@@ -291,7 +291,7 @@ export default function Voice({ session, catalog, existing, status, onSaved, onC
         )}
 
         {step.kind === "form" && (
-          <CheckinForm session={session} catalog={catalog} date={session.today} existing={step.draft} submitLabel="Desa el registre"
+          <CheckinForm session={session} catalog={catalog} date={session.today} existing={step.draft} submitLabel="Desa el registre" textAssistant={false}
             onSaved={(entry) => { onSaved(entry); setStep({ kind: "saved" }); }} />
         )}
 

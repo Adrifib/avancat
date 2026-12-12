@@ -1,7 +1,8 @@
-import { Check, CheckCircle2, Save } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Check, CheckCircle2, MessageSquareText, Save } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { errorMessage, write } from "../api";
+import Assistant from "../features/assistant/Assistant";
 import { EMOJI, GROUPS, SHORT, optionsFor, valueLabel } from "../symptoms";
 import type { CatalogItem, Daily, Session, Values } from "../types";
 import { Button, ErrorState } from "../ui";
@@ -27,13 +28,15 @@ function Tile({ item, value, active, onPick }: { item: CatalogItem; value: numbe
  * Daily log organised by category. Used inline on Avui and inside the edit sheet from Diari.
  * A tile is "selected" once it has an answer; an unanswered tile is saved as "no answer", never as 0.
  */
-export default function CheckinForm({ session, catalog, date, existing, onSaved, submitLabel = "Desar el registre" }: {
+export default function CheckinForm({ session, catalog, date, existing, onSaved, submitLabel = "Desar el registre", textAssistant = true }: {
   session: Session;
   catalog: CatalogItem[];
   date: string;
   existing: Daily | null;
   onSaved: (entry: Daily) => void;
   submitLabel?: string;
+  /** Off inside the voice sheet, which already is an assistant. */
+  textAssistant?: boolean;
 }) {
   const core = useMemo(() => {
     const ids = [...CORE, ...(session.profile.favorites ?? []).filter((id) => !CORE.includes(id))].slice(0, 6);
@@ -47,6 +50,21 @@ export default function CheckinForm({ session, catalog, date, existing, onSaved,
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [assistant, setAssistant] = useState(false);
+  const [assisted, setAssisted] = useState<number | null>(null);
+  const assistantButton = useRef<HTMLButtonElement>(null);
+
+  function closeAssistant() {
+    setAssistant(false);
+    requestAnimationFrame(() => assistantButton.current?.focus());
+  }
+
+  function applyAssistant(patch: Record<string, number>) {
+    setValues((current) => ({ ...current, ...patch }));
+    setSaved(false);
+    setAssisted(Object.keys(patch).length);
+    closeAssistant();
+  }
 
   const sections = (inCore: boolean) => GROUPS
     .map((group) => ({ ...group, list: group.items.filter((id) => core.has(id) === inCore).map((id) => byId.get(id)).filter((item): item is CatalogItem => Boolean(item)) }))
@@ -111,6 +129,19 @@ export default function CheckinForm({ session, catalog, date, existing, onSaved,
   const extra = sections(false);
   return (
     <form className="checkin" onSubmit={submit} data-testid="checkin-form">
+      {!textAssistant ? null : assistant ? (
+        <Assistant catalog={catalog} values={values} date={date} today={session.today} onApply={applyAssistant} onClose={closeAssistant} />
+      ) : (
+        <button type="button" ref={assistantButton} className="btn btn-secondary btn-block" data-testid="assistant-open"
+          style={{ marginBottom: ".75rem" }} onClick={() => { setAssisted(null); setAssistant(true); }}>
+          <MessageSquareText size={20} aria-hidden="true" />Explica-ho amb paraules o amb la veu
+        </button>
+      )}
+      {assisted != null && (
+        <p className="note" role="status" data-testid="assistant-applied">
+          {assisted === 1 ? "S’ha aplicat 1 camp" : `S’han aplicat ${assisted} camps`} de l’assistent. Revisa’ls i prem «{submitLabel}» per desar-los.
+        </p>
+      )}
       <div data-testid="checkin-core">{sections(true).map(renderGroup)}</div>
       {extra.length > 0 && (
         <details className="more" style={{ marginTop: ".75rem" }}>

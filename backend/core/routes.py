@@ -21,10 +21,9 @@ from .auth import (
 )
 from .catalog import CATALOG
 from .models import DEFAULT_TIMEZONE, Consents, DailyInput, EpisodeInput, LocalDate, Login, Profile, Register
+from . import store
 from .store import (
     db,
-    episode_from_row,
-    episode_params,
     insert_episode,
     read_days,
     read_episodes,
@@ -57,6 +56,13 @@ def insert_user(conn, alias, name, profile, consents, password=None):
 
 @router.post("/auth/register")
 def register(body: Register, conn: Db, request: Request, response: Response):
+    from backend.community import store as community
+    from backend.community.usernames import MESSAGES
+
+    if body.username is not None:
+        code = community.check_username(conn, body.username, name=body.name)
+        if code:
+            return JSONResponse({"detail": MESSAGES[code], "code": code}, status_code=409 if code == "taken" else 422)
     profile = Profile(complete=False, timezone=DEFAULT_TIMEZONE).as_record()
     user = insert_user(
         conn, body.alias, body.name, profile,
@@ -65,6 +71,11 @@ def register(body: Register, conn: Db, request: Request, response: Response):
     )
     if user is None:
         raise HTTPException(409, "Aquest identificador ja existeix.")
+    if body.username is not None:
+        try:
+            community.set_username(conn, user["id"], body.username)
+        except ValueError as error:  # carrera: otra cuenta lo ha ocupado; se deshace el registro
+            raise HTTPException(409, MESSAGES["taken"]) from error
     create_session(conn, request, response, user["id"])
     return session_view(user)
 
@@ -105,6 +116,8 @@ def demo(conn: Db, request: Request, response: Response):
             {"health": True, "weather": True, "research": False},
         )
     seed_user(conn, user)
+    from backend.community import assign_guest_username
+    assign_guest_username(conn, user["id"])
     create_session(conn, request, response, user["id"])
     return session_view(user)
 
@@ -159,7 +172,7 @@ def update_profile(body: Profile, user: HealthUser, conn: Db):
 
 @router.get("/export")
 def export(user: User, conn: Db):
-    from backend import costs, forecast
+    from backend import community, costs, forecast
 
     user_id = user["id"]
     return JSONResponse({
@@ -169,6 +182,7 @@ def export(user: User, conn: Db):
         "episodes": read_episodes(conn, user_id),
         "costs": costs.export_data(conn, user_id),
         "forecast": forecast.export_data(conn, user_id),
+        "community": community.export_data(conn, user_id),
     }, headers={"Content-Disposition": 'attachment; filename="dema-millor.json"'})
 
 
@@ -208,21 +222,15 @@ def get_episodes(user: HealthUser, conn: Db):
 
 @router.post("/episodes")
 def create_episode(body: EpisodeInput, user: HealthUser, conn: Db):
-    return insert_episode(conn, user["id"], str(uuid4()), body)
+    return insert_episode(conn, user["id"], str(uuid4()), body, store.utc_now())
 
 
 @router.put("/episodes/{episode_id}")
 def update_episode(episode_id: UUID, body: EpisodeInput, user: HealthUser, conn: Db):
-    row = conn.execute("""
-        UPDATE episodes SET
-            start_at = :start_at, end_at = :end_at, symptoms = :symptoms, intensity = :intensity,
-            impact = :impact, notes = :notes, infection = :infection, classification = :classification
-        WHERE id = :id AND user_id = :user_id
-        RETURNING *
-    """, episode_params(user["id"], str(episode_id), body)).fetchone()
-    if row is None:
+    episode = store.update_episode(conn, user["id"], str(episode_id), body, store.utc_now())
+    if episode is None:
         raise HTTPException(404, "No s’ha trobat l’episodi.")
-    return episode_from_row(row)
+    return episode
 
 
 @router.delete("/episodes/{episode_id}", status_code=204)

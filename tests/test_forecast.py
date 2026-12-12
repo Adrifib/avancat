@@ -12,7 +12,7 @@ from unittest import mock
 from fastapi import HTTPException
 
 from backend import forecast
-from backend.forecast import evaluate, generator, service, weather
+from backend.forecast import episode_types, evaluate, generator, service, weather
 from backend.forecast.features import build_features
 from backend.forecast.features import FEATURES, vector
 from backend.forecast.model import (
@@ -81,15 +81,55 @@ class ForecastCase(unittest.TestCase):
 
 
 class FeatureAndModelTests(ForecastCase):
-    def test_insufficient_data_gives_no_score_and_no_window(self):
-        self.fill(offsets=[0, 1])
-        prediction = forecast.issue(self.conn, self.user, T0, forecast.missing_weather())
-        self.assertIsNone(prediction["score"])
+    def assert_cold(self, prediction, coverage):
+        self.assertIsInstance(prediction["score"], int)
+        self.assertNotIsInstance(prediction["score"], bool)
+        self.assertTrue(0 <= prediction["score"] <= 100)
         self.assertIsNone(prediction["target_window"])
-        self.assertEqual(prediction["data_sufficiency"]["level"], "insufficient")
+        self.assertIsNone(prediction["id"])
+        self.assertEqual(prediction["data_sufficiency"],
+                         {"level": "insufficient", "coverage": coverage, "label_count": 0})
+        self.assertEqual(prediction["disclaimer"], DISCLAIMER)
+
+    def test_cold_start_gives_numeric_score_without_trainable_window(self):
+        empty = forecast.issue(self.conn, self.user, T0, forecast.missing_weather())  # sin diario
+        self.assert_cold(empty, 0.0)
+        self.assertEqual(empty["factors"], [])
+        self.assertIn("fatigue", empty["missing_inputs"])
+        self.fill(offsets=[0, 1])
+        self.assert_cold(forecast.issue(self.conn, self.user, T0, forecast.missing_weather()), round(2 / 7, 2))
         self.fill(offsets=[3, 4, 5])  # sin datos recientes
-        self.assertIsNone(forecast.issue(self.conn, self.user, T0)["score"])
-        self.assertEqual(self.windows(), [])
+        self.assert_cold(forecast.issue(self.conn, self.user, T0), round(3 / 7, 2))
+        stored = forecast.export_data(self.conn, self.user["id"])
+        self.assertEqual(stored["windows"], [])
+        self.assertEqual(stored["predictions"], [])
+        self.assertEqual(stored["outcomes"], [])
+        # Sin ventana no hay nada que confirmar ni pendiente.
+        state = service.forecast_state(self.conn, self.user, T0 + timedelta(days=2), forecast.missing_weather())
+        self.assertEqual(state["pending"], [])
+        self.assertEqual(state["model"]["label_count"], 0)
+
+    def test_cold_start_reuses_reference_and_survey(self):
+        never = self.make_user("user-never", prior_frequency="never")
+        weekly = self.make_user("user-weekly", prior_frequency="weekly")
+        low = forecast.issue(self.conn, never, T0, forecast.missing_weather())["score"]
+        high = forecast.issue(self.conn, weekly, T0, forecast.missing_weather())["score"]
+        self.assertLess(low, high)
+        # Sin entradas puntúa el mismo predictor regularizado con el prior (referencia + encuesta).
+        weights = prior_weights(weekly["profile"], population_weights())
+        self.assertEqual(high, int(round(100 * predict(weights, {}, 0)[0])))
+        z = calibrated_logit(weights, vector({}), 0)[0]
+        self.assertAlmostEqual(z, soft_bound(weights[0], logit(PRELIMINARY_BOUNDS[0]), logit(PRELIMINARY_BOUNDS[1])))
+        self.assertEqual(self.windows(never) + self.windows(weekly), [])
+
+    def test_sufficiency_threshold_still_opens_the_window(self):
+        self.fill(offsets=[0, 1])
+        self.assertIsNone(forecast.issue(self.conn, self.user, T0, None)["target_window"])
+        self.fill(offsets=[0, 1, 2])
+        opened = forecast.issue(self.conn, self.user, T0, None)
+        self.assertEqual(opened["data_sufficiency"]["level"], "preliminary")
+        self.assertIsNotNone(opened["target_window"])
+        self.assertEqual(len(self.windows()), 1)
 
     def test_prediction_shape_factors_and_missing_inputs(self):
         self.days[self.user["id"]] = [entry(o) for o in range(1, 6)] + [entry(0, fatigue=3)]
@@ -108,6 +148,7 @@ class FeatureAndModelTests(ForecastCase):
         self.assertIn("mood", prediction["missing_inputs"])
         self.assertEqual(prediction["weather"]["source"], "missing")
         self.assertEqual(prediction["model_source"], "synthetic_population")
+        self.assertNotIn("confidence", prediction)  # sin porcentaje de confianza
 
     def test_zero_is_a_value_and_usual_counts_as_baseline(self):
         zero = build_features([entry(0, fatigue=0)], {"baseline": {"fatigue": 1}}, None, T0)[0]
@@ -315,6 +356,48 @@ class OutcomeTests(ForecastCase):
         self.assertEqual(model["revision"], stored["model"]["revision"])
         self.assertEqual(model["weights"], stored["model"]["weights"])
 
+    def test_cold_estimates_keep_post_close_learning(self):
+        self.fill()
+        initial = self.state(T0)
+        window_id = initial["current"]["target_window"]["id"]
+        snapshot = self.windows()[0]["features"]
+        after = T0 + timedelta(hours=25)
+        forecast.save_outcome(self.conn, self.user, window_id, False, after)  # «no» explícito
+        labelled = self.state(after)["model"]
+        self.assertEqual(labelled["label_count"], 1)
+
+        gap = T0 + timedelta(days=3)  # sin entradas de hoy ni de ayer: estimación base
+        # state(after) ya abrió una segunda ventana legítima (aún hay entrada de ayer);
+        # la consulta en frío no debe añadir, quitar ni alterar ninguna.
+        before_cold = self.windows()
+        cold = self.state(gap)
+        after_cold = self.windows()
+        self.assertEqual(after_cold, before_cold)
+        current = cold["current"]
+        self.assertIsNone(current["target_window"])
+        self.assertEqual(current["data_sufficiency"]["level"], "insufficient")
+        self.assertEqual(current["data_sufficiency"]["label_count"], 1)
+        self.assertEqual(current["model_source"], "personal_adjusted")
+        weights = service.ensure_model(self.conn, self.user, gap)["weights"]
+        features, _ = build_features(self.days[self.user["id"]], self.user["profile"], forecast.missing_weather(), gap)
+        self.assertEqual(current["score"], int(round(100 * predict(weights, features, 1)[0])))
+        self.assertEqual(cold["model"], labelled)
+        self.assertEqual([o["id"] for o in cold["outcomes"]], [window_id])
+        self.assertFalse(cold["outcomes"][0]["worsening"])
+        first = {w["id"]: w for w in after_cold}[window_id]
+        self.assertEqual(first["features"], snapshot)
+
+        # Editar y retirar la confirmación tras el cierre sigue reajustando el modelo personal.
+        forecast.save_outcome(self.conn, self.user, window_id, True, gap)
+        edited = self.state(gap)
+        self.assertNotEqual(edited["model"]["revision"], labelled["revision"])
+        self.assertEqual(edited["current"]["data_sufficiency"]["label_count"], 1)
+        forecast.save_outcome(self.conn, self.user, window_id, None, gap + timedelta(minutes=1))
+        retracted = self.state(gap + timedelta(minutes=1))
+        self.assertEqual(retracted["model"], initial["model"])
+        self.assertEqual(retracted["current"]["model_source"], "synthetic_population")
+        self.assertEqual(retracted["current"]["data_sufficiency"]["label_count"], 0)
+
     def test_episode_suggests_but_never_labels(self):
         self.fill()
         window_id = self.state(T0)["current"]["target_window"]["id"]
@@ -349,6 +432,123 @@ class OutcomeTests(ForecastCase):
         self.conn.execute("DELETE FROM users WHERE id = ?", (self.user["id"],))
         for table in ("forecast_windows", "forecast_predictions", "forecast_models"):
             self.assertEqual(self.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
+
+
+def report(user_tag, kind="relapse", source="clinician_reported", end=True, recorded=None, updated=None,
+           symptoms=("vision", "weakness")):
+    start = T0 - timedelta(days=5)
+    recorded = recorded or start + timedelta(days=2)
+    return {
+        "id": f"{user_tag}-{kind}-{source}", "start_at": start.isoformat(),
+        "end_at": (start + timedelta(days=2)).isoformat() if end else None,
+        "symptoms": list(symptoms), "intensity": 3, "impact": 3, "infection": None,
+        "classification": "self_reported", "symptom_change": "new",
+        "reported_type": kind, "type_source": source,
+        "recorded_at": recorded.isoformat(), "updated_at": (updated or recorded).isoformat(),
+    }
+
+
+class EpisodeTypeScopeTests(ForecastCase):
+    """Desglose de tipos: simulado solo en demo, nulo en cuentas ordinarias, sin reglas diagnósticas."""
+
+    def rows(self, prediction):
+        return {item["id"]: item for item in prediction["episode_types"]}
+
+    def test_ordinary_account_has_no_type_estimate_even_with_focal_symptoms(self):
+        self.fill(offsets=range(6), vision=3, weakness=3, worsening=True)
+        self.episodes[self.user["id"]] = [report("a", source="suspected"), report("a", source="self_reported")]
+        cold_user = self.make_user("user-cold", diagnosis="rrms")
+        self.episodes[cold_user["id"]] = [report("c", source="suspected", end=False)]
+        warm = forecast.issue(self.conn, self.user, T0, None)
+        cold = forecast.issue(self.conn, cold_user, T0, None)
+        self.assertEqual(warm["data_sufficiency"]["level"], "preliminary")
+        self.assertEqual(cold["data_sufficiency"]["level"], "insufficient")
+        for prediction in (warm, cold):
+            self.assertIsInstance(prediction["score"], int)
+            self.assertEqual(prediction["type_scope"], "unavailable")
+            self.assertEqual([item["id"] for item in prediction["episode_types"]], ["relapse", "pseudo", "fatigue"])
+            for item in prediction["episode_types"]:
+                self.assertIsNone(item["share"])
+                self.assertIsNone(item["probability"])
+                self.assertEqual(item["confidence_level"], "low")
+                self.assertEqual(item["diary_episodes"], 0)
+                self.assertNotIn("confidence", item)
+
+    def test_demo_uses_reproducible_simulated_reference(self):
+        demo = self.make_user("user-demo", demo=True, diagnosis="ppms")
+        self.fill(user=demo)
+        first = forecast.issue(self.conn, demo, T0, None)
+        cold = forecast.issue(self.conn, self.make_user("user-demo2", demo=True), T0, None)
+        reference = episode_types.synthetic_reference()
+        self.assertEqual(reference, episode_types.synthetic_reference(episode_types.SIM_SEED))
+        self.assertEqual(sum(reference["counts"].values()), reference["n"])
+        for prediction in (first, cold):
+            self.assertEqual(prediction["type_scope"], "synthetic_demo")
+            rows = self.rows(prediction)
+            self.assertEqual(sum(item["share"] for item in rows.values()), 100)
+            for name, item in rows.items():
+                self.assertEqual(item["share"], reference["shares"][name])
+                exact = prediction["score"] * reference["counts"][name] / reference["n"]
+                self.assertEqual(item["probability"], int(exact + 0.5))
+                self.assertEqual(item["confidence_level"], "low")
+            self.assertLessEqual(abs(sum(item["probability"] for item in rows.values()) - prediction["score"]), 1)
+        # El diagnóstico declarado no mueve la referencia simulada (sin afirmaciones sobre PPMS).
+        rrms = self.make_user("user-demo3", demo=True, diagnosis="rrms")
+        self.assertEqual(
+            [i["share"] for i in forecast.issue(self.conn, rrms, T0, None)["episode_types"]],
+            [i["share"] for i in cold["episode_types"]])
+
+    def test_only_closed_clinician_reports_known_at_emission_are_counted(self):
+        self.fill()
+        future = T0 + timedelta(hours=1)
+        self.episodes[self.user["id"]] = [
+            report("a"),                                    # elegible
+            report("a", kind="pseudo"),                     # elegible
+            report("a", kind="other"),                      # elegible, fuera de las tres filas
+            report("a", source="suspected"),
+            report("a", source="self_reported"),
+            report("a", source=None, kind=None),
+            report("a", end=False),                         # abierto
+            report("a", recorded=future),                   # registrado después
+            report("a", updated=future),                    # editado después
+            {**report("a"), "recorded_at": None, "updated_at": None},  # fila antigua
+        ]
+        other = self.make_user("user-b")
+        self.fill(user=other)
+        self.episodes[other["id"]] = [report("b"), report("b"), report("b", kind="fatigue")]
+        control = self.make_user("user-c")  # mismo diario, sin informes
+        self.days[control["id"]] = list(self.days[self.user["id"]])
+        baseline = forecast.issue(self.conn, control, T0, None)
+
+        mine = forecast.issue(self.conn, self.user, T0, None)
+        counts = {item["id"]: item["diary_episodes"] for item in mine["episode_types"]}
+        self.assertEqual(counts, {"relapse": 1, "pseudo": 1, "fatigue": 0})
+        theirs = {item["id"]: item["diary_episodes"] for item in forecast.issue(self.conn, other, T0, None)["episode_types"]}
+        self.assertEqual(theirs, {"relapse": 2, "pseudo": 0, "fatigue": 1})
+        # Los informes son descriptivos: no cambian el score ni generan confirmaciones.
+        self.assertEqual(mine["score"], baseline["score"])
+        state = service.forecast_state(self.conn, self.user, T0 + timedelta(days=2), forecast.missing_weather())
+        self.assertEqual(state["outcomes"], [])
+        self.assertEqual(state["model"]["label_count"], 0)
+        # Más tarde, los informes registrados o editados después de T0 ya son conocidos y elegibles.
+        later = {item["id"]: item["diary_episodes"]
+                 for item in episode_types.episode_types("unavailable", 50, self.episodes[self.user["id"]],
+                                                         T0 + timedelta(hours=2))}
+        self.assertEqual(later["relapse"], 3)
+
+    def test_previous_snapshots_are_kept_verbatim(self):
+        self.fill()
+        first = forecast.issue(self.conn, self.user, T0, None)
+        legacy = {**first, "score": None, "confidence": {"value": 40, "level": "medium"}}
+        legacy.pop("type_scope")
+        self.conn.execute("UPDATE forecast_predictions SET payload = ?, fingerprint = 'old' WHERE id = ?",
+                          (json.dumps(legacy), first["id"]))
+        revision = forecast.issue(self.conn, self.user, T0 + timedelta(minutes=5), None)
+        self.assertIsInstance(revision["score"], int)
+        self.assertEqual(revision["target_window"], first["target_window"])
+        exported = forecast.export_data(self.conn, self.user["id"])["predictions"]
+        self.assertEqual(exported[0], legacy)
+        self.assertEqual(exported[1]["id"], revision["id"])
 
 
 def open_meteo_payload(start, hours=72, temperature=20.0):
@@ -591,6 +791,10 @@ class SyntheticSourceGateTests(unittest.TestCase):
         self.assertIsNotNone(current["score"])
         self.assertTrue(20 <= current["score"] <= round(PRELIMINARY_BOUNDS[1] * 100), current["score"])
         self.assertLessEqual(len(current["factors"]), 3)
+        self.assertEqual(current["type_scope"], "synthetic_demo")
+        self.assertEqual(sum(item["share"] for item in current["episode_types"]), 100)
+        self.assertEqual([item["share"] for item in current["episode_types"]],
+                         [episode_types.synthetic_reference()["shares"][name] for name in episode_types.TYPES])
 
     def test_synthetic_mode_respects_consent_and_location(self):
         self.enterContext(mock.patch.dict(os.environ, {"DEMA_WEATHER_MODE": "synthetic"}))
@@ -634,6 +838,22 @@ class DiaryAvailabilityTests(unittest.TestCase):
             "values": values, "usual": False, "worsening": False})
 
     FULL = {"fatigue": 2, "sleep_quality": 1, "stress": 2, "activity": 1}
+
+    def test_new_account_without_diary_gets_numeric_score_and_no_window(self):
+        state = self.call("GET", "/predictions")
+        current = state["current"]
+        self.assertIsInstance(current["score"], int)
+        self.assertTrue(0 <= current["score"] <= 100)
+        self.assertIsNone(current["target_window"])
+        self.assertEqual(current["data_sufficiency"], {"level": "insufficient", "coverage": 0.0, "label_count": 0})
+        self.assertEqual(current["type_scope"], "unavailable")
+        self.assertTrue(all(item["share"] is None and item["probability"] is None
+                            for item in current["episode_types"]))
+        self.assertEqual(state["pending"], [])
+        self.assertEqual(state["model"]["label_count"], 0)
+        exported = self.call("GET", "/export")["forecast"]
+        self.assertEqual(exported["windows"], [])
+        self.assertEqual(exported["predictions"], [])
 
     def test_entry_saved_a_moment_ago_is_available_to_the_next_emission(self):
         for offset in range(3):

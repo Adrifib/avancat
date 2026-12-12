@@ -2,6 +2,7 @@ import { HeartPulse, LineChart, ShieldCheck, WalletCards } from "lucide-react";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { api, errorMessage, write } from "../api";
+import { register, useUsernameCheck } from "../features/forum/registration";
 import type { Session } from "../types";
 import { Button, ErrorState, Field } from "../ui";
 
@@ -14,6 +15,8 @@ export default function Welcome({ onSession }: { onSession: (session: Session, f
   const [alias, setAlias] = useState("DEMO-");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
+  const [username, setUsername] = useState("");
+  const usernameCheck = useUsernameCheck(mode === "register" ? username : "");
 
   async function run(action: () => Promise<Session>, fresh = false) {
     setBusy(true);
@@ -39,7 +42,9 @@ export default function Welcome({ onSession }: { onSession: (session: Session, f
       return;
     }
     if (mode === "register") {
-      void run(() => write<Session>("/auth/register", { alias: normalized, password, name: name.trim() || "Sense nom" }, "POST"), true);
+      void run(() => register({
+        alias: normalized, password, name: name.trim() || "Sense nom", username: username || undefined,
+      }), true);
     } else {
       void run(() => write<Session>("/auth/login", { alias: normalized, password }, "POST"));
     }
@@ -59,7 +64,7 @@ export default function Welcome({ onSession }: { onSession: (session: Session, f
         <li><span className="icon-bubble" aria-hidden="true" style={{ background: "#E3E4F8" }}><ShieldCheck size={20} /></span>Les teves dades són teves: exporta-les o esborra-les</li>
         <li><span className="icon-bubble" aria-hidden="true" style={{ background: "#F6ECD9" }}><WalletCards size={20} /></span>El cost ocult mentre esperes ajudes</li>
       </ul>
-      {error && <ErrorState message={error} />}
+      {error && mode !== "register" && <ErrorState message={error} />}
 
       <div className="welcome-card">
       {mode === "start" ? (
@@ -77,14 +82,24 @@ export default function Welcome({ onSession }: { onSession: (session: Session, f
             <input id="alias" aria-describedby="alias-hint" autoComplete="username" value={alias} onChange={(event) => setAlias(event.target.value)} />
           </Field>
           {mode === "register" && (
-            <Field label="Nom o àlies" htmlFor="name">
-              <input id="name" autoComplete="nickname" value={name} onChange={(event) => setName(event.target.value)} />
-            </Field>
+            <>
+              <Field label="Nom o àlies" htmlFor="name">
+                <input id="name" autoComplete="nickname" value={name} onChange={(event) => setName(event.target.value)} />
+              </Field>
+              <Field label="Nom d’usuari públic" htmlFor="register-username" hint="Opcional. Tria un nom fictici per al fòrum.">
+                <input id="register-username" autoComplete="off" autoCapitalize="none" spellCheck={false}
+                  aria-describedby="register-username-hint register-username-status"
+                  aria-invalid={usernameCheck?.invalid || undefined} value={username}
+                  onChange={(event) => { setUsername(event.target.value); setError(null); }} />
+                <p id="register-username-status" className="field-hint" role="status">{usernameCheck?.text}</p>
+              </Field>
+            </>
           )}
           <Field label="Contrasenya" htmlFor="password" hint="Mínim 8 caràcters.">
             <input id="password" aria-describedby="password-hint" type="password" autoComplete={mode === "register" ? "new-password" : "current-password"}
               value={password} onChange={(event) => setPassword(event.target.value)} />
           </Field>
+          {error && mode === "register" && <ErrorState message={error} />}
           <Button type="submit" disabled={busy}>{mode === "register" ? "Crea el compte" : "Entra"}</Button>
           <Button variant="ghost" onClick={() => { setMode("start"); setError(null); }}>Torna</Button>
         </form>

@@ -1,175 +1,177 @@
-"""Tipo de episodio probable y confianza (capa encima de la probabilidad de empeoramiento).
+"""Desglose por tipo de episodio: referencia simulada para la demo y nada más.
 
-La literatura clínica sobre EM distingue tres formas de empeorar que importan a la persona:
+No existe un modelo de tipos validado. Este módulo **no** clasifica episodios, no deduce tipos a
+partir de síntomas, duración, infección o diagnóstico declarado, y no usa proporciones ni pesos
+atribuidos a la literatura clínica. Hace tres cosas:
 
-* ``relapse`` — **brot (recaiguda)**: síntomas neurológicos nuevos o que empeoran durante más
-  de 24 h, sin fiebre ni infección (criterio clásico de recaída; Recommendations for the
-  Diagnosis and Treatment of MS Relapses, PMC8780774). Propio de la forma remitente-recurrente.
-* ``pseudo`` — **pseudobrot**: empeoramiento transitorio de síntomas ya conocidos desencadenado
-  por fiebre/infección, calor (fenómeno de Uhthoff) o estrés; desaparece al retirar el
-  desencadenante (mismo artículo; encuesta de sensibilidad térmica, PubMed 35963205).
-* ``fatigue`` — **fluctuació de fatiga**: empeoramiento de la fatiga con variación diaria,
-  asociada a sueño, actividad, calor y estrés (NICE NG220; Powell et al., PMC5613039).
+1. ``eligible_reports(episodes, as_of)``: filtra los informes de tipo que una persona consignó
+   explícitamente como valoración profesional recibida (``type_source == "clinician_reported"``),
+   ya terminados y con fin, registro y última edición no posteriores a ``as_of``. Una sospecha, una
+   descripción propia, un episodio abierto, una fila antigua sin origen o un informe editado después
+   de ``as_of`` no son elegibles.
+2. ``diary_counts(episodes, as_of)``: recuentos **descriptivos** de esos informes elegibles por tipo.
+   No alteran la distribución simulada ni el predictor binario, y nunca son confirmaciones de
+   ventanas.
+3. ``synthetic_reference(seed)``: un generador pequeño, determinista, que sortea etiquetas
+   **simuladas** de forma uniforme entre los tres tipos. Las cuotas resultantes son un artefacto
+   reproducible de la simulación (ruido de muestreo alrededor de un tercio), no una estimación de
+   frecuencia en personas con EM. Solo se sirven en cuentas demo (``type_scope = "synthetic_demo"``).
 
-El modelo es un clasificador multinomial (softmax) en tres capas, todas deterministas:
-
-1. **Prior de literatura** (``LITERATURE_PRIOR`` + ``WEIGHTS``): proporciones de partida y
-   dirección de cada señal tomadas de las fuentes anteriores. Los valores numéricos son
-   **supuestos de diseño** coherentes con la literatura, no estimaciones con datos de pacientes.
-2. **Ajuste por la encuesta inicial** (``survey_offsets``): diagnóstico declarado (en PPMS no hay
-   brotes por definición; en SPMS son menos frecuentes), sensibilidad al calor y frecuencia previa.
-3. **Corrección por el diario** (``diary_counts``): los episodios registrados se clasifican con
-   reglas de la literatura y actualizan el prior como un Dirichlet (pseudo-conteos
-   ``PRIOR_STRENGTH``): cuantos más episodios de un tipo registra la persona, más pesa ese tipo.
-
-La **confianza** (0–100) es una heurística declarada, no una probabilidad: combina cobertura del
-diario, confirmaciones propias, entradas que faltan y episodios observados del tipo.
+Fuera de la demo ``type_scope`` es ``"unavailable"`` y ``share``/``probability`` son ``null``.
 """
 from __future__ import annotations
 
 import math
-from datetime import timedelta
+import random
+from functools import lru_cache
 
-from .features import number
 from .timeutil import to_utc
 
-TYPE_MODEL_VERSION = "dema-types-lit-1"
+TYPE_MODEL_VERSION = "dema-types-sim-1"
 TYPES = ("relapse", "pseudo", "fatigue")
+REPORTED_TYPES = TYPES + ("other",)
 TYPE_LABELS = {
     "relapse": "Brot (recaiguda)",
-    "pseudo": "Pseudobrot (calor, infecció o estrès)",
+    "pseudo": "Pseudobrot",
     "fatigue": "Fluctuació de fatiga",
 }
 
-# Proporciones de partida entre empeoramientos autodeclarados (supuesto de diseño): la fatiga y
-# los pseudobrotes son mucho más frecuentes que un brot verdadero.
-LITERATURE_PRIOR = {"relapse": 0.20, "pseudo": 0.30, "fatigue": 0.50}
+SCOPE_DEMO = "synthetic_demo"
+SCOPE_UNAVAILABLE = "unavailable"
 
-# Dirección y peso (en logit) de cada característica para cada tipo, según la literatura.
-WEIGHTS = {
-    "relapse": {"symptoms": 2.0, "recent_worsening": 1.2, "infection": -1.5, "heat": -0.5, "fatigue": 0.2},
-    "pseudo": {"infection": 2.2, "heat": 1.6, "temp_change": 0.6, "stress": 0.8, "symptoms": 0.6, "cold": 0.4},
-    "fatigue": {"fatigue": 1.6, "fatigue_trend": 1.0, "sleep": 0.8, "activity": 0.6, "stress": 0.5, "mood": 0.4},
-}
+# Generador de la referencia simulada. Son parámetros de simulación, no datos clínicos.
+SIM_SEED = 2026
+SIM_EPISODES = 60
+SIM_SOURCE = "Etiquetes simulades: sorteig uniforme amb llavor fixa (sense dades clíniques)"
 
-# Entradas clave de cada tipo: si faltan, baja la confianza de ese tipo.
-KEY_INPUTS = {
-    "relapse": ("symptoms", "recent_worsening"),
-    "pseudo": ("infection", "heat", "stress"),
-    "fatigue": ("fatigue", "fatigue_trend", "sleep"),
-}
-
-DIAGNOSIS_OFFSETS = {"rrms": 0.0, "spms": -0.7, "ppms": -2.5}
-PRIOR_STRENGTH = 4.0            # pseudo-conteos del prior frente a los episodios del diario
-EPISODE_LOOKBACK = timedelta(days=365)
-FOCAL = {"vision", "weakness", "sensory", "mobility", "spasticity", "urinary"}
-FATIGUE_LIKE = {"fatigue", "concentration", "pain"}
+# Sin modelo validado la suficiencia de evidencia del tipo es siempre baja, también en la demo:
+# las etiquetas simuladas no son evidencia sobre la persona.
+TYPE_CONFIDENCE_LEVEL = "low"
 
 
-def survey_offsets(profile) -> dict:
-    """Desplazamientos en logit por tipo a partir de la encuesta inicial (perfil)."""
-    profile = profile if isinstance(profile, dict) else {}
-    offsets = {name: 0.0 for name in TYPES}
-    offsets["relapse"] += DIAGNOSIS_OFFSETS.get(profile.get("diagnosis"), 0.0)
-    heat = number(profile.get("heat_sensitivity"))
-    if heat is not None and 0 <= heat <= 3:
-        offsets["pseudo"] += 0.35 * (heat - 1.0)  # Uhthoff: más sensibilidad, más pseudobrotes
-    if profile.get("prior_frequency") == "weekly":
-        offsets["fatigue"] += 0.4  # empeoramientos semanales encajan con fluctuaciones, no con brotes
-    return offsets
+# --- Elegibilidad temporal de informes explícitos ------------------------------------------
 
-
-def classify_episode(episode) -> str | None:
-    """Clasifica un episodio del diario con las reglas de la literatura (o ``None``)."""
-    if not isinstance(episode, dict):
+def _instant(value):
+    if value is None or value == "":
         return None
-    symptoms = set(episode.get("symptoms") or [])
-    if episode.get("infection") is True:
-        return "pseudo"
     try:
-        start = to_utc(episode["start_at"])
-        end = to_utc(episode["end_at"]) if episode.get("end_at") else None
-    except (KeyError, TypeError, ValueError):
+        return to_utc(value)
+    except (TypeError, ValueError):
         return None
-    lasting = end is None or end - start >= timedelta(hours=24)
-    if symptoms & FOCAL:
-        return "relapse" if lasting else "pseudo"
-    if symptoms & FATIGUE_LIKE or not symptoms:
-        return "fatigue"
-    return None
+
+
+def is_eligible(episode, as_of) -> bool:
+    """Informe de tipo explícito, comunicado como valoración profesional y conocido en ``as_of``."""
+    if not isinstance(episode, dict):
+        return False
+    if episode.get("type_source") != "clinician_reported":
+        return False
+    if episode.get("reported_type") not in REPORTED_TYPES:
+        return False
+    as_of = to_utc(as_of)
+    start = _instant(episode.get("start_at"))
+    end = _instant(episode.get("end_at"))
+    recorded = _instant(episode.get("recorded_at"))
+    updated = _instant(episode.get("updated_at"))
+    if start is None or end is None or recorded is None or updated is None:
+        return False  # episodio abierto o fila sin tiempos de servidor: no elegible
+    if end < start:
+        return False
+    return end <= as_of and recorded <= as_of and updated <= as_of
+
+
+def eligible_reports(episodes, as_of) -> list:
+    return [episode for episode in episodes or () if is_eligible(episode, as_of)]
 
 
 def diary_counts(episodes, as_of) -> dict:
-    """Episodios del último año, por tipo, empezados antes de ``as_of``."""
+    """Recuentos descriptivos de informes elegibles para ``relapse``, ``pseudo`` y ``fatigue``."""
     counts = {name: 0 for name in TYPES}
-    as_of = to_utc(as_of)
-    for episode in episodes or []:
-        kind = classify_episode(episode)
-        if kind is None:
-            continue
-        try:
-            start = to_utc(episode["start_at"])
-        except (KeyError, TypeError, ValueError):
-            continue
-        if as_of - EPISODE_LOOKBACK <= start <= as_of:
+    for episode in eligible_reports(episodes, as_of):
+        kind = episode.get("reported_type")
+        if kind in counts:
             counts[kind] += 1
     return counts
 
 
-def _softmax(logits: dict) -> dict:
-    top = max(logits.values())
-    exps = {k: math.exp(v - top) for k, v in logits.items()}
-    total = sum(exps.values())
-    return {k: v / total for k, v in exps.items()}
+# --- Referencia simulada para la demo --------------------------------------------------------
 
-
-def _level(value: int) -> str:
-    return "high" if value >= 70 else "medium" if value >= 40 else "low"
-
-
-def base_confidence(coverage, label_count, missing_count, n_features) -> int:
-    """Confianza global de la estimación (0–100, heurística declarada)."""
-    coverage = max(0.0, min(1.0, float(coverage or 0.0)))
-    evidence = min(max(int(label_count or 0), 0), 5) / 5
-    present = 1.0 - min(missing_count, n_features) / n_features if n_features else 0.0
-    value = 100 * (0.35 * coverage + 0.35 * evidence + 0.30 * present)
-    return int(round(max(10.0, min(95.0, value))))
-
-
-def episode_types(features, profile, episodes, as_of, episode_probability, confidence) -> list:
-    """Distribución de tipos, ordenada de más a menos probable.
-
-    ``share``: probabilidad del tipo si hay empeoramiento (suma 1). ``probability``: probabilidad
-    del tipo en la ventana (``episode_probability · share``). Ambas en 0–100.
-    """
-    counts = diary_counts(episodes, as_of)
-    total = sum(counts.values())
-    offsets = survey_offsets(profile)
-    logits = {}
-    for name in TYPES:
-        alpha = PRIOR_STRENGTH * LITERATURE_PRIOR[name] + counts[name]
-        prior = alpha / (PRIOR_STRENGTH + total)
-        signal = sum(w * (number(features.get(f)) or 0.0) for f, w in WEIGHTS[name].items())
-        logits[name] = math.log(prior) + offsets[name] + signal
-    shares = _softmax(logits)
-    result = []
-    for name in TYPES:
-        keys = KEY_INPUTS[name]
-        available = sum(features.get(k) is not None for k in keys) / len(keys)
-        observed = min(counts[name], 3) / 3
-        value = int(round(max(5.0, min(95.0, 0.6 * confidence + 25 * available + 15 * observed))))
-        result.append({
-            "id": name,
-            "label": TYPE_LABELS[name],
-            "share": int(round(100 * shares[name])),
-            "probability": int(round(episode_probability * shares[name])),
-            "confidence": value,
-            "confidence_level": _level(value),
-            "diary_episodes": counts[name],
-        })
-    result.sort(key=lambda item: (-item["share"], TYPES.index(item["id"])))
+def _largest_remainder(counts: dict, total: int) -> dict:
+    """Porcentajes enteros que suman 100 (método del mayor resto; empates por orden de ``TYPES``)."""
+    exact = {name: 100 * counts[name] / total for name in TYPES}
+    result = {name: math.floor(exact[name]) for name in TYPES}
+    missing = 100 - sum(result.values())
+    order = sorted(TYPES, key=lambda name: (-(exact[name] - result[name]), TYPES.index(name)))
+    for name in order[:missing]:
+        result[name] += 1
     return result
 
 
-def confidence_block(value: int) -> dict:
-    return {"value": value, "level": _level(value)}
+@lru_cache(maxsize=8)
+def _reference(seed: int, n: int) -> tuple:
+    rng = random.Random(seed)
+    labels = [rng.choice(TYPES) for _ in range(n)]
+    counts = {name: labels.count(name) for name in TYPES}
+    shares = _largest_remainder(counts, n)
+    return tuple(counts[name] for name in TYPES), tuple(shares[name] for name in TYPES)
+
+
+def synthetic_reference(seed: int = SIM_SEED, n: int = SIM_EPISODES) -> dict:
+    """Distribución condicional simulada: ``{seed, n, counts, shares, source}``.
+
+    ``counts`` son etiquetas simuladas por tipo; ``shares`` son porcentajes enteros que suman 100.
+    """
+    counts, shares = _reference(int(seed), int(n))
+    return {
+        "seed": int(seed),
+        "n": int(n),
+        "counts": dict(zip(TYPES, counts)),
+        "shares": dict(zip(TYPES, shares)),
+        "source": SIM_SOURCE,
+    }
+
+
+def _half_up(value: float) -> int:
+    return int(math.floor(value + 0.5))
+
+
+def joint_probability(score, count, n) -> int | None:
+    """Porcentaje conjunto a 24 h: ``score · count / n`` redondeado al entero (medio hacia arriba).
+
+    Usa la fracción exacta de la simulación, no la cuota ya redondeada, así que la suma de los tres
+    valores puede diferir del ``score`` en ±1 por redondeo.
+    """
+    if score is None or not n:
+        return None
+    return _half_up(score * count / n)
+
+
+# --- Salida para la predicción ----------------------------------------------------------------
+
+def type_scope(user) -> str:
+    return SCOPE_DEMO if isinstance(user, dict) and user.get("demo") is True else SCOPE_UNAVAILABLE
+
+
+def episode_types(scope, score, episodes, as_of, seed: int = SIM_SEED) -> list:
+    """Tres filas ``{id,label,share,probability,confidence_level,diary_episodes}`` en orden fijo.
+
+    En ``synthetic_demo`` ``share`` sale de ``synthetic_reference`` y ``probability`` de
+    ``joint_probability``. En cualquier otro ámbito ambos son ``None``.
+    """
+    counts = diary_counts(episodes, as_of)
+    reference = synthetic_reference(seed) if scope == SCOPE_DEMO else None
+    rows = []
+    for name in TYPES:
+        share = probability = None
+        if reference is not None:
+            share = reference["shares"][name]
+            probability = joint_probability(score, reference["counts"][name], reference["n"])
+        rows.append({
+            "id": name,
+            "label": TYPE_LABELS[name],
+            "share": share,
+            "probability": probability,
+            "confidence_level": TYPE_CONFIDENCE_LEVEL,
+            "diary_episodes": counts[name],
+        })
+    return rows

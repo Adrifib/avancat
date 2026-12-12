@@ -69,6 +69,8 @@ class Login(Input):
 
 class Register(Login):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+    # Nombre público del foro (docs/forum.md). Opcional; no hay ningún campo de rol.
+    username: Annotated[str, StringConstraints(max_length=64)] | None = None
 
 
 class Consents(Input):
@@ -161,6 +163,10 @@ class DailyInput(Input):
         return self.usual is not None or sum(self.values.get(key) is not None for key in COMPLETENESS_IDS) >= 4
 
 
+PROVENANCE_FIELDS = ("symptom_change", "reported_type", "type_source")
+SERVER_EPISODE_FIELDS = ("recorded_at", "updated_at")
+
+
 class EpisodeInput(Input):
     start_at: Timestamp
     end_at: Timestamp | None = None
@@ -170,6 +176,15 @@ class EpisodeInput(Input):
     notes: Annotated[str, StringConstraints(max_length=4000)] = ""
     infection: StrictBool | None = None
     classification: Literal["self_reported", "pending_review"]
+    # Procedencia opcional (contrato «Revisión del predictor tras PR #4»). Omitir un campo en PUT
+    # conserva el valor guardado; enviarlo como null lo borra. Ningún campo se infiere de los síntomas.
+    symptom_change: Literal["new", "usual_worse", "unknown"] | None = None
+    reported_type: Literal["relapse", "pseudo", "fatigue", "other"] | None = None
+    type_source: Literal["suspected", "self_reported", "clinician_reported"] | None = None
+    # Atributos de servidor. Se aceptan para que un cliente pueda reenviar el Episode leído, pero se
+    # ignoran: el servidor genera siempre los timestamps UTC.
+    recorded_at: Annotated[str | None, Field(exclude=True)] = None
+    updated_at: Annotated[str | None, Field(exclude=True)] = None
 
     @field_validator("symptoms")
     @classmethod
@@ -184,8 +199,21 @@ class EpisodeInput(Input):
             raise ValueError("Invalid episode interval")
         return self
 
+    @model_validator(mode="after")
+    def check_type_pair(self):
+        sent = {"reported_type", "type_source"} & self.model_fields_set
+        if sent and len(sent) != 2:
+            raise ValueError("Type and its source must be sent together")
+        if (self.reported_type is None) != (self.type_source is None):
+            raise ValueError("Type and its source must both be set or both be null")
+        return self
+
+    def provenance(self):
+        """Campos de procedencia presentes en la petición (los omitidos se conservan al editar)."""
+        return {name: getattr(self, name) for name in PROVENANCE_FIELDS if name in self.model_fields_set}
+
     def as_record(self):
-        record = self.model_dump()
+        record = self.model_dump(exclude=set(PROVENANCE_FIELDS))
         record["start_at"] = self.start_at.isoformat()
         record["end_at"] = self.end_at.isoformat() if self.end_at is not None else None
         return record
