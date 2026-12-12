@@ -1,6 +1,7 @@
 """Proves API dels canals públics i l'accés clínic per relació."""
 
 import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from unittest import mock
 
@@ -298,7 +299,9 @@ class DiseaseCommunityTests(Base):
         care = f"/care/relations/{key}"
         self.call("PUT", care, json={"action": "accept"})
         self.call("POST", care + "/messages", 201, json={"body": "Abans"})
-        with sqlite3.connect(self.path) as conn:
+        # closing() tanca la connexió (a Windows, si no, dema.db queda bloquejat: WinError 32);
+        # el «with conn» intern conserva el commit/rollback de la transacció.
+        with closing(sqlite3.connect(self.path)) as conn, conn:
             conn.execute("UPDATE care_relations SET requested_at = '2999-01-01T00:00:00+00:00' WHERE id = ?", (key,))
             for table in ("care_messages", "medication_requests"):
                 conn.execute(f"ALTER TABLE {table} DROP COLUMN generation")

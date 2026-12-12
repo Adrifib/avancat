@@ -80,43 +80,139 @@ function Invite({ onDone }: { onDone: () => void }) {
   );
 }
 
-function Chat({ relation, onLost }: { relation: RelationDetail; onLost: () => void }) {
-  const [messages, setMessages] = useState<Message[] | null>(null);
-  const [body, setBody] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const end = useRef<HTMLLIElement>(null);
+/** Xat en directe: interval entre lectures, marge enrere del cursor i mida de pàgina del servidor. */
+const LIVE_MS = 1_500;
+const LIVE_OVERLAP_MS = 5_000;
+const LIVE_PAGE = 200;
 
-  const refresh = useCallback(async () => {
-    try {
-      setMessages(await api<Message[]>(`/care/relations/${relation.id}/messages`));
-      setError(null);
-    } catch (failure) {
-      // Sense accés (relació revocada o inexistent): es torna a llegir la relació en lloc de deixar el xat antic.
-      if (failure instanceof ApiError && [403, 404, 409].includes(failure.status)) {
-        setMessages(null);
-        onLost();
-      }
-      setError(errorMessage(failure));
-    }
-  }, [relation.id, onLost]);
+type Thread = { path: string; list: Message[] | null; error: string };
+const stamp = (value: string) => Date.parse(value) || 0;
+const byTime = (a: Message, b: Message) => stamp(a.created_at) - stamp(b.created_at) || a.id.localeCompare(b.id);
+
+/** Uneix per id (sense duplicats) i ordena per data: l'ordre d'arribada no importa. */
+function mergeMessages(current: Message[] | null, incoming: Message[]): Message[] {
+  if (!current) return [...new Map(incoming.map((item) => [item.id, item])).values()].sort(byTime);
+  const known = new Set(current.map(({ id }) => id));
+  const fresh = incoming.filter(({ id }) => !known.has(id));
+  return fresh.length ? [...current, ...fresh].sort(byTime) : current;
+}
+
+/**
+ * Xat en directe sense push (mateix contracte que la fitxa del pacient): lectura incremental cada ~1,5 s sense
+ * solapar peticions, immediata en tornar el focus o la connexió, aturada en amagar, tancar o perdre l'accés.
+ * El cursor només avança amb lectures (mai amb un enviament) i es demana amb marge: duplicats fora per id.
+ */
+function useLiveMessages(path: string, onLost: () => void) {
+  const [thread, setThread] = useState<Thread | null>(null);
+  const lost = useRef(onLost);
+  const poke = useRef<() => void>(() => undefined);
+  useEffect(() => { lost.current = onLost; }, [onLost]);
 
   useEffect(() => {
-    void refresh();
-    const timer = window.setInterval(() => void refresh(), 15_000);
-    return () => window.clearInterval(timer);
-  }, [refresh]);
-  useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }); }, [messages?.length]);
+    let alive = true;
+    let cursor: number | null = null;
+    let inFlight: AbortController | null = null;
+    let again = false;
+    let timer: number | undefined;
+    const update = (change: (current: Thread | null) => Thread) =>
+      setThread((current) => change(current?.path === path ? current : null));
+    const schedule = (delay: number) => {
+      window.clearTimeout(timer);
+      if (alive) timer = window.setTimeout(() => void tick(), delay);
+    };
+
+    async function tick() {
+      if (!alive) return;
+      if (inFlight) { again = true; return; }
+      if (document.hidden) return; // es reprèn amb visibilitychange
+      const controller = new AbortController();
+      inFlight = controller;
+      again = false;
+      let more = false;
+      try {
+        const after = cursor === null ? "" : `?after=${encodeURIComponent(new Date(cursor - LIVE_OVERLAP_MS).toISOString())}`;
+        const incoming = await api<Message[]>(`${path}${after}`, { signal: controller.signal });
+        if (!alive) return;
+        const before = cursor;
+        for (const item of incoming) cursor = Math.max(cursor ?? 0, stamp(item.created_at));
+        more = incoming.length >= LIVE_PAGE && cursor !== before;
+        update((current) => ({ path, list: mergeMessages(current?.list ?? null, incoming), error: "" }));
+      } catch (failure) {
+        if (!alive) return;
+        // Sense accés (relació revocada o inexistent): es treu el xat antic i es torna a llegir la relació.
+        if (failure instanceof ApiError && [403, 404, 409].includes(failure.status)) {
+          alive = false;
+          update(() => ({ path, list: null, error: errorMessage(failure) }));
+          lost.current();
+          return;
+        }
+        update((current) => ({ path, list: current?.list ?? null, error: errorMessage(failure) }));
+      } finally {
+        if (inFlight === controller) inFlight = null;
+      }
+      schedule(again || more ? 0 : LIVE_MS);
+    }
+
+    const now = () => {
+      if (!alive || document.hidden) return;
+      window.clearTimeout(timer);
+      void tick();
+    };
+    poke.current = now;
+    document.addEventListener("visibilitychange", now);
+    window.addEventListener("focus", now);
+    window.addEventListener("online", now);
+    void tick();
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+      inFlight?.abort();
+      document.removeEventListener("visibilitychange", now);
+      window.removeEventListener("focus", now);
+      window.removeEventListener("online", now);
+      poke.current = () => undefined;
+    };
+  }, [path]);
+
+  const current = thread?.path === path ? thread : null;
+  const add = useCallback((item: Message) => {
+    setThread((state) => ({ path, list: mergeMessages(state?.path === path ? state.list : null, [item]), error: "" }));
+  }, [path]);
+  const fail = useCallback((text: string) => {
+    setThread((state) => ({ path, list: state?.path === path ? state.list : null, error: text }));
+  }, [path]);
+  const retry = useCallback(() => poke.current(), []);
+  return { messages: current?.list ?? null, error: current?.error ?? "", add, fail, retry };
+}
+
+function Chat({ relation, onLost }: { relation: RelationDetail; onLost: () => void }) {
+  const path = `/care/relations/${encodeURIComponent(relation.id)}/messages`;
+  const { messages, error, add, fail, retry } = useLiveMessages(path, onLost);
+  const [body, setBody] = useState("");
+  const [busy, setBusy] = useState(false);
+  const list = useRef<HTMLOListElement>(null);
+  const stick = useRef(true);
+  const lastId = messages && messages.length ? messages[messages.length - 1].id : null;
+  const lastMine = messages && messages.length ? messages[messages.length - 1].mine : false;
+
+  // Només baixa sola si ja s'era a baix o el missatge és propi: llegir l'historial no salta.
+  useEffect(() => {
+    const node = list.current;
+    if (node && (stick.current || lastMine)) node.scrollTop = node.scrollHeight;
+  }, [lastId, lastMine]);
 
   async function send(event: FormEvent) {
     event.preventDefault();
+    const text = body.trim();
+    if (!text || busy) return;
     setBusy(true);
     try {
-      const sent = await write<Message>(`/care/relations/${relation.id}/messages`, { body }, "POST");
-      setMessages([...(messages ?? []), sent]);
-      setBody("");
+      add(await write<Message>(path, { body: text }, "POST"));
+      // Només s'esborra si no s'ha seguit escrivint mentre s'enviava.
+      setBody((current) => (current.trim() === text ? "" : current));
     } catch (failure) {
-      setError(errorMessage(failure));
+      fail(errorMessage(failure));
+      if (failure instanceof ApiError && [403, 404, 409].includes(failure.status)) onLost();
     } finally {
       setBusy(false);
     }
@@ -125,10 +221,12 @@ function Chat({ relation, onLost }: { relation: RelationDetail; onLost: () => vo
   return (
     <section className="card stack" aria-labelledby="chat-title" data-testid="pro-chat">
       <h3 id="chat-title">Xat directe</h3>
+      <p className="note" data-testid="pro-chat-live">S’actualitza automàticament</p>
       {messages === null && !error && <Loading />}
       {messages && messages.length === 0 && <Empty>Encara no hi ha missatges.</Empty>}
       {messages && messages.length > 0 && (
-        <ol className="pro-messages" aria-live="polite">
+        <ol className="pro-messages" aria-live="polite" ref={list}
+          onScroll={(event) => { const node = event.currentTarget; stick.current = node.scrollHeight - node.scrollTop - node.clientHeight < 48; }}>
           {messages.map((message) => (
             <li key={message.id} className={message.mine ? "pro-message pro-message-mine" : "pro-message"}>
               <span className="sr-only">{message.mine ? "Tu" : relation.counterpart.username}: </span>
@@ -136,10 +234,9 @@ function Chat({ relation, onLost }: { relation: RelationDetail; onLost: () => vo
               <time className="note" dateTime={message.created_at}>{formatDateTime(message.created_at)}</time>
             </li>
           ))}
-          <li ref={end} aria-hidden="true" />
         </ol>
       )}
-      {error && <ErrorState message={error} onRetry={refresh} />}
+      {error && <ErrorState message={error} onRetry={retry} />}
       <form className="pro-chat-form" onSubmit={send}>
         <label className="sr-only" htmlFor="chat-body">Missatge per a {relation.counterpart.username}</label>
         <textarea id="chat-body" rows={2} maxLength={2000} value={body} onChange={(event) => setBody(event.target.value)}
