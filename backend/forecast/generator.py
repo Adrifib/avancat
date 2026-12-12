@@ -22,7 +22,7 @@ from .timeutil import UTC, iso
 from .weather import synthetic_weather
 
 SEED = 2026
-N_PROFILES = 40
+N_PROFILES = 200         # con 40 los pesos aprendidos variaban demasiado entre semillas
 N_DAYS = 60
 TEST_FRACTION = 0.25
 TIMEZONE = "Europe/Madrid"

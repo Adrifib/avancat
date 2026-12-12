@@ -17,7 +17,6 @@ def seed_user(conn, user):
     opening = now - timedelta(hours=25)
     opening_day = opening.astimezone(zone).date()
     before_opening = opening - timedelta(minutes=1)
-    last_observed_day = before_opening.astimezone(zone).date()
     days = [today - timedelta(days=offset) for offset in range(27, -1, -1)]
 
     def add_day(index, day, latest):
@@ -44,14 +43,14 @@ def seed_user(conn, user):
         write_day(conn, user_id, day, zone.key, entry, weather, available)
 
     for index, day in enumerate(days):
-        if day <= last_observed_day:
+        if day <= opening_day:  # la ventana solo se abre con registro de ese día
             add_day(index, day, before_opening)
     historical_user = {**user, "today": opening_day.isoformat()}
     prediction = issue(conn, historical_user, opening, weather=synthetic_weather(opening, profile_key=user_id))
     if prediction["target_window"] is None:
         raise RuntimeError("The demo history did not open a forecast window")
     for index, day in enumerate(days):
-        if day > last_observed_day:
+        if day > opening_day:
             add_day(index, day, now)
 
     start = opening + timedelta(hours=4)

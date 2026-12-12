@@ -37,14 +37,16 @@ CITIES = {
     "tarragona": (41.1, 1.2),
 }
 
-NUMERIC = ("temperature_c", "humidity_pct", "pressure_hpa", "temperature_change_c", "temperature_range_c")
+NUMERIC = ("temperature_c", "temperature_max_c", "temperature_min_c", "humidity_pct", "pressure_hpa",
+           "temperature_change_c", "temperature_range_c")
 STAMPS = ("issued_at", "valid_from", "valid_to")
 
 
 def missing_weather() -> dict:
     return {
         "source": "missing", "provider": None, "issued_at": None, "valid_from": None, "valid_to": None,
-        "temperature_c": None, "humidity_pct": None, "pressure_hpa": None,
+        "temperature_c": None, "temperature_max_c": None, "temperature_min_c": None,
+        "humidity_pct": None, "pressure_hpa": None,
         "temperature_change_c": None, "temperature_range_c": None,
     }
 
@@ -96,6 +98,9 @@ def synthetic_weather(as_of, profile_key: str = "default") -> dict:
         "valid_from": iso(start),
         "valid_to": iso(start + WINDOW),
         "temperature_c": round(temperature, 1),
+        # El clima sintético es diario: sin ciclo horario, máxima y mínima coinciden.
+        "temperature_max_c": round(temperature, 1),
+        "temperature_min_c": round(temperature, 1),
         "humidity_pct": float(round(45 + 35 * _unit(stamp + "|h"))),
         "pressure_hpa": round(1006 + 18 * _unit(stamp + "|p"), 1),
         "temperature_change_c": round(temperature - previous, 1),
@@ -194,6 +199,8 @@ def summarize_open_meteo(payload, as_of, fetched_at, source):
         "valid_from": iso(start),
         "valid_to": iso(times[last] + timedelta(hours=1)),
         "temperature_c": None if temps[index] is None else round(temps[index], 1),
+        "temperature_max_c": round(max(window), 1) if len(window) >= 12 else None,
+        "temperature_min_c": round(min(window), 1) if len(window) >= 12 else None,
         "humidity_pct": None if humidity[index] is None else float(round(humidity[index])),
         "pressure_hpa": None if pressure[index] is None else round(pressure[index], 1),
         "temperature_change_c": change,

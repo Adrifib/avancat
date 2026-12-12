@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { ApiError, api, errorMessage, write } from "../../api";
 import type { CatalogItem, Consent, Journal, Session } from "../../types";
 import CommunityProfile from "./CommunityProfile";
+import { approximateLocation } from "../../location";
 import "./Profile.css";
 
 const cities = ["Barcelona", "Girona", "Lleida", "Tarragona"];
@@ -53,6 +54,14 @@ export default function Profile({ session, onSessionChange }: {
     void run(async () => {
       onSessionChange(await write<Session>("/profile", { ...profile, timezone, location }));
       setNotice("Preferències desades.");
+    });
+  }
+
+  function saveApproximateLocation() {
+    void run(async () => {
+      const location = await approximateLocation();
+      onSessionChange(await write<Session>("/profile", { ...profile, location }));
+      setNotice("Ubicació aproximada desada.");
     });
   }
 
@@ -135,6 +144,11 @@ export default function Profile({ session, onSessionChange }: {
                     {cities.map((city) => <option key={city}>{city}</option>)}
                   </select>
                 </label>
+              )}
+              {consents.weather && (
+                <button type="button" className="profile-button" data-testid="profile-location-gps" onClick={saveApproximateLocation}>
+                  Usa la meva ubicació aproximada
+                </button>
               )}
               <button className="profile-button" data-testid="profile-prefs-save">Desa les preferències</button>
             </fieldset>

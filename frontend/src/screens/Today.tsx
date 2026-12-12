@@ -30,7 +30,7 @@ function derivedConfidence(data: { level: string; coverage: number; label_count:
 const CONFIDENCE_DOTS: Record<ConfidenceLevel, number> = { low: 1, medium: 2, high: 3 };
 const CONFIDENCE_HELP: Record<ConfidenceLevel, string> = {
   low: "Encara tenim poques dades teves: pren la xifra com una orientació aproximada.",
-  medium: "La xifra és orientativa: pot variar uns quants punts amb nous registres.",
+  medium: "La xifra és orientativa: és una estimació d’un prototip no validat.",
   high: "Hi ha prou registres teus, però continua sent una estimació, no una certesa.",
 };
 
@@ -91,17 +91,19 @@ export function EpisodeTypes({ types, scope }: { types: EpisodeType[]; scope: Ty
 function band(score: number) {
   if (score >= 67) return { word: "elevada", Icon: Cloud, hint: "Pot ser un bon dia per planificar amb calma i reservar estones de descans." };
   if (score >= 34) return { word: "moderada", Icon: CloudSun, hint: "Escolta el teu cos i dosifica l’energia." };
-  return { word: "baixa", Icon: Sun, hint: "Tot apunta a un dia semblant al teu habitual." };
+  return { word: "baixa", Icon: Sun, hint: "Els teus registres no mostren grans canvis. Si notes símptomes nous o més forts, consulta el teu equip." };
 }
 
 export function WeatherBlock({ weather }: { weather: Weather | null }) {
   if (!weather || weather.source === "missing") {
-    return <p className="note" style={{ margin: 0 }}>Sense dades meteorològiques. Pots activar-les a Perfil amb una ciutat.</p>;
+    return <p className="note" style={{ margin: 0 }}>Sense dades meteorològiques. Pots activar-les a Perfil amb una ciutat o la teva ubicació aproximada.</p>;
   }
   return (
     <div className="weather">
       <dl className="metrics">
         <div><dt>Temperatura</dt><dd>{formatNumber(weather.temperature_c, "°C")}</dd></div>
+        <div><dt>Màxima (24 h)</dt><dd>{formatNumber(weather.temperature_max_c, "°C")}</dd></div>
+        <div><dt>Mínima (24 h)</dt><dd>{formatNumber(weather.temperature_min_c, "°C")}</dd></div>
         <div><dt>Humitat</dt><dd>{formatNumber(weather.humidity_pct, "%", 0)}</dd></div>
         <div><dt>Pressió (nivell del mar)</dt><dd>{formatNumber(weather.pressure_hpa, "hPa", 0)}</dd></div>
         <div><dt>Canvi tèrmic</dt><dd>{formatSigned(weather.temperature_change_c, "°C")}</dd></div>
@@ -119,7 +121,7 @@ function greeting() {
   return hour < 6 ? "Bona nit" : hour < 14 ? "Bon dia" : hour < 21 ? "Bona tarda" : "Bona nit";
 }
 
-export default function Today({ session, catalog, streak, onEpisodes, onDiary, onSaved, entryToday, formKey, voiceAvailable, listening }: {
+export default function Today({ session, catalog, streak, onEpisodes, onDiary, onSaved, entryToday, formKey, voiceAvailable, listening, version }: {
   session: Session;
   catalog: CatalogItem[];
   streak: number | null;
@@ -130,8 +132,10 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
   formKey: number;
   voiceAvailable: boolean;
   listening: boolean;
+  /** Changes when an episode or a past day is saved, so the forecast is asked again. */
+  version: number;
 }) {
-  const { data, error, loading, reload } = useLoad(() => api<Forecast>("/predictions"), [entryToday?.updated_at]);
+  const { data, error, loading, reload } = useLoad(() => api<Forecast>("/predictions"), [entryToday?.updated_at, version]);
   const prediction = data?.current;
   // While the assistant listens, keep the daily options in view: they tell what can be said.
   // Runs again when the forecast arrives, because it pushes the options down.
@@ -175,10 +179,13 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
                 {prediction.target_window && (
                   <p className="forecast-window">Pròximes 24 h · fins {formatDateTime(prediction.target_window.end_at)}</p>
                 )}
+                {!prediction.target_window && !entryToday && prediction.data_sufficiency.level !== "insufficient" && (
+                  <p className="forecast-window" data-testid="prediction-needs-checkin">Fes el registre d'avui per fixar la previsió.</p>
+                )}
               </div>
             </div>
             <p className="forecast-window" style={{ margin: 0 }} data-testid="prediction-what-short">
-              Probabilitat que demà estiguis <strong>clarament pitjor que un dia habitual</strong>: un brot, un pseudobrot o una fatiga extrema.
+              Estimació (no validada) de la possibilitat que en les pròximes 24 h estiguis <strong>clarament pitjor que un dia habitual</strong>: un brot, un pseudobrot o una fatiga extrema.
             </p>
             <details className="forecast-what" data-testid="prediction-what">
               <summary>Què predim exactament?</summary>
@@ -187,8 +194,13 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
                 <li><strong>Pseudobrot:</strong> els símptomes de sempre empitjoren unes hores per calor, febre, infecció o estrès.</li>
                 <li><strong>Fatiga extrema o empitjorament general:</strong> més fatiga, dolor, rigidesa o dificultat per concentrar-te del que és habitual per a tu.</li>
               </ul>
-              <p style={{ margin: ".4rem 0 0" }}>La xifra no diu quin dels tres serà. El tipus només es mostra a sota quan es pot estimar. L’estimació aprèn de les finestres que confirmes a Diari i dels brots que marques.</p>
+              <p style={{ margin: ".4rem 0 0" }}>La xifra no diu quin dels tres serà. El tipus només es mostra a sota quan es pot estimar. L’estimació aprèn de les finestres que confirmes a Diari.</p>
             </details>
+            {data?.recent_crisis && (
+              <p className="banner" role="alert" data-testid="prediction-crisis" style={{ margin: ".75rem 0 0" }}>
+                <strong>Has marcat un possible brot.</strong> Aquesta xifra no el té en compte: contacta amb el teu equip mèdic.
+              </p>
+            )}
             {prediction.score == null || !level ? (
               <p className="forecast-empty" data-testid="prediction-empty"><strong>Sense estimació.</strong> Encara no hi ha prou registres; això no vol dir un risc del 0&nbsp;%. Continua amb el registre diari.</p>
             ) : (
@@ -198,7 +210,8 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
                   caption="probabilitat estimada" />
                 <div style={{ textAlign: "center" }}>
                   <span className="level-pill"><level.Icon size={18} aria-hidden="true" />Probabilitat {level.word}</span>
-                  <p style={{ margin: ".5rem 0 0", fontSize: ".9375rem" }}>{level.hint}</p>
+                  {/* Amb un possible brot recent no es mostra cap frase sobre el dia: mana l'avís. */}
+                  {!data?.recent_crisis && <p style={{ margin: ".5rem 0 0", fontSize: ".9375rem" }}>{level.hint}</p>}
                 </div>
                 {confidence && (
                   <p className="confidence" data-testid="prediction-confidence">

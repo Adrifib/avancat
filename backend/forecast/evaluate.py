@@ -18,7 +18,7 @@ from .generator import (
     N_DAYS, N_PROFILES, SEED, make_profile, simulate, simulate_cohort, split_profiles, training_matrix,
 )
 from .model import (
-    MODEL_VERSION, calibrated_logit, dot, fit_population, logit_offset, personal_fit, prior_weights, sigmoid,
+    MODEL_VERSION, dot, fit_population, logit_offset, personal_fit, prior_weights, served_logit, serving_prior, sigmoid,
 )
 
 NOTICE = ("Dades i avaluació sintètiques: no hi ha dades de pacients ni validació clínica. "
@@ -74,7 +74,8 @@ def _r(value):
 
 
 def _probabilities(weights, samples):
-    return [sigmoid(dot(weights, vector(s.features))) for s in samples]
+    """Probabilidades tal como se sirven con esos pesos."""
+    return [sigmoid(served_logit(weights, vector(s.features))) for s in samples]
 
 
 def adaptation_test(population, seed=SEED):
@@ -85,7 +86,7 @@ def adaptation_test(population, seed=SEED):
         train = [s for s in samples[:ADAPT_TRAIN_DAYS] if s.meta["sufficient"]]
         held = [s for s in samples[ADAPT_TRAIN_DAYS:] if s.meta["sufficient"]]
         labels = [s.label for s in held]
-        prior = prior_weights(sp.profile, population)
+        prior = serving_prior(sp.profile, population)
         curve = {}
         adapted = prior
         for n in CHECKPOINTS:
@@ -98,6 +99,8 @@ def adaptation_test(population, seed=SEED):
             "eval_windows": len(held),
             "observed_rate": _r(sum(labels) / len(labels)) if labels else None,
             "brier_population": _r(brier(_probabilities(prior, held), labels)),
+            # Referencia exigente: el poblacional sin encoger, para ver el coste de ``SHRINK_NO_LABELS``.
+            "brier_unshrunk": _r(brier(_probabilities(prior_weights(sp.profile, population), held), labels)),
             "brier_personal": _r(brier(_probabilities(adapted, held), labels)),
             "brier_by_labels": curve,
             "weight_shift": {
@@ -119,17 +122,17 @@ def run_evaluation(seed: int = SEED, n_profiles: int = N_PROFILES, n_days: int =
     cold_served, cold_labels = [], []  # estimación base servida sin datos suficientes (sin ventana)
     for sp, samples in test:
         offset = logit_offset(sp.profile)
-        shifted = prior_weights(sp.profile, weights)
+        start = serving_prior(sp.profile, weights)
         for sample in samples:
             windows += 1
             if not sample.meta["sufficient"]:
-                cold_served.append(sigmoid(calibrated_logit(shifted, vector(sample.features), 0)[0]))
+                cold_served.append(sigmoid(served_logit(start, vector(sample.features))))
                 cold_labels.append(sample.label)
                 continue
             x = vector(sample.features)
             probabilities.append(sigmoid(dot(weights, x) + offset))
             # Lo que ve una persona sin etiquetas propias: prior encogido y acotado.
-            served.append(sigmoid(calibrated_logit(shifted, x, 0)[0]))
+            served.append(sigmoid(served_logit(start, x)))
             labels.append(sample.label)
     return {
         "synthetic": True,
@@ -192,8 +195,8 @@ def format_report(result: dict) -> str:
     ]
     for item in result["adaptation"]:
         lines.append(
-            f"  {item['archetype']} ({item['profile']}): Brier poblacional {item['brier_population']} → "
-            f"personal {item['brier_personal']} amb {item['train_labels']} etiquetes; "
+            f"  {item['archetype']} ({item['profile']}): Brier poblacional servit {item['brier_population']} "
+            f"(sense encongir {item['brier_unshrunk']}) → personal {item['brier_personal']} amb {item['train_labels']} etiquetes; "
             f"corba {item['brier_by_labels']}"
         )
     return "\n".join(lines)

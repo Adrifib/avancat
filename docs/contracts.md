@@ -50,15 +50,17 @@ Errores: 413 (tamaño o duración), 422 (no es audio, ilegible o sin voz), 429 (
 
 | Método y ruta | Entrada | Salida |
 |---|---|---|
-| GET /predictions | vacío | `{current:Prediction,pending:Window[],outcomes:Outcome[],model:{label_count,version,revision}}` |
+| GET /predictions | vacío | `{current:Prediction,pending:Window[],outcomes:Outcome[],recent_crisis:boolean,model:{label_count,version,revision}}` |
 | GET /weather | vacío | Weather |
 | PUT /outcomes/{id} | `{worsening:true|false|null}` | Outcome |
 
-`Window = {id,start_at,end_at,episode_suggested}`. `Outcome = {id,start_at,end_at,worsening,updated_at}`. Los 24 h exactos empiezan en la primera emisión con suficientes entradas. Cada ventana es semiabierta [inicio, fin), no se solapa con ventanas posteriores y solo se entrena una vez por resultado explícito tras el cierre. Una respuesta null elimina el resultado de entrenamiento. Una edición contemporánea puede producir una revisión dentro de la ventana con las últimas entradas; el aprendizaje conserva las características de la primera emisión. Las confirmaciones de ventanas pasadas son editables. `episode_suggested` señala un episodio registrado que se solapa y cuya intensidad o impacto es al menos 2, sin sustituir confirmación.
+`Window = {id,start_at,end_at,episode_suggested}`. `Outcome = {id,start_at,end_at,worsening,updated_at}`. Los 24 h exactos empiezan en la primera emisión con suficientes entradas y registro del día (fecha local de la emisión); sin él, `current.score` se devuelve igual y `target_window` e `id` son null. Cada ventana es semiabierta [inicio, fin), no se solapa con ventanas posteriores y solo se entrena una vez por resultado explícito tras el cierre. Una respuesta null elimina el resultado de entrenamiento. Una edición contemporánea puede producir una revisión dentro de la ventana con las últimas entradas; el aprendizaje conserva las características de la primera emisión. Las confirmaciones de ventanas pasadas son editables. `episode_suggested` señala un episodio registrado que se solapa y cuya intensidad o impacto es al menos 2, sin sustituir confirmación.
+
+`recent_crisis` es true si la cuenta tiene un episodio con `reported_type:"relapse"` o con `crisis_signs` cuyo `start_at` cae en los 7 días anteriores a la consulta. No cambia `score` ni genera etiquetas; la interfaz muestra un aviso por encima de la cifra.
 
 `Prediction = {id,target_window:{id,start_at,end_at}|null,generated_at,score,model_version,model_source,data_sufficiency,factors,missing_inputs,disclaimer,weather}`. `score` entero 0–100 para emisiones nuevas, con null admitido al leer instantáneas antiguas. Suficiencia `{level:"insufficient"|"preliminary"|"personal",coverage,label_count}`. Factores `{id,label,contribution}`, contribución firmada en logit, hasta tres. Etiqueta visible «Estimació experimental — model simulat, no validat clínicament».
 
-`Weather = {source:"forecast"|"live"|"cache"|"synthetic"|"missing",provider,issued_at,valid_from,valid_to,temperature_c,humidity_pct,pressure_hpa,temperature_change_c,temperature_range_c}`. Variables nullable. Presión al nivel del mar. La solicitud externa se limita a coordenadas aproximadas. El guardado del diario no hace llamadas de red.
+`Weather = {source:"forecast"|"live"|"cache"|"synthetic"|"missing",provider,issued_at,valid_from,valid_to,temperature_c,temperature_max_c,temperature_min_c,humidity_pct,pressure_hpa,temperature_change_c,temperature_range_c}`. Variables nullable. `temperature_c` es la de la hora de emisión; `temperature_max_c` y `temperature_min_c`, la máxima y la mínima de las 24 h siguientes (null con menos de 12 horas de datos; las usa el predictor para calor y frío). Presión al nivel del mar. La solicitud externa se limita a coordenadas aproximadas. El guardado del diario no hace llamadas de red.
 
 ## Costes
 

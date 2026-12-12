@@ -79,7 +79,7 @@ function Private({ session, onSession }: { session: Session; onSession: (session
         {error && active !== "progress" && <ErrorState message={error} onRetry={loadBasics} />}
         {active === "avui" && (
           <Today session={session} catalog={catalog} streak={streak} entryToday={todayEntry}
-            onSaved={saveToday} formKey={voiceSaves} voiceAvailable={voiceAvailable} listening={voiceOpen}
+            onSaved={saveToday} formKey={voiceSaves} voiceAvailable={voiceAvailable} listening={voiceOpen} version={version}
             onEpisodes={(crisis = false) => setOverlay({ kind: "episodes", crisis })}
             onDiary={() => setTab("diari")} />
         )}

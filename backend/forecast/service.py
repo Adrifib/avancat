@@ -2,7 +2,7 @@
 
 Reglas:
 * Una ventana es [start_at, end_at) de 24 h exactas y empieza en la primera emisión con
-  datos suficientes posterior al cierre de la anterior: nunca se solapan.
+  datos suficientes y registro del día posterior al cierre de la anterior: nunca se solapan.
 * La ventana conserva el vector de características de su primera emisión. Emisiones
   posteriores dentro de la ventana generan revisiones (nuevas filas de predicción) si
   cambian datos, modelo o clima; si nada cambia se devuelve la última revisión.
@@ -12,8 +12,9 @@ Reglas:
   etiquetas, así que volver a un estado anterior reproduce su revisión.
 * Toda emisión devuelve ``score`` entero 0–100. Sin datos suficientes es una estimación base
   (``data_sufficiency.level = "insufficient"``) con ``target_window = None``: no abre ventana,
-  no se persiste y no puede recibir confirmaciones. El umbral de suficiencia sigue siendo el
-  único que abre ventanas entrenables.
+  no se persiste y no puede recibir confirmaciones. Con datos suficientes pero sin registro de
+  hoy tampoco se abre ventana (la instantánea no tendría los datos del día).
+* ``recent_crisis`` avisa de un posible brote marcado en los últimos 7 días. No cambia el score.
 * Las instantáneas guardadas no se reescriben; las anteriores pueden carecer de ``type_scope``.
 * Ningún módulo hace commit: la transacción pertenece a ``backend.core.db``.
 """
@@ -28,7 +29,7 @@ from fastapi import HTTPException
 
 from .episode_types import SCOPE_UNAVAILABLE, TYPE_MODEL_VERSION, diary_counts, episode_types, type_scope
 from .features import LABELS, build_features, number
-from .model import MIN_PERSONAL_LABELS, MODEL_VERSION, logit_offset, personal_fit, predict, prior_weights
+from .model import MIN_PERSONAL_LABELS, MODEL_VERSION, logit_offset, personal_fit, predict, serving_prior
 from .timeutil import iso, to_utc
 from .weather import normalize_weather, resolve_weather
 
@@ -37,6 +38,7 @@ WINDOW = timedelta(hours=24)
 PENDING_HORIZON = timedelta(days=14)
 FACTOR_LIMIT = 3
 FACTOR_MIN = 0.05
+CRISIS_HORIZON = timedelta(days=7)
 
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS forecast_windows (
@@ -165,7 +167,7 @@ def ensure_model(conn, user, as_of) -> dict:
             weights = None
     if weights is None:
         samples = [(json.loads(row[1]), bool(row[2])) for row in rows]
-        weights = personal_fit(samples, prior_weights(profile))
+        weights = personal_fit(samples, serving_prior(profile))
         conn.execute(
             "INSERT INTO forecast_models (user_id, version, revision, label_count, weights, updated_at) "
             "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET version = excluded.version, "
@@ -193,7 +195,7 @@ def _build_prediction(prediction_id, window, as_of, model, features, meta, weath
         level = "personal"
     else:
         level = "preliminary"
-    probability, contributions = predict(model["weights"], features, label_count)
+    probability, contributions = predict(model["weights"], features)
     score = max(0, min(100, int(round(probability * 100))))
     ranked = sorted(
         ((name, value) for name, value in contributions.items() if abs(value) >= FACTOR_MIN),
@@ -220,7 +222,7 @@ def _build_prediction(prediction_id, window, as_of, model, features, meta, weath
     }
 
 
-def _window_for(conn, user_id, as_of, features):
+def _window_for(conn, user_id, as_of, features, can_open):
     stamp = iso(as_of)
     row = conn.execute(
         "SELECT id, start_at, end_at FROM forecast_windows WHERE user_id = ? AND start_at <= ? AND end_at > ? "
@@ -232,6 +234,8 @@ def _window_for(conn, user_id, as_of, features):
     if conn.execute("SELECT 1 FROM forecast_windows WHERE user_id = ? AND start_at > ? LIMIT 1",
                     (user_id, stamp)).fetchone():
         return None  # emisión anterior a una ventana existente: no se crea un solapamiento
+    if not can_open:
+        return None  # sin registro de hoy
     end = iso(as_of + WINDOW)
     window_id = str(uuid.uuid4())
     conn.execute(
@@ -271,7 +275,7 @@ def issue(conn, user, as_of, weather=None) -> dict:
     if not meta["sufficient"]:
         # Estimación base: score numérico, sin ventana entrenable ni instantánea persistida.
         return _build_prediction(None, None, as_of, model, features, meta, weather, *extra)
-    window = _window_for(conn, user_id, as_of, features)
+    window = _window_for(conn, user_id, as_of, features, meta["today_entry"])
     if window is None:
         return _build_prediction(None, None, as_of, model, features, meta, weather, *extra)
     fingerprint = _digest([features, model["revision"], weather, meta["coverage"],
@@ -331,6 +335,25 @@ def save_outcome(conn, user, window_id, worsening, as_of) -> dict:
 
 # --- Estado completo ---------------------------------------------------------------------
 
+def _is_crisis(episode) -> bool:
+    """Brote marcado por la persona: tipus «relapse» o algún signo de crisis."""
+    return episode.get("reported_type") == "relapse" or bool(episode.get("crisis_signs"))
+
+
+def _recent_crisis(conn, user_id, as_of) -> bool:
+    """Hay un posible brote que empezó en los últimos ``CRISIS_HORIZON``."""
+    for episode in _read_episodes(conn, user_id):
+        if not isinstance(episode, dict) or not _is_crisis(episode):
+            continue
+        try:
+            start = to_utc(episode["start_at"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if as_of - CRISIS_HORIZON <= start <= as_of:
+            return True
+    return False
+
+
 def _qualifying_episodes(conn, user_id, as_of):
     episodes = []
     for episode in _read_episodes(conn, user_id):
@@ -340,8 +363,7 @@ def _qualifying_episodes(conn, user_id, as_of):
         impact = number(episode.get("impact")) or 0.0
         # Un brot marcat pel pacient (tipus «relapse» o signes de crisi) compta sempre, sigui quina sigui la
         # intensitat: suggereix «empitjorament» a les finestres que el cobreixen perquè el pacient ho confirmi.
-        crisis = episode.get("reported_type") == "relapse" or bool(episode.get("crisis_signs"))
-        if intensity < 2 and impact < 2 and not crisis:
+        if intensity < 2 and impact < 2 and not _is_crisis(episode):
             continue
         try:
             start = to_utc(episode["start_at"])
@@ -388,6 +410,7 @@ def forecast_state(conn, user, as_of, weather=None) -> dict:
         "current": current,
         "pending": pending,
         "outcomes": outcomes,
+        "recent_crisis": _recent_crisis(conn, user_id, instant),
         "model": {"label_count": model["label_count"], "version": model["version"], "revision": model["revision"]},
     }
 
