@@ -6,7 +6,7 @@ que es basen en el seu propi diari i episodis. És determinista (mateixa llavor)
 
 S'activa en arrencar el servidor si ``DEMA_SEED_POPULATION`` no és ``0``. Cap dada és real: els noms d'usuari
 són inventats, no hi ha noms, DNI ni correus. Accés per provar-ho: pacients amb l'identificador ``DEMO-PAC01`` …
-``DEMO-PAC30`` i professionals pel nom d'usuari a /pro/, tots amb la contrasenya ``DEMO_PASSWORD``.
+``DEMO-PAC30`` (EM), ``DEMO-MAL01`` … ``DEMO-MAL07`` (una per cada altra malaltia) i professionals pel nom d'usuari a /pro/, tots amb la contrasenya ``DEMO_PASSWORD``.
 """
 import json
 import os
@@ -57,6 +57,15 @@ PROFESSIONALS = [
     ("fisio_costa", "fisioteràpia", "Centre de rehabilitació fictici"),
     ("psico_vila", "psicologia", "Servei de psicologia clínica fictici"),
 ]
+
+# Un únic pacient fictici per cada malaltia afegida, amb poques dades i sense brots.
+# (codi, username neutre: el perfil públic no ha de revelar la malaltia, professional que el segueix)
+DISEASE_PATIENTS = [
+    ("alzheimer", "teo_brisa", "neuro_vidal"), ("parkinson", "ines_roure", "neuro_soler"),
+    ("als", "hugo_riu", "neuro_puig"), ("huntington", "vera_pi", "neuro_ferrer"),
+    ("duchenne", "nil_far", "neuro_camps"), ("mg", "olga_cel", "neuro_vidal"), ("sma", "iu_bosc", "neuro_soler"),
+]
+COMMON_ITEMS = ("fatigue", "pain", "sleep_quality", "stress", "mood")
 
 SIGNS_BY_DIAGNOSIS = {
     "rrms": [["vision_loss"], ["numbness", "limb_weakness"], ["double_vision", "balance"], ["numbness"],
@@ -438,6 +447,42 @@ class Builder:
         self.post("professionals", "psico_vila", base + timedelta(days=22, hours=17),
                   "Si l’ansietat o l’ànim baix us acompanyen, també és part del seguiment. Podeu demanar-ne cita al vostre equip.")
 
+    # --- altres malalties ----------------------------------------------------------------------------------
+    def disease_patients(self, missing):
+        """Funciona amb una base buida o ja poblada, i amb el catàleg per malaltia o sense."""
+        from backend.community import store
+        from backend.core.models import DailyInput, Profile
+        from backend.core.store import write_day
+        from backend.forecast import synthetic_weather
+
+        try:
+            from backend.core.catalog import catalog_for
+        except ImportError:
+            catalog_for = None
+        for alias, (disease, username, professional) in missing:
+            doctor = [name for name, *_ in PROFESSIONALS].index(professional)
+            row = self.conn.execute("SELECT id FROM users WHERE alias = ?", (f"DEMO-DOC{doctor + 1:02d}",)).fetchone()
+            taken = self.conn.execute("SELECT 1 FROM public_profiles WHERE lower(username) = ?", (username,)).fetchone()
+            if not row or taken:
+                continue
+            self.ids[professional] = row["id"]
+            profile = Profile(
+                complete=True, timezone=TZ, favorites=[], baseline={"fatigue": 1}, triggers=[], prior_signs=[],
+                location={"mode": "city", "city": "Barcelona"},
+            ).as_record()
+            user_id = self.account(alias, username, {**profile, "disease": disease}, True, "patient", None)
+            known = {entry["id"] for entry in catalog_for(disease)} if catalog_for else set()
+            items = [item for item in COMMON_ITEMS if item in known] or COMMON_ITEMS
+            for offset in (3, 2, 1):
+                day = self.today - timedelta(days=offset)
+                noon = self.at(day, 21).astimezone(UTC)
+                write_day(self.conn, user_id, day, TZ, DailyInput(values={item: 1 for item in items}, usual=True, worsening=False),
+                          synthetic_weather(noon, profile_key=user_id), noon)
+            relation = self.relation(username, professional, 10)
+            start = self.now - timedelta(days=5)
+            self.message(relation, professional, start, "Hola! Ja et tinc associat a la web. Per aquí em pots escriure dubtes no urgents.")
+            self.message(relation, username, start + timedelta(hours=3), "Gràcies! Aniré omplint el diari.")
+
     # --- informes llegits ---------------------------------------------------------------------------------
     def reports(self):
         from backend.reports import store as reports
@@ -453,8 +498,19 @@ class Builder:
 
 
 def seed(conn):
-    """Idempotent: si la població ja existeix no fa res."""
-    if not enabled() or conn.execute("SELECT 1 FROM users WHERE alias = ?", (FIRST_ALIAS,)).fetchone():
+    """Idempotent: només crea el que falta (la població d’EM i els pacients de les altres malalties)."""
+    if not enabled():
+        return False
+    created = _seed_ms(conn)
+    missing = [(f"DEMO-MAL{index:02d}", entry) for index, entry in enumerate(DISEASE_PATIENTS, 1)
+               if not conn.execute("SELECT 1 FROM users WHERE alias = ?", (f"DEMO-MAL{index:02d}",)).fetchone()]
+    if missing:
+        Builder(conn).disease_patients(missing)
+    return created or bool(missing)
+
+
+def _seed_ms(conn):
+    if conn.execute("SELECT 1 FROM users WHERE alias = ?", (FIRST_ALIAS,)).fetchone():
         return False
     from backend.community import seed as community_seed
 

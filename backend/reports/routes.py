@@ -20,7 +20,10 @@ HealthUser = Annotated[dict, Depends(require_health)]
 
 def _pdf(report):
     data = report["data"]
-    name = f"informe-{'setmanal' if report['kind'] == 'weekly' else 'brot'}-{data['period']['end']}.pdf"
+    kind = "setmanal"
+    if report["kind"] == "crisis":
+        kind = "brot" if data.get("disease", "ms") == "ms" else "episodi"
+    name = f"informe-{kind}-{data['period']['end']}.pdf"
     return Response(render(report), media_type="application/pdf",
                     headers={"Content-Disposition": f'inline; filename="{name}"'})
 

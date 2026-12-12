@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from backend import assistant, community, core, costs, forecast, games, reports
+from backend import assistant, community, core, costs, forecast, games, reminders, reports
 from backend.assistant import transcribe
 from backend.forecast.model import population_weights
 
@@ -77,6 +77,7 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
             assistant.schema(conn)
             community.schema(conn)
             reports.schema(conn)
+            reminders.schema(conn)
             conn.commit()
             if seed_population:
                 from backend import population
@@ -90,7 +91,8 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
         if seed_population:
             # Ajusta els pesos poblacionals (uns segons) en segon pla: la primera previsió no els espera.
             threading.Thread(target=population_weights, daemon=True).start()
-        yield
+        with reminders.running(path):
+            yield
 
     app = FastAPI(title="Demà, millor", version="1", lifespan=lifespan, docs_url=None,
                   redoc_url=None, openapi_url="/api/openapi.json")
@@ -127,6 +129,7 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
             response = JSONResponse({"detail": "Origen de la petició no permès."}, status_code=403)
         else:
             response = await call_next(request)
+            await reminders.release_replaced_session(request, response)
         if is_api and not request.url.path.startswith("/api/v1/community/avatars/"):
             response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
@@ -142,6 +145,7 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
     app.include_router(community.router, prefix="/api/v1")
     app.include_router(community.pro_router, prefix="/api/v1")
     app.include_router(reports.router, prefix="/api/v1")
+    app.include_router(reminders.router, prefix="/api/v1")
 
     static_dir = Path(os.environ.get("DEMA_FRONTEND_PATH", ROOT / "frontend/dist"))
     if static_dir.is_dir():

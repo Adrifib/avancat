@@ -12,6 +12,18 @@ export const GROUPS: Group[] = [
   { id: "environment", label: "Factors ambientals", className: "cat-environment", items: ["infection", "thermal_exposure", "medication_change"] },
 ];
 
+const GROUPED = new Set(GROUPS.flatMap((group) => group.items));
+
+/** Grups per al catàleg de la malaltia: els ítems que no tenen grup propi van a «Símptomes de la teva malaltia». */
+export function groupsFor(catalog: CatalogItem[]): Group[] {
+  const extra = catalog.filter((item) => !GROUPED.has(item.id));
+  const symptoms = extra.filter((item) => item.category !== "context").map((item) => item.id);
+  const context = extra.filter((item) => item.category === "context").map((item) => item.id);
+  const groups = GROUPS.map((group) => group.id === "environment" ? { ...group, items: [...group.items, ...context] } : group);
+  if (symptoms.length) groups.splice(3, 0, { id: "disease", label: "Símptomes de la teva malaltia", className: "cat-neuro", items: symptoms });
+  return groups;
+}
+
 export const EMOJI: Record<string, string> = {
   fatigue: "🔋",
   pain: "⚡",

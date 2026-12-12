@@ -1,10 +1,11 @@
 import { useEffect, useId, useState } from "react";
 
 /**
- * Semicircular, dynamic SVG gauge for the estimated probability (0–100).
+ * Semicircular, dynamic SVG gauge for a 0–100 value: a probability in EM («%») or a
+ * trend index elsewhere («/100», never a percentage).
  * Calm blue gradient (no traffic-light colours); the number and the words carry the meaning.
  */
-export default function Gauge({ value, label, caption }: { value: number; label: string; caption: string }) {
+export default function Gauge({ value, label, caption, unit = "%" }: { value: number; label: string; caption: string; unit?: "%" | "/100" }) {
   const id = useId().replace(/:/g, "");
   const clamped = Math.max(0, Math.min(100, value));
   const [shown, setShown] = useState(0);
@@ -29,7 +30,7 @@ export default function Gauge({ value, label, caption }: { value: number; label:
           pathLength={100} strokeDasharray="100 100" strokeDashoffset={100 - Math.max(shown, 0.5)} />
       </svg>
       <div className="gauge-center" aria-hidden="true">
-        <span className="gauge-number">{clamped}<small>%</small></span>
+        <span className="gauge-number" data-testid="prediction-gauge-value">{clamped}<small>{unit}</small></span>
         <span className="gauge-caption">{caption}</span>
       </div>
       <div className="gauge-scale" aria-hidden="true"><span>0</span><span>100</span></div>

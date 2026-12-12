@@ -1,7 +1,7 @@
 import { BellRing, FileText, Mail, MessageCircle, Phone, Pill, Search, Send, ShieldAlert, ShieldCheck, UserPlus, Users } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { api, errorMessage, write } from "../api";
+import { ApiError, api, errorMessage, write } from "../api";
 import { formatDate, formatDateTime } from "../format";
 import { Button, Empty, ErrorState, Loading } from "../ui";
 import { useLoad } from "../ui/useLoad";
@@ -25,6 +25,15 @@ function shortRange(start: string, end: string) {
   return `${day(start)} – ${day(end)}`;
 }
 
+/** Cada quant es torna a llegir la relació oberta: una revocació o un permís retirat no poden quedar en pantalla. */
+const REFRESH_MS = 15_000;
+
+/** «Brot» només en EM: el servidor titula «Informe de brot» només en esclerosi múltiple. */
+const reportKind = (report: ProReport) =>
+  report.kind === "weekly" ? "Setmanal" : /\bbrot\b/i.test(report.title) ? "Brot" : "Episodi";
+
+const plain = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+
 const PREFERRED = { chat: "Xat", phone: "Telèfon", email: "Correu" };
 const PERMISSIONS = { daily: "Diari", episodes: "Episodis", predictions: "Predicció", costs: "Costos", reports: "Informes" };
 
@@ -34,6 +43,7 @@ function Who({ relation }: { relation: RelationDetail }) {
       <Avatar username={relation.counterpart.username} avatar={relation.counterpart.avatar} size={36} />
       <strong>{relation.counterpart.username}</strong>
       {relation.counterpart.fictitious && <span className="pro-fictitious">fictici</span>}
+      {relation.disease_label && <span className="note">{relation.disease_label}</span>}
     </span>
   );
 }
@@ -70,7 +80,7 @@ function Invite({ onDone }: { onDone: () => void }) {
   );
 }
 
-function Chat({ relation }: { relation: RelationDetail }) {
+function Chat({ relation, onLost }: { relation: RelationDetail; onLost: () => void }) {
   const [messages, setMessages] = useState<Message[] | null>(null);
   const [body, setBody] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -82,9 +92,14 @@ function Chat({ relation }: { relation: RelationDetail }) {
       setMessages(await api<Message[]>(`/care/relations/${relation.id}/messages`));
       setError(null);
     } catch (failure) {
+      // Sense accés (relació revocada o inexistent): es torna a llegir la relació en lloc de deixar el xat antic.
+      if (failure instanceof ApiError && [403, 404, 409].includes(failure.status)) {
+        setMessages(null);
+        onLost();
+      }
       setError(errorMessage(failure));
     }
-  }, [relation.id]);
+  }, [relation.id, onLost]);
 
   useEffect(() => {
     void refresh();
@@ -222,7 +237,7 @@ function Reports({ relation, onChange }: { relation: RelationDetail; onChange: (
         <p className="reports-sharing" data-testid="pro-reports-locked"><ShieldAlert size={18} aria-hidden="true" />{NOT_SHARED[relation.reports.reason ?? "reports_not_shared"]}</p>
       ) : (
         <>
-          <p className="reports-sharing on"><ShieldCheck size={18} aria-hidden="true" />El pacient comparteix els seus informes setmanals i de brot amb tu.</p>
+          <p className="reports-sharing on"><ShieldCheck size={18} aria-hidden="true" />El pacient comparteix els seus informes setmanals i d’episodi amb tu.</p>
           {loading && !data && <Loading />}
           {error && <ErrorState message={error} onRetry={reload} />}
           {data && data.reports.length === 0 && <Empty>Encara no hi ha informes.</Empty>}
@@ -235,7 +250,7 @@ function Reports({ relation, onChange }: { relation: RelationDetail; onChange: (
                     <FileText size={22} aria-hidden="true" />
                     <span className="report-body">
                       <span className="report-title">
-                        <span className={`report-kind report-kind-${report.kind}`}>{report.kind === "weekly" ? "Setmanal" : "Brot"}</span>
+                        <span className={`report-kind report-kind-${report.kind}`}>{reportKind(report)}</span>
                         <span title={`${formatDate(report.period_start)} – ${formatDate(report.period_end)}`}>{shortRange(report.period_start, report.period_end)}</span>
                       </span>
                       {report.highlight && <span className="note">{report.highlight}</span>}
@@ -257,6 +272,20 @@ function Reports({ relation, onChange }: { relation: RelationDetail; onChange: (
 function Detail({ id, onChange }: { id: string; onChange: () => void }) {
   const { data: relation, error, loading, reload } = useLoad(() => api<RelationDetail>(`/pro/patients/${id}`), [id]);
   const [confirm, setConfirm] = useState(false);
+  // La relació pot canviar des de l'app del pacient (revocació, permisos): es refresca periòdicament i en tornar a la pestanya.
+  const signature = relation ? JSON.stringify([relation.status, relation.permissions, relation.reports.shared, relation.disease ?? null]) : null;
+  const seen = useRef<string | null>(null);
+  useEffect(() => {
+    const again = () => { if (document.visibilityState === "visible") void reload(); };
+    const timer = window.setInterval(again, REFRESH_MS);
+    document.addEventListener("visibilitychange", again);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", again); };
+  }, [reload]);
+  useEffect(() => {
+    if (signature && seen.current && seen.current !== signature) onChange();
+    seen.current = signature;
+  }, [signature, onChange]);
+  const lost = useCallback(() => { void reload(); }, [reload]);
   const [failure, setFailure] = useState<string | null>(null);
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => { title.current?.focus(); }, [id]);
@@ -298,7 +327,7 @@ function Detail({ id, onChange }: { id: string; onChange: () => void }) {
       )}
       {relation.status === "active" && (
         <div className="pro-detail-grid">
-          <Chat relation={relation} />
+          <Chat key={relation.id} relation={relation} onLost={lost} />
           <div className="stack">
             <section className="card stack" aria-labelledby="contact-title" data-testid="pro-contact">
               <h3 id="contact-title">Contacte del pacient</h3>
@@ -426,6 +455,14 @@ export default function Patients({ me, onMe }: { me: ProMe; onMe: (me: ProMe) =>
   );
   const [selected, setSelected] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const refreshList = useCallback(() => { void reload(); }, [reload]);
+  useEffect(() => {
+    if (!verified) return;
+    const again = () => { if (document.visibilityState === "visible") void reload(); };
+    const timer = window.setInterval(again, REFRESH_MS * 2);
+    document.addEventListener("visibilitychange", again);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", again); };
+  }, [verified, reload]);
 
   if (!verified) {
     return (
@@ -436,7 +473,7 @@ export default function Patients({ me, onMe }: { me: ProMe; onMe: (me: ProMe) =>
     );
   }
 
-  const visible = (data ?? []).filter((item) => item.counterpart.username.toLowerCase().includes(query.trim().toLowerCase()));
+  const visible = (data ?? []).filter((item) => plain(`${item.counterpart.username} ${item.disease_label ?? ""}`).includes(plain(query.trim())));
   const groups: [string, RelationDetail[]][] = [
     ["Actius", visible.filter((item) => item.status === "active")],
     ["Pendents", visible.filter((item) => item.status === "pending")],
@@ -453,7 +490,7 @@ export default function Patients({ me, onMe }: { me: ProMe; onMe: (me: ProMe) =>
         {data && data.length > 4 && (
           <label className="pro-search">
             <Search size={18} aria-hidden="true" />
-            <input type="search" value={query} placeholder="Cerca un pacient" aria-label="Cerca un pacient"
+            <input type="search" value={query} placeholder="Cerca per nom o malaltia" aria-label="Cerca per nom o malaltia"
               onChange={(event) => setQuery(event.target.value)} data-testid="pro-search" />
           </label>
         )}
@@ -482,7 +519,7 @@ export default function Patients({ me, onMe }: { me: ProMe; onMe: (me: ProMe) =>
         <MyContact me={me} onMe={onMe} />
       </aside>
       <section className="pro-detail" aria-label="Fitxa del pacient">
-        {selected ? <Detail key={selected} id={selected} onChange={() => void reload()} />
+        {selected ? <Detail key={selected} id={selected} onChange={refreshList} />
           : <Overview items={data ?? []} onOpen={setSelected} />}
       </section>
     </div>

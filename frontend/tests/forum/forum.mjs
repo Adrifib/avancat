@@ -81,6 +81,7 @@ async function run(browser, origin) {
     assert.equal(result.request().postDataJSON().username, username);
     await page.getByText("Dades de salut", { exact: true }).click();
     await button("Continua").click();
+    await page.getByTestId("disease-ms").click();
     await button("Salta les preguntes").click();
     await page.getByTestId("nav-comunitat").click();
     await forum.getByRole("heading", { name: "Canals", exact: true }).waitFor();

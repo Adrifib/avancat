@@ -165,6 +165,7 @@ function ChannelView({ channel, onBack, onCountChange }: {
   const [notice, setNotice] = useState("");
   const title = useRef<HTMLHeadingElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
+  const canPost = channel.can_post !== false;
   const stream = useRef<HTMLOListElement>(null);
   const stickToBottom = useRef(true);
   const count = [...body].length;
@@ -196,7 +197,7 @@ function ChannelView({ channel, onBack, onCountChange }: {
 
   function publish(event: FormEvent) {
     event.preventDefault();
-    if (!channel.can_post || !body.trim() || count > 2000) return;
+    if (!canPost || !body.trim() || count > 2000) return;
     void run("publish", async () => {
       const post = await write<Post>(path, { body, reply_to: reply?.id ?? null }, "POST");
       stickToBottom.current = true;
@@ -309,7 +310,7 @@ function ChannelView({ channel, onBack, onCountChange }: {
                       )}
                     </div>
                     <div className="forum-msg-actions">
-                      {channel.can_post && (
+                      {canPost && (
                         <button type="button" className="forum-icon-btn" disabled={busy} aria-label="Respon" title="Respon"
                           onClick={() => { setReply(post); composer.current?.focus(); }}><Reply size={16} aria-hidden="true" /></button>
                       )}
@@ -325,10 +326,12 @@ function ChannelView({ channel, onBack, onCountChange }: {
           })}
         </ol>
       )}
-      {channel.professional_only && !channel.can_post && (
-        <p className="forum-locked"><LockKeyhole size={18} aria-hidden="true" />Només hi poden publicar professionals verificats.</p>
+      {!canPost && (
+        <p className="forum-locked"><LockKeyhole size={18} aria-hidden="true" />
+          {channel.professional_only ? "Només hi poden publicar professionals verificats." : "Pots llegir aquest canal, però no publicar-hi ni respondre."}
+        </p>
       )}
-      {channel.can_post && (
+      {canPost && (
         <form className="forum-composer" onSubmit={publish} aria-busy={action === "publish"}>
           {reply && (
             <div className="forum-replying">
@@ -337,7 +340,7 @@ function ChannelView({ channel, onBack, onCountChange }: {
             </div>
           )}
           <Field label={reply ? "Escriu una resposta" : "Escriu una publicació"} htmlFor="forum-body"
-            hint="Evita incloure dades de salut o d’identificació. Màxim 2.000 caràcters.">
+            hint={`En publicar, es veurà que escrius a #${channel.name}, i el canal pot revelar informació sobre la teva salut. Evita incloure dades d’identificació. Màxim 2.000 caràcters.`}>
             <div className="forum-composer-row">
               <textarea id="forum-body" ref={composer} rows={2} value={body} readOnly={action === "publish"}
                 placeholder={`Escriu a #${channel.name}`}

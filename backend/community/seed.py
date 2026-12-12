@@ -46,10 +46,11 @@ def seed(conn):
         return
     ids = {}
     for alias, name, username, role, verification in ACCOUNTS:
+        profile = {**PROFILE, "disease": "ms"} if username == "marina_demo" else PROFILE
         conn.execute("""
             INSERT INTO users (id, alias, name, demo, password_hash, password_salt, profile, consents)
             VALUES (?, ?, ?, 1, NULL, NULL, ?, ?) ON CONFLICT (alias) DO NOTHING
-        """, (str(uuid4()), alias, name, json.dumps(PROFILE), json.dumps(CONSENTS)))
+        """, (str(uuid4()), alias, name, json.dumps(profile), json.dumps(CONSENTS)))
         user_id = conn.execute("SELECT id FROM users WHERE alias = ?", (alias,)).fetchone()[0]
         ids[username] = user_id
         if store.username_of(conn, user_id) is None:

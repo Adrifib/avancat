@@ -4,6 +4,7 @@ import { ApiError, api, errorMessage, write } from "../../api";
 import type { CatalogItem, Consent, Journal, Session } from "../../types";
 import CommunityProfile from "./CommunityProfile";
 import { approximateLocation } from "../../location";
+import { diseaseLabel, diseaseOf, useDiseases } from "../../diseases";
 import "./Profile.css";
 
 const cities = ["Barcelona", "Girona", "Lleida", "Tarragona"];
@@ -18,6 +19,8 @@ export default function Profile({ session, onSessionChange }: {
   onSessionChange: (session: Session | null) => void;
 }) {
   const { user, profile, consents } = session;
+  const diseases = useDiseases();
+  const disease = diseaseOf(profile);
   const signOut = useCallback(() => onSessionChange(null), [onSessionChange]);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<{ message: string; retry: () => void } | null>(null);
@@ -111,6 +114,8 @@ export default function Profile({ session, onSessionChange }: {
           <dt>Nom</dt><dd>{user.name}</dd>
           <dt>Àlies</dt><dd>{user.alias}</dd>
           <dt>Tipus de compte</dt><dd>{user.demo ? "Demostració" : "Personal"}</dd>
+          {disease && (<><dt>Malaltia</dt>
+            <dd data-testid="profile-disease">{diseaseLabel(disease, diseases)} <small>· triada a l’inici, no es pot canviar</small></dd></>)}
         </dl>
       </section>
 

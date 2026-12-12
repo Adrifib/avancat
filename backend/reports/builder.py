@@ -6,14 +6,44 @@ Tot són dades declarades pel pacient. L'informe no fa cap diagnòstic.
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from backend.core.catalog import CATALOG, CRISIS_SIGNS
+from backend.core import catalog
 
-LABELS = {item["id"]: item["label"] for item in CATALOG}
-SCALES = {item["id"]: item["options"] for item in CATALOG}
-SYMPTOMS = [item["id"] for item in CATALOG if item["category"] == "symptom"]
-WELLBEING = [item["id"] for item in CATALOG if item["category"] == "wellbeing"]
-SIGN_LABELS = dict(CRISIS_SIGNS)
-TYPE_LABELS = {"relapse": "Brot", "pseudo": "Pseudobrot", "fatigue": "Fatiga extrema", "other": "Altres"}
+
+# Marca dels informes d'una persona que encara no ha triat malaltia. Una instantània sense el camp ``disease`` és
+# d'abans de l'ampliació i continua sent d'EM: per això cal un valor propi i no n'hi ha prou amb ometre'l.
+UNDECLARED = "undeclared"
+
+
+def profile_disease(profile):
+    """Malaltia amb què es redacta l'informe. Sense enquesta no se n'afirma cap."""
+    if not profile.get("complete") and not profile.get("disease"):
+        return UNDECLARED
+    return catalog.disease_of(profile)
+
+
+def disease_label(disease):
+    if disease == UNDECLARED:
+        return "Malaltia encara no indicada"
+    return "Esclerosi múltiple" if disease == "ms" else catalog.DISEASES[disease]
+
+
+def items_for(disease):
+    # Abans de triar, el diari admet el catàleg per defecte: se'n fan servir només els noms dels símptomes.
+    return catalog.CATALOG if disease == UNDECLARED else catalog.catalog_for(disease)
+
+
+def _domains(disease):
+    if disease in ("ms", UNDECLARED):
+        items, signs = catalog.CATALOG, catalog.CRISIS_SIGNS
+    else:
+        items, signs = catalog.catalog_for(disease), catalog.signs_for(disease)
+    labels = {item["id"]: item["label"] for item in items}
+    rows = [item["id"] for item in items if item["category"] in {"symptom", "wellbeing"}]
+    return rows, labels, dict(signs)
+
+
+TYPE_LABELS = {"relapse": "Brot", "pseudo": "Pseudobrot", "fatigue": "Fluctuació de fatiga", "other": "Altres"}
+NON_MS_TYPES = {"fatigue": "Fluctuació de cansament", "other": "Altres"}
 SOURCE_LABELS = {"suspected": "sospita del pacient", "self_reported": "declarat pel pacient",
                  "clinician_reported": "indicat per l’equip sanitari"}
 CRISIS_FOCUS = ["fatigue", "vision", "sensory", "weakness", "mobility", "pain", "concentration", "urinary"]
@@ -43,23 +73,62 @@ def _trend(current, previous, inverse=False):
     return "empitjora" if worse else "millora"
 
 
-def _episode_view(episode, zone):
+def _episode_view(episode, zone, labels, signs, disease):
     start = datetime.fromisoformat(episode["start_at"]).astimezone(zone)
     end = datetime.fromisoformat(episode["end_at"]).astimezone(zone) if episode.get("end_at") else None
+    reported = episode.get("reported_type")
+    types = TYPE_LABELS if disease == "ms" else NON_MS_TYPES
+    selected = [signs[sign] for sign in episode.get("crisis_signs") or [] if sign in signs]
     return {
         "id": episode["id"],
         "start": start.strftime("%Y-%m-%d %H:%M"),
         "end": end.strftime("%Y-%m-%d %H:%M") if end else None,
-        "type": TYPE_LABELS.get(episode.get("reported_type")) if episode.get("reported_type") else None,
+        "type": types.get(reported),
         "type_source": SOURCE_LABELS.get(episode.get("type_source")) if episode.get("type_source") else None,
-        "signs": [SIGN_LABELS[sign] for sign in episode.get("crisis_signs") or [] if sign in SIGN_LABELS],
-        "symptoms": [LABELS.get(symptom, symptom) for symptom in episode.get("symptoms") or []],
+        "signs": selected,
+        "symptoms": [labels[symptom] for symptom in episode.get("symptoms") or [] if symptom in labels],
         "intensity": episode.get("intensity"),
         "impact": episode.get("impact"),
         "infection": episode.get("infection"),
-        "notes": (episode.get("notes") or "").strip(),
-        "crisis": is_crisis(episode),
+        "crisis": (disease in ("ms", UNDECLARED) and reported == "relapse") or bool(selected),
     }
+
+
+def snapshot_view(data):
+    """Adapta instantànies antigues al catàleg actual sense modificar el registre desat."""
+    disease = catalog.disease_of(data)
+    if disease in ("ms", UNDECLARED):
+        return data
+    row_ids, labels, signs = _domains(disease)
+    sign_labels = {**signs, **{label: label for label in signs.values()}}
+    types = {**NON_MS_TYPES, **{label: label for label in NON_MS_TYPES.values()}}
+    for label in ("Fatiga extrema", TYPE_LABELS["fatigue"]):
+        types[label] = NON_MS_TYPES["fatigue"]
+
+    def episode_view(entry):
+        selected = [sign_labels[value] for value in entry["signs"] if value in sign_labels]
+        return {**entry, "signs": selected, "type": types.get(entry["type"])}
+
+    # Les frases calculades en versions prèvies poden incloure signes o tipus d'EM.
+    excluded = {"brot", "esclerosi múltiple", "uhthoff"}
+    excluded.update(label.casefold() for key, label in catalog.CRISIS_SIGNS if key not in signs)
+    excluded.update(item["label"].casefold() for item in catalog.CATALOG if item["id"] not in labels)
+
+    def compatible(line):
+        text = line.casefold()
+        return not any(term in text for term in excluded)
+
+    view = {**data, "disease_label": catalog.DISEASES[disease],
+            "rows": [{**row, "label": labels[row["id"]]} for row in data["rows"] if row["id"] in row_ids]}
+    if data["kind"] == "weekly":
+        view["title"] = "Informe setmanal de continuïtat"
+        view["episodes"] = [episode_view(entry) for entry in data["episodes"]]
+        view["summary"] = [line for line in data["summary"] if compatible(line)]
+    else:
+        view["title"] = "Informe d’episodi"
+        view["episode"] = episode_view(data["episode"])
+        view["considerations"] = [line for line in data["considerations"] if compatible(line)]
+    return view
 
 
 def _by_date(days):
@@ -71,8 +140,9 @@ def _row(item, dates, days):
     return values
 
 
-def weekly(username, week_start, days, episodes, zone_name):
+def weekly(username, week_start, days, episodes, zone_name, disease="ms"):
     """Informe de continuïtat de la setmana dilluns–diumenge que comença a ``week_start``."""
+    row_ids, labels, signs = _domains(disease)
     zone = ZoneInfo(zone_name)
     dates = [week_start + timedelta(days=offset) for offset in range(7)]
     previous = [week_start - timedelta(days=offset) for offset in range(7, 0, -1)]
@@ -81,7 +151,7 @@ def weekly(username, week_start, days, episodes, zone_name):
 
     rows = []
     changes = []
-    for item in SYMPTOMS + WELLBEING:
+    for item in row_ids:
         values = _row(item, dates, by_date)
         before = _row(item, previous, by_date)
         mean, prev = _mean(values), _mean(before)
@@ -89,13 +159,13 @@ def weekly(username, week_start, days, episodes, zone_name):
             continue
         inverse = item in ("sleep_quality", "activity", "mood")
         trend = _trend(mean, prev, inverse)
-        rows.append({"id": item, "label": LABELS[item], "values": values, "mean": mean, "previous_mean": prev,
+        rows.append({"id": item, "label": labels[item], "values": values, "mean": mean, "previous_mean": prev,
                      "trend": trend, "max": max((v for v in values if v is not None), default=None)})
         if trend == "empitjora":
-            changes.append(LABELS[item])
+            changes.append(labels[item])
 
     week_episodes = [
-        _episode_view(episode, zone) for episode in episodes
+        _episode_view(episode, zone, labels, signs, disease) for episode in episodes
         if week_start <= _local_date(episode["start_at"], zone) <= dates[-1]
     ]
     week_episodes.sort(key=lambda item: item["start"])
@@ -115,9 +185,9 @@ def weekly(username, week_start, days, episodes, zone_name):
     summary.append("Empitjoren respecte a la setmana anterior: " + ", ".join(changes) + "." if changes
                    else "Cap símptoma empitjora de manera clara respecte a la setmana anterior.")
     if crises:
-        summary.append(f"Brots declarats: {len(crises)} (vegeu l’informe del brot corresponent).")
+        summary.append(f"Episodis amb signes destacats: {len(crises)} (vegeu l’informe corresponent).")
     elif week_episodes:
-        summary.append(f"Episodis d’empitjorament registrats: {len(week_episodes)}; cap marcat com a brot.")
+        summary.append(f"Episodis d’empitjorament registrats: {len(week_episodes)}; cap amb signes destacats.")
     else:
         summary.append("Sense episodis d’empitjorament registrats.")
     if context:
@@ -127,6 +197,8 @@ def weekly(username, week_start, days, episodes, zone_name):
         "kind": "weekly",
         "title": "Informe setmanal de continuïtat",
         "username": username,
+        "disease": disease,
+        "disease_label": disease_label(disease),
         "period": {"start": dates[0].isoformat(), "end": dates[-1].isoformat()},
         "dates": [day.isoformat() for day in dates],
         "registered_days": registered,
@@ -137,10 +209,11 @@ def weekly(username, week_start, days, episodes, zone_name):
     }
 
 
-def crisis(username, episode, days, zone_name):
+def crisis(username, episode, days, zone_name, disease="ms"):
     """Informe d'una crisi: l'episode marcat com a brot i l'evolució dels 14 dies anteriors."""
+    row_ids, labels, signs = _domains(disease)
     zone = ZoneInfo(zone_name)
-    view = _episode_view(episode, zone)
+    view = _episode_view(episode, zone, labels, signs, disease)
     start_day = _local_date(episode["start_at"], zone)
     # 10 dies abans de l'inici i els 4 primers dies de la crisi.
     window = [start_day + timedelta(days=offset) for offset in range(-10, 4)]
@@ -148,29 +221,35 @@ def crisis(username, episode, days, zone_name):
     baseline_dates = [start_day - timedelta(days=offset) for offset in range(38, 10, -1)]
     by_date = _by_date(days)
     rows = []
-    for item in CRISIS_FOCUS:
+    for item in (CRISIS_FOCUS if disease == "ms" else row_ids):
         recent = _row(item, before, by_date)
         base = _row(item, baseline_dates, by_date)
         values = _row(item, window, by_date)
         if all(value is None for value in values) and all(value is None for value in base):
             continue
-        rows.append({"id": item, "label": LABELS[item], "values": values, "recent_mean": _mean(recent),
+        rows.append({"id": item, "label": labels[item], "values": values, "recent_mean": _mean(recent),
                      "baseline_mean": _mean(base), "trend": _trend(_mean(recent), _mean(base))})
     infection_days = [day.isoformat() for day in window if day <= start_day
                       if ((by_date.get(day.isoformat()) or {}).get("values", {}).get("infection") or 0) >= 1]
     heat_days = [day.isoformat() for day in window if day <= start_day
                  if ((by_date.get(day.isoformat()) or {}).get("values", {}).get("thermal_exposure") or 0) >= 2]
     considerations = []
-    if view["infection"] or infection_days:
+    if disease != "ms":
+        considerations.append("Canvi declarat respecte de la situació habitual. Cal interpretar-lo amb l’equip assistencial.")
+        if view["infection"] or infection_days:
+            considerations.append("Febre o infecció declarada a l’episodi o els dies previs.")
+    elif view["infection"] or infection_days:
         considerations.append("Febre o infecció declarada a l’episodi o els dies previs: cal descartar un pseudobrot.")
-    if heat_days:
+    if disease == "ms" and heat_days:
         considerations.append("Exposició alta a temperatures extremes els dies previs (fenomen d’Uhthoff possible).")
     if not considerations:
         considerations.append("Sense febre, infecció ni calor declarades els dies previs.")
     return {
         "kind": "crisis",
-        "title": "Informe de brot",
+        "title": "Informe de brot" if disease == "ms" else "Informe d’episodi",
         "username": username,
+        "disease": disease,
+        "disease_label": disease_label(disease),
         "period": {"start": window[0].isoformat(), "end": window[-1].isoformat()},
         "crisis_day": start_day.isoformat(),
         "episode": view,

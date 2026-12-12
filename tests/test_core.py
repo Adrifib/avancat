@@ -104,7 +104,7 @@ class CoreTests(unittest.TestCase):
         self.call("GET", "/daily", status=403)
         self.call("GET", "/catalog")
         profile = {
-            "complete": True, "timezone": "Pacific/Kiritimati", "diagnosis": "rrms", "favorites": ["pain"],
+            "complete": True, "disease": "ms", "timezone": "Pacific/Kiritimati", "diagnosis": "rrms", "favorites": ["pain"],
             "baseline": {"pain": 0}, "location": {"mode": "gps", "latitude": 41.3887, "longitude": 2.1589},
         }
         self.consent(research=True)

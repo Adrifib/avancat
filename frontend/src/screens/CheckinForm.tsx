@@ -3,7 +3,7 @@ import { useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { errorMessage, write } from "../api";
 import Assistant from "../features/assistant/Assistant";
-import { EMOJI, GROUPS, SHORT, optionsFor, valueLabel } from "../symptoms";
+import { EMOJI, SHORT, groupsFor, optionsFor, valueLabel } from "../symptoms";
 import type { CatalogItem, Daily, Session, Values } from "../types";
 import { Button, ErrorState } from "../ui";
 
@@ -66,7 +66,8 @@ export default function CheckinForm({ session, catalog, date, existing, onSaved,
     closeAssistant();
   }
 
-  const sections = (inCore: boolean) => GROUPS
+  const groups = useMemo(() => groupsFor(catalog), [catalog]);
+  const sections = (inCore: boolean) => groups
     .map((group) => ({ ...group, list: group.items.filter((id) => core.has(id) === inCore).map((id) => byId.get(id)).filter((item): item is CatalogItem => Boolean(item)) }))
     .filter((group) => group.list.length > 0);
   const answered = Object.values(values).filter((value) => value != null).length;

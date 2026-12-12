@@ -1,7 +1,7 @@
 import { Check, Mic, Square, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ApiError, api, errorMessage, write } from "../api";
-import { EMOJI, GROUPS, SHORT, optionsFor } from "../symptoms";
+import { EMOJI, SHORT, groupsFor, optionsFor } from "../symptoms";
 import type { CatalogItem, Daily, Session, Values, VoiceResult, VoiceStatus } from "../types";
 import { Button, ErrorState, Loading } from "../ui";
 import { useDialog } from "../ui/useDialog";
@@ -20,7 +20,6 @@ type Step =
 /** What the person will confirm: heard symptoms (value null = not chosen yet) plus the two day-level answers. */
 type Answers = { values: Values; usual: boolean; worsening: boolean | null };
 
-const ORDER = GROUPS.flatMap((group) => group.items);
 
 export function voiceSupported() {
   return typeof MediaRecorder !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
@@ -35,6 +34,7 @@ export default function Voice({ session, catalog, existing, status, onSaved, onC
   onSaved: (entry: Daily) => void;
   onClose: () => void;
 }) {
+  const ORDER = groupsFor(catalog).flatMap((group) => group.items);
   const dialog = useDialog<HTMLDivElement>(onClose);
   const [step, setStep] = useState<Step>({ kind: "starting" });
   const [answers, setAnswers] = useState<Answers>({ values: {}, usual: false, worsening: null });
