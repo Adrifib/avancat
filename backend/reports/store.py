@@ -117,7 +117,7 @@ def _summary(row, reader_id=None, read_at=None):
         "period_end": row["period_end"],
         "created_at": row["created_at"],
         "highlight": (data.get("summary") or [None, None])[1] if row["kind"] == "weekly"
-        else ", ".join(data["episode"]["signs"]) or (data["episode"]["type"] or "Crisi declarada"),
+        else ", ".join(data["episode"]["signs"]) or (data["episode"]["type"] or "Brot declarat"),
     }
     if reader_id is not None:
         view["read_at"] = read_at

@@ -58,7 +58,7 @@ export type EpisodeInput = {
   symptom_change?: SymptomChange | null;
   reported_type?: ReportedType | null;
   type_source?: TypeSource | null;
-  /** Signes d'una possible crisi (pèrdua de visió, d'audició...). */
+  /** Signes d'un possible brot (pèrdua de visió, d'audició...). */
   crisis_signs?: CrisisSign[] | null;
 };
 export type CrisisSign =

@@ -56,7 +56,7 @@ class ReportTests(Base):
         crisis = next(item for item in listed["reports"] if item["kind"] == "crisis")
         self.assertIn("Pèrdua de visió", crisis["highlight"])
         text = pdf_text(self.call("GET", f"/reports/{crisis['id']}/pdf").content)
-        self.assertIn("INFORME DE CRISI", text)
+        self.assertIn("INFORME DE BROT", text)
         # Una segona consulta no duplica informes.
         self.assertEqual(len(self.call("GET", "/reports").json()["reports"]), len(listed["reports"]))
 
