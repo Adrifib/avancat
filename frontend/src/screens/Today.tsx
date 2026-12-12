@@ -1,6 +1,6 @@
 import {
   Activity, CalendarCheck, Cloud, CloudSun, Database, FlaskConical, Flame, HeartPulse, Info, ShieldCheck, Sparkles, Sun,
-  ThermometerSun, TrendingDown, TrendingUp,
+  ThermometerSun, TrendingDown, TrendingUp, Zap,
 } from "lucide-react";
 import { api } from "../api";
 import CareCard from "../features/care/CareCard";
@@ -118,7 +118,7 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
   session: Session;
   catalog: CatalogItem[];
   streak: number | null;
-  onEpisodes: () => void;
+  onEpisodes: (crisis?: boolean) => void;
   onDiary: () => void;
   onSaved: (entry: Daily) => void;
   entryToday: Daily | null;
@@ -165,6 +165,18 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
                 )}
               </div>
             </div>
+            <p className="forecast-window" style={{ margin: 0 }} data-testid="prediction-what-short">
+              Probabilitat que demà estiguis <strong>clarament pitjor que un dia habitual</strong>: un brot, un pseudobrot o una fatiga extrema.
+            </p>
+            <details className="forecast-what" data-testid="prediction-what">
+              <summary>Què predim exactament?</summary>
+              <ul>
+                <li><strong>Brot:</strong> signes neurològics nous o molt més forts durant més de 24 h (pèrdua de visió, de força, d’equilibri, formigueig…).</li>
+                <li><strong>Pseudobrot:</strong> els símptomes de sempre empitjoren unes hores per calor, febre, infecció o estrès.</li>
+                <li><strong>Fatiga extrema o empitjorament general:</strong> més fatiga, dolor, rigidesa o dificultat per concentrar-te del que és habitual per a tu.</li>
+              </ul>
+              <p style={{ margin: ".4rem 0 0" }}>La xifra no diu quin dels tres serà. El tipus només es mostra a sota quan es pot estimar. L’estimació aprèn de les finestres que confirmes a Diari i dels brots que marques.</p>
+            </details>
             {prediction.score == null || !level ? (
               <p className="forecast-empty" data-testid="prediction-empty"><strong>Sense estimació.</strong> Encara no hi ha prou registres; això no vol dir un risc del 0&nbsp;%. Continua amb el registre diari.</p>
             ) : (
@@ -253,7 +265,10 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
       </section>
 
       {/* 9. Episodis d'empitjorament */}
-      <Button variant="secondary" data-testid="episodes-open" onClick={onEpisodes}><Activity size={20} aria-hidden="true" />Registrar un empitjorament</Button>
+      <div className="row">
+        <Button variant="secondary" data-testid="episodes-open" onClick={() => onEpisodes()}><Activity size={20} aria-hidden="true" />Registrar un empitjorament</Button>
+        <Button variant="secondary" data-testid="crisis-open" onClick={() => onEpisodes(true)}><Zap size={20} aria-hidden="true" />Crec que tinc un brot</Button>
+      </div>
 
       {data && data.pending.length > 0 && (
         <section className="card">

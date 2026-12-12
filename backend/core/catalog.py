@@ -36,3 +36,21 @@ CATALOG_IDS = {entry["id"] for entry in CATALOG}
 FAVORITE_IDS = {entry["id"] for entry in CATALOG if entry["category"] == SYMPTOM} - {"fatigue"}
 COMPLETENESS_IDS = {entry["id"] for entry in CATALOG if entry["category"] in {SYMPTOM, WELLBEING}}
 TERNARY_IDS = {entry["id"] for entry in CATALOG if entry["kind"] == "ternary"}
+
+
+# Signes d'una possible crisi (brot) que el pacient pot marcar en un episodi. Alimenten l'informe de crisi
+# i fan que l'episodi compti per suggerir «empitjorament» a les finestres de predicció que el cobreixen.
+CRISIS_SIGNS = (
+    ("vision_loss", "Pèrdua de visió o visió borrosa"),
+    ("double_vision", "Visió doble"),
+    ("hearing_loss", "Pèrdua d’audició"),
+    ("speech", "Dificultat per parlar o empassar"),
+    ("balance", "Vertigen o pèrdua d’equilibri"),
+    ("numbness", "Formigueig o pèrdua de sensibilitat"),
+    ("limb_weakness", "Pèrdua de força en braços o cames"),
+    ("facial", "Debilitat o dolor a la cara"),
+    ("bladder", "Pèrdua de control de la bufeta o l’intestí"),
+    ("cognitive", "Confusió o problemes de memòria"),
+    ("other", "Altres signes nous"),
+)
+CRISIS_SIGN_IDS = tuple(sign for sign, _ in CRISIS_SIGNS)

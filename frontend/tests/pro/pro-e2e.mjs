@@ -57,7 +57,7 @@ async function run() {
     await noOverflow("Pacients");
   });
 
-  await step("Fitxa: xat, petició de medicació, contacte i informes pendents", async () => {
+  await step("Fitxa: xat, petició de medicació i contacte", async () => {
     await target("pro-patient-marina_demo").click();
     await target("pro-chat").getByText("més cansament a la tarda").waitFor();
     await target("pro-chat-body").fill("Missatge fictici de la prova");
@@ -73,8 +73,25 @@ async function run() {
     await requests.getByRole("button", { name: "Respon", exact: true }).first().click();
     await requests.getByText("Cal una visita").first().waitFor();
     await target("pro-contact").getByText("600 000 000").waitFor();
-    await target("pro-reports").getByText("Pendent").waitFor();
     await noOverflow("Fitxa");
+  });
+
+  await step("Informes del pacient: historial en PDF i pendents de llegir", async () => {
+    const reports = target("pro-reports");
+    await reports.getByTestId("pro-reports-unread").waitFor();
+    const before = Number((await reports.getByTestId("pro-reports-unread").textContent()).match(/\d+/)[0]);
+    assert(before >= 5, "La demo ha de tenir diverses setmanes d’informes i una crisi");
+    const crisis = reports.locator('[data-testid^="pro-report-crisis-"]').first();
+    await crisis.getByTestId("pro-report-unread").waitFor();
+    const response = await page.request.get(new URL(await crisis.getAttribute("href"), origin).href);
+    assert.equal(response.status(), 200);
+    assert.equal(response.headers()["content-type"], "application/pdf");
+    assert((await response.body()).subarray(0, 5).toString() === "%PDF-");
+    await page.reload();
+    await target("pro-patient-marina_demo").click();
+    await target("pro-reports").locator('[data-testid^="pro-report-crisis-"]').first().getByTestId("pro-report-read").waitFor();
+    const after = Number((await target("pro-reports-unread").textContent()).match(/\d+/)[0]);
+    assert.equal(after, before - 1);
   });
 
   await step("Acceptar el pacient que ho havia demanat", async () => {

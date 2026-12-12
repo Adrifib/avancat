@@ -58,7 +58,9 @@ export default function CareSheet({ id, onClose, onChange }: { id: string; onClo
             <Contact relation={relation} onSaved={() => void reload()} />
             <section className="card stack" aria-labelledby="care-reports-title" data-testid="care-reports">
               <h3 id="care-reports-title"><FileText size={18} aria-hidden="true" /> Informes</h3>
-              <p><span className="care-pill">Pendent</span> Els informes per compartir amb el teu equip encara no estan disponibles.</p>
+              {relation.reports.shared
+                ? <p data-testid="care-reports-shared">{relation.counterpart.username} pot veure els teus informes setmanals i de crisi. Els tens tots a Diari → «Informes mèdics».</p>
+                : <p data-testid="care-reports-locked"><span className="care-pill">No compartits</span> Si vols que {relation.counterpart.username} vegi els teus informes, activa «Informes» als permisos d’aquesta relació a Perfil.</p>}
             </section>
             {confirm ? (
               <div className="stack">

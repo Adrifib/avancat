@@ -16,7 +16,7 @@ import { Button, ErrorState, Loading } from "./ui";
 import { useDialog } from "./ui/useDialog";
 
 type Tab = "avui" | "diari" | "costs" | "forum" | "perfil";
-type Overlay = { kind: "checkin"; date: string; entry: Daily | null } | { kind: "episodes" } | null;
+type Overlay = { kind: "checkin"; date: string; entry: Daily | null } | { kind: "episodes"; crisis: boolean } | null;
 
 const TABS: { id: Tab; label: string; icon: LucideIcon; testId: string }[] = [
   { id: "avui", label: "Avui", icon: House, testId: "nav-avui" },
@@ -66,7 +66,7 @@ function Private({ session, onSession }: { session: Session; onSession: (session
         {active === "avui" && (
           <Today session={session} catalog={catalog} streak={streak} entryToday={todayEntry}
             onSaved={(entry) => { setTodayEntry(entry); void api<Journal>("/daily").then((journal) => setStreak(journal.streak.current)).catch(() => undefined); }}
-            onEpisodes={() => setOverlay({ kind: "episodes" })}
+            onEpisodes={(crisis = false) => setOverlay({ kind: "episodes", crisis })}
             onDiary={() => setTab("diari")} />
         )}
         {active === "diari" && (
@@ -91,7 +91,7 @@ function Private({ session, onSession }: { session: Session; onSession: (session
           <PendingSheet error={error} onRetry={loadBasics} onClose={() => setOverlay(null)} />
         )
       )}
-      {overlay?.kind === "episodes" && <Episodes catalog={catalog} onClose={() => { setOverlay(null); setVersion((value) => value + 1); }} />}
+      {overlay?.kind === "episodes" && <Episodes catalog={catalog} crisis={overlay.crisis} onClose={() => { setOverlay(null); setVersion((value) => value + 1); }} />}
 
       <nav className="tabbar" aria-label="Seccions">
         {tabs.map((item) => (

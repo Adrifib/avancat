@@ -445,8 +445,22 @@ def relation_detail(conn, row, viewer_id):
         view["my_contact"] = patient_contact(row)
     else:
         view["patient_contact"] = patient_contact(row) if active else None
-    view["reports"] = {"available": False}
+    view["reports"] = report_status(conn, row, view["my_side"], viewer_id)
     return view
+
+
+def report_status(conn, row, side, viewer_id):
+    """``shared``: el professional pot veure els informes. Al costat professional, també el total i els no llegits."""
+    from backend.reports import sharing
+    from backend.reports import store as reports
+
+    shared, reason = sharing(conn, row)
+    status = {"available": shared, "shared": shared, "reason": reason}
+    if side == "professional" and shared:
+        reports.ensure(conn, row["patient_id"])
+        status["total"] = conn.execute("SELECT COUNT(*) FROM reports WHERE user_id = ?", (row["patient_id"],)).fetchone()[0]
+        status["unread"] = reports.unread(conn, row["patient_id"], viewer_id)
+    return status
 
 
 def export_data(conn, user_id):

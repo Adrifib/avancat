@@ -33,6 +33,9 @@ def seed_user(conn, user):
                 "pain": index % 3,
                 "concentration": fatigue - 1 if fatigue > 0 else 0,
                 "infection": None if index % 5 == 0 else 0,
+                # Una crisi fictícia fa 10 dies (índex 17): visió i sensibilitat alterades uns dies.
+                **({"vision": (1, 3, 3, 2, 1)[index - 16], "sensory": (1, 2, 3, 2, 1)[index - 16]}
+                   if 16 <= index <= 20 else {"vision": 0, "sensory": 0}),
             },
             usual=fatigue <= 1,
             worsening=fatigue >= 3 if index % 6 else None,
@@ -61,5 +64,19 @@ def seed_user(conn, user):
         notes="Episodi fictici de la demostració.",
         infection=False,
         classification="self_reported",
+    ))
+    crisis_start = datetime.combine(today - timedelta(days=10), time(9), tzinfo=zone).astimezone(UTC)
+    insert_episode(conn, user_id, str(uuid4()), EpisodeInput(
+        start_at=crisis_start.isoformat(),
+        end_at=(crisis_start + timedelta(days=3)).isoformat(),
+        symptoms=["vision", "sensory", "fatigue"],
+        intensity=3,
+        impact=2,
+        notes="[Fictici] Visió borrosa de l’ull dret i formigueig a la mà esquerra.",
+        infection=False,
+        classification="self_reported",
+        reported_type="relapse",
+        type_source="self_reported",
+        crisis_signs=["vision_loss", "numbness"],
     ))
     seed_demo(conn, user_id, today)

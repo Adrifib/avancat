@@ -346,7 +346,7 @@ class ProfessionalWebTests(Base):
         self.assertEqual(detail["unread"], 0)
         self.assertEqual(self.call("GET", f"/care/relations/{invited['id']}").json()["unread"], 1)
         listed = self.call("GET", "/care/relations").json()[0]
-        self.assertEqual((listed["unread"], listed["professional_contact"], listed["reports"]), (1, None, {"available": False}))
+        self.assertEqual((listed["unread"], listed["professional_contact"], listed["reports"]["shared"]), (1, None, False))
 
         self.call("POST", f"/care/relations/{invited['id']}/medication-requests", 403, client=pro,
                   json={"kind": "renewal", "medication": "X"})
@@ -366,7 +366,7 @@ class ProfessionalWebTests(Base):
         self.call("PUT", "/pro/me/contact", client=pro, json={"center": "Centre fictici", "hours": "Dl-Dv 9-14"})
         detail = self.call("GET", f"/pro/patients/{invited['id']}", client=pro).json()
         self.assertEqual(detail["patient_contact"]["phone"], "+34 600 000 000")
-        self.assertEqual(detail["reports"], {"available": False})
+        self.assertEqual((detail["reports"]["shared"], detail["reports"]["reason"]), (False, "reports_not_shared"))
         self.assertEqual(detail["open_medication_requests"], 0)
         text = str(detail)
         for private in ("Anna", "Secreta", "DEMO-PAT01", "fatigue", "daily_entries"):

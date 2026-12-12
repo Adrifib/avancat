@@ -108,6 +108,46 @@ async function run(browser, origin) {
     await p("care-chat-roca_infermeria").waitFor();
   });
 
+  await step("Avui explica què prediu i permet marcar un brot amb els seus signes", async () => {
+    await p("nav-avui").click();
+    await p("prediction-what-short").getByText("un brot, un pseudobrot o una fatiga extrema", { exact: false }).waitFor();
+    await p("prediction-what").locator("summary").click();
+    await p("prediction-what").getByText("Pseudobrot:", { exact: true }).waitFor();
+    await p("crisis-open").click();
+    await p("episode-crisis").waitFor();
+    assert.equal(await p("episode-crisis-yes").getAttribute("aria-pressed"), "true");
+    await p("sign-hearing_loss").click();
+    await p("sign-double_vision").click();
+    await noOverflow("Marcar un brot");
+    const [saved] = await Promise.all([
+      patient.waitForResponse((response) => response.url() === apiUrl("/episodes") && response.request().method() === "POST"),
+      patient.getByRole("button", { name: "Desa l’episodi", exact: true }).click(),
+    ]);
+    assert.equal(saved.status(), 200);
+    const episode = await saved.json();
+    assert.deepEqual(episode.crisis_signs, ["hearing_loss", "double_vision"]);
+    assert.equal(episode.reported_type, "relapse");
+    await p(`episode-signs-${episode.id}`).getByText("Pèrdua d’audició, Visió doble", { exact: false }).waitFor();
+    await patient.getByRole("button", { name: "Tanca", exact: true }).click();
+  });
+
+  await step("Diari: informes en PDF del més recent al més antic, amb la crisi nova", async () => {
+    await p("nav-diari").click();
+    const list = p("reports");
+    await list.scrollIntoViewIfNeeded();
+    await p("reports-sharing").getByText("Els veu: serra_neurologia.", { exact: true }).waitFor();
+    const links = list.locator("a.report");
+    await links.first().waitFor();
+    const ids = await links.evaluateAll((nodes) => nodes.map((node) => node.dataset.testid));
+    assert(ids.filter((id) => id.startsWith("report-weekly-")).length >= 3, `Falten informes setmanals: ${ids}`);
+    assert.equal(ids.filter((id) => id.startsWith("report-crisis-")).length, 2, `Calen dues crisis: ${ids}`);
+    const ends = ids.map((id) => id.slice(-10));
+    assert.deepEqual(ends, [...ends].sort().reverse(), "Del més recent al més antic");
+    const response = await patient.request.get(new URL(await links.first().getAttribute("href"), origin).href);
+    assert.equal(response.headers()["content-type"], "application/pdf");
+    await noOverflow("Diari amb informes");
+  });
+
   await step("Pestanya Fòrum a la barra inferior, sense desbordar a 360 px", async () => {
     await patient.setViewportSize({ width: 360, height: 780 });
     await p("nav-forum").click();
@@ -144,7 +184,7 @@ async function run(browser, origin) {
   await step("Xat en les dues direccions", async () => {
     await p(`care-relation-${proName}`).getByTestId("care-open").click();
     await sheet.waitFor();
-    await sheet.getByTestId("care-reports").getByText("Pendent", { exact: true }).waitFor();
+    await p("care-reports-locked").waitFor();
     await p("care-chat-body").fill("Hola, aquesta setmana he dormit malament. (missatge fictici)");
     await p("care-chat-send").click();
     await p("care-chat").getByText("aquesta setmana he dormit malament", { exact: false }).waitFor();

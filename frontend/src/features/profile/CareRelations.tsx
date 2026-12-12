@@ -79,7 +79,7 @@ export default function CareRelations({ role }: { role?: AccountRole }) {
   return (
     <section className="profile-section" aria-labelledby="profile-relations-title">
       <h2 id="profile-relations-title">Professionals associats</h2>
-      <p className="note">En acceptar una relació s’obren un xat, peticions de medicació i el contacte amb aquest professional. Els permisos es desen com a preferències: ara mateix no es comparteix cap dada clínica, encara que marquis un permís.</p>
+      <p className="note">En acceptar una relació s’obren un xat, peticions de medicació i el contacte amb aquest professional. El permís «Informes» comparteix els teus informes setmanals i de crisi (PDF) amb aquest professional; la resta de permisos de moment només es desen com a preferència i no comparteixen cap dada.</p>
       {role === "patient" && (
         <form className="stack" onSubmit={requestRelation}>
           <Field label="Nom d’usuari del professional verificat" htmlFor={inputId}>

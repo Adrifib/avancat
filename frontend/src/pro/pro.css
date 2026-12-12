@@ -13,9 +13,9 @@
 .pro-identity { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .4rem; overflow-wrap: anywhere; }
 .pro-badge { display: inline-flex; align-items: center; gap: .25rem; padding: .1rem .5rem; border-radius: 999px; background: var(--primary-pastel); color: var(--primary-dark); font-size: .8125rem; font-weight: 700; }
 .pro-fictitious { padding: .1rem .45rem; border-radius: 999px; background: var(--warn-soft); color: var(--warn); font-size: .75rem; font-weight: 700; }
-.pro-patients { display: grid; grid-template-columns: minmax(260px, 340px) 1fr; gap: 1.25rem; align-items: start; }
+.pro-patients { display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: 1.25rem; align-items: start; }
 .pro-detail { min-width: 0; }
-.pro-detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; align-items: start; }
+.pro-detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
 .pro-detail-head { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
 .pro-detail-head h2 { margin: 0; }
 .pro-invite { display: flex; flex-direction: column; gap: .5rem; }
@@ -47,6 +47,7 @@
 .pro-perms { margin: 0; padding-left: 1.1rem; }
 .pro-main h3 { margin: 0; font-size: 1.0625rem; display: flex; align-items: center; gap: .35rem; }
 @media (max-width: 900px) {
-  .pro-patients, .pro-detail-grid { grid-template-columns: 1fr; }
+  .pro-patients, .pro-detail-grid { grid-template-columns: minmax(0, 1fr); }
   .pro-answer { grid-template-columns: 1fr; }
 }
+.pro-detail-grid > *, .pro-detail { min-width: 0; }

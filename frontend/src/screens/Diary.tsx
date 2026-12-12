@@ -6,6 +6,7 @@ import { EMPTY, formatDateTime, formatShortDate, plural } from "../format";
 import type { CatalogItem, Daily, Forecast, Journal, Outcome, Window } from "../types";
 import { Button, Card, Empty, ErrorState, Loading } from "../ui";
 import { useLoad } from "../ui/useLoad";
+import ReportsList from "../features/reports/ReportsList";
 
 function lastDays(today: string, count: number) {
   const [year, month, day] = today.split("-").map(Number);
@@ -151,6 +152,7 @@ export default function Diary({ catalog, onEdit, version, today }: { catalog: Ca
           </Card>
         </>
       )}
+      <ReportsList version={version} />
     </div>
   );
 }

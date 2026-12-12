@@ -3,7 +3,8 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { api, errorMessage, write } from "../api";
 import { formatDateTime, fromLocalInput, localDateTimeInput } from "../format";
-import type { CatalogItem, Episode, EpisodeInput, ReportedType, SymptomChange, TypeSource } from "../types";
+import { CRISIS_SIGNS } from "../types";
+import type { CatalogItem, CrisisSign, Episode, EpisodeInput, ReportedType, SymptomChange, TypeSource } from "../types";
 import { Button, Empty, ErrorState, Loading } from "../ui";
 import { useLoad } from "../ui/useLoad";
 import { useDialog } from "../ui/useDialog";
@@ -25,18 +26,22 @@ const SOURCES: Record<TypeSource, string> = {
  * sent, with explicit nulls, so that choosing «Sense tipus» really clears a stored type. */
 function payload(value: EpisodeInput): EpisodeInput {
   const { start_at, end_at, symptoms, intensity, impact, infection, classification, notes } = value;
+  const signs = value.crisis_signs ?? [];
   const paired = Boolean(value.reported_type && value.type_source);
   return {
     start_at, end_at, symptoms, intensity, impact, infection, classification, notes,
     symptom_change: value.symptom_change ?? null,
     reported_type: paired ? value.reported_type : null,
     type_source: paired ? value.type_source : null,
+    crisis_signs: signs.length ? signs : null,
   };
 }
 
-export default function Episodes({ catalog, onClose }: { catalog: CatalogItem[]; onClose: () => void }) {
+const crisisDraft = (): EpisodeInput => ({ ...blank(), intensity: 2, reported_type: "relapse", type_source: "suspected", crisis_signs: [] });
+
+export default function Episodes({ catalog, onClose, crisis = false }: { catalog: CatalogItem[]; onClose: () => void; crisis?: boolean }) {
   const { data, error, loading, reload } = useLoad(() => api<Episode[]>("/episodes"));
-  const [editing, setEditing] = useState<{ id: string | null; value: EpisodeInput } | null>(null);
+  const [editing, setEditing] = useState<{ id: string | null; value: EpisodeInput } | null>(crisis ? { id: null, value: crisisDraft() } : null);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -89,6 +94,26 @@ export default function Episodes({ catalog, onClose }: { catalog: CatalogItem[];
         <p className="note safety">Si l’episodi és important o persisteix, contacta amb el teu equip sanitari. En una emergència a Espanya, truca al 112.</p>
         {value ? (
           <form className="stack" onSubmit={save}>
+            <fieldset className="choice crisis-box" data-testid="episode-crisis">
+              <legend>Creus que és un brot?</legend>
+              <p className="muted" style={{ margin: 0 }}>Marca-ho si tens signes nous o molt més forts que dures més de 24 hores. Ajuda el predictor i genera un informe de crisi per al teu equip.</p>
+              <div className="chips">
+                <button type="button" className={`chip ${value.reported_type === "relapse" ? "chip-on" : ""}`} aria-pressed={value.reported_type === "relapse"}
+                  data-testid="episode-crisis-yes"
+                  onClick={() => set({ reported_type: "relapse", type_source: value.type_source ?? "suspected" })}>Sí, crec que és un brot</button>
+                <button type="button" className={`chip ${value.reported_type !== "relapse" ? "chip-on" : ""}`} aria-pressed={value.reported_type !== "relapse"}
+                  onClick={() => set(value.reported_type === "relapse" ? { reported_type: null, type_source: null } : {})}>No</button>
+              </div>
+              <p style={{ margin: ".5rem 0 0", fontWeight: 700 }}>Quins signes nous tens?</p>
+              <div className="chips" role="group" aria-label="Signes nous">
+                {CRISIS_SIGNS.map(([id, text]) => {
+                  const on = (value.crisis_signs ?? []).includes(id);
+                  return <button key={id} type="button" className={`chip ${on ? "chip-on" : ""}`} aria-pressed={on} data-testid={`sign-${id}`}
+                    onClick={() => set({ crisis_signs: on ? (value.crisis_signs ?? []).filter((sign) => sign !== id) : [...(value.crisis_signs ?? []), id as CrisisSign] })}>{text}</button>;
+                })}
+              </div>
+              <p className="note safety" style={{ margin: 0 }}>Si de cop perds la visió, la força o la parla, truca al 112.</p>
+            </fieldset>
             <label className="field">Inici
               <input aria-label="Inici" type="datetime-local" value={localDateTimeInput(new Date(value.start_at))}
                 onChange={(event) => set({ start_at: fromLocalInput(event.target.value) ?? value.start_at })} />
@@ -190,6 +215,9 @@ export default function Episodes({ catalog, onClose }: { catalog: CatalogItem[];
                     {episode.symptoms.length > 0 && <p>{episode.symptoms.map(label).join(", ")}</p>}
                     {episode.reported_type && episode.type_source && (
                       <p className="muted" data-testid={`episode-type-${episode.id}`}>Tipus anotat: {TYPES[episode.reported_type]} · {SOURCES[episode.type_source].toLowerCase()}</p>
+                    )}
+                    {(episode.crisis_signs ?? []).length > 0 && (
+                      <p data-testid={`episode-signs-${episode.id}`}><strong>Signes:</strong> {(episode.crisis_signs ?? []).map((sign) => CRISIS_SIGNS.find(([id]) => id === sign)?.[1] ?? sign).join(", ")}</p>
                     )}
                     {episode.symptom_change && <p className="muted">{CHANGES[episode.symptom_change]}</p>}
                     {episode.notes && <p className="muted">{episode.notes}</p>}

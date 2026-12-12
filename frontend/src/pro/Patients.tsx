@@ -1,11 +1,12 @@
-import { Mail, Phone, Pill, Send, ShieldCheck, UserPlus } from "lucide-react";
+import { FileText, Mail, Phone, Pill, Send, ShieldAlert, ShieldCheck, UserPlus } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, errorMessage, write } from "../api";
-import { formatDateTime } from "../format";
+import { formatDate, formatDateTime } from "../format";
 import { Button, Empty, ErrorState, Loading } from "../ui";
 import { useLoad } from "../ui/useLoad";
-import type { MedicationRequest, Message, ProContact, ProMe, RelationDetail } from "./types";
+import type { MedicationRequest, Message, ProContact, ProMe, ProReport, RelationDetail } from "./types";
+import "../features/reports/reports.css";
 
 const STATUS: Record<RelationDetail["status"], string> = {
   active: "Activa", pending: "Pendent", rejected: "Rebutjada", revoked: "Revocada",
@@ -184,6 +185,66 @@ function Requests({ relation, onChange }: { relation: RelationDetail; onChange: 
   );
 }
 
+const NOT_SHARED: Record<string, string> = {
+  reports_not_shared: "El pacient no ha autoritzat compartir els informes amb tu. Ho pot activar a la seva app (Perfil → Professionals associats → «Informes»).",
+  health_consent_revoked: "El pacient ha retirat el permís de dades de salut: els informes no es poden veure.",
+  relation_inactive: "La relació no està activa.",
+};
+
+function Reports({ relation, onChange }: { relation: RelationDetail; onChange: () => void }) {
+  const shared = relation.reports.shared;
+  const { data, error, loading, reload } = useLoad(
+    () => (shared ? api<{ reports: ProReport[]; unread: number }>(`/pro/patients/${relation.id}/reports`) : Promise.resolve(null)),
+    [relation.id, shared],
+  );
+  const base = `/api/v1/pro/patients/${relation.id}/reports`;
+
+  function opened() {
+    // El PDF s'obre en una pestanya nova i el servidor el marca com a llegit; es refresca la llista.
+    window.setTimeout(() => { void reload(); onChange(); }, 800);
+  }
+
+  return (
+    <section className="card stack" aria-labelledby="reports-title" data-testid="pro-reports">
+      <h3 id="reports-title"><FileText size={18} aria-hidden="true" /> Informes
+        {data && data.unread > 0 && <span className="report-unread" data-testid="pro-reports-unread">{data.unread} per llegir</span>}
+      </h3>
+      {!shared ? (
+        <p className="reports-sharing" data-testid="pro-reports-locked"><ShieldAlert size={18} aria-hidden="true" />{NOT_SHARED[relation.reports.reason ?? "reports_not_shared"]}</p>
+      ) : (
+        <>
+          <p className="reports-sharing on"><ShieldCheck size={18} aria-hidden="true" />El pacient comparteix els seus informes setmanals i de crisi amb tu.</p>
+          {loading && !data && <Loading />}
+          {error && <ErrorState message={error} onRetry={reload} />}
+          {data && data.reports.length === 0 && <Empty>Encara no hi ha informes.</Empty>}
+          {data && data.reports.length > 0 && (
+            <ul className="reports">
+              {data.reports.map((report) => (
+                <li key={report.id}>
+                  <a className={`report report-${report.kind}`} href={`${base}/${report.id}/pdf`} target="_blank" rel="noopener"
+                    onClick={opened} data-testid={`pro-report-${report.kind}-${report.period_end}`}>
+                    <FileText size={22} aria-hidden="true" />
+                    <span className="report-body">
+                      <span className="report-title">
+                        <span className={`report-kind report-kind-${report.kind}`}>{report.kind === "weekly" ? "Setmanal" : "Crisi"}</span>
+                        {formatDate(report.period_start)} – {formatDate(report.period_end)}
+                      </span>
+                      {report.highlight && <span className="note">{report.highlight}</span>}
+                    </span>
+                    {report.read_at
+                      ? <span className="note" data-testid="pro-report-read">Llegit</span>
+                      : <span className="report-unread" data-testid="pro-report-unread">Pendent de llegir</span>}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
 function Detail({ id, onChange }: { id: string; onChange: () => void }) {
   const { data: relation, error, loading, reload } = useLoad(() => api<RelationDetail>(`/pro/patients/${id}`), [id]);
   const [confirm, setConfirm] = useState(false);
@@ -242,10 +303,7 @@ function Detail({ id, onChange }: { id: string; onChange: () => void }) {
               ) : <p className="note">El pacient encara no ha compartit cap contacte. Podeu fer servir el xat.</p>}
             </section>
             <Requests relation={relation} onChange={() => { void reload(); onChange(); }} />
-            <section className="card stack" aria-labelledby="reports-title" data-testid="pro-reports">
-              <h3 id="reports-title">Informes</h3>
-              <p><span className="pro-status pro-status-pending">Pendent</span> Els informes generats per l’app encara no estan disponibles.</p>
-            </section>
+            <Reports relation={relation} onChange={() => { void reload(); onChange(); }} />
             <section className="card stack" aria-labelledby="perms-title">
               <h3 id="perms-title"><ShieldCheck size={18} aria-hidden="true" /> Permisos del pacient</h3>
               <ul className="pro-perms">
@@ -339,6 +397,7 @@ export default function Patients({ me, onMe }: { me: ProMe; onMe: (me: ProMe) =>
                     <span className="pro-item-meta">
                       {item.status === "pending" && (item.can_answer ? "Et demana seguiment" : "Esperant resposta")}
                       {item.unread > 0 && <span className="pro-count" aria-label={`${item.unread} missatges nous`}>{item.unread}</span>}
+                      {(item.reports.unread ?? 0) > 0 && <span className="pro-count pro-count-report" aria-label={`${item.reports.unread} informes per llegir`}><FileText size={12} aria-hidden="true" />{item.reports.unread}</span>}
                       {item.open_medication_requests > 0 && <span className="pro-count pro-count-pill" aria-label={`${item.open_medication_requests} peticions pendents`}><Pill size={12} aria-hidden="true" />{item.open_medication_requests}</span>}
                     </span>
                   </button>
