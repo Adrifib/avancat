@@ -2,8 +2,8 @@
 
 ## Què fa
 - **Informe setmanal de continuïtat** (PDF): una per cada setmana tancada (dilluns–diumenge) amb registres. Inclou resum, taula de valors diaris dels símptomes amb mitjana i comparació amb la setmana anterior, episodis i factors de context.
-- **Informe de crisi** (PDF): un per cada episodi marcat com a brot (`reported_type = "relapse"`) o amb `crisis_signs`. Inclou l'episodi, l'evolució de 10 dies abans i els 4 primers de la crisi (mitjana dels 7 dies previs i basal de 4 setmanes) i consideracions (febre/infecció → descartar pseudobrot; calor → Uhthoff).
-- Es generen quan es consulten (`backend/reports/store.ensure`). Si l'episodi canvia, l'informe de crisi s'actualitza i torna a quedar pendent de llegir; si deixa de ser brot, desapareix.
+- **Informe de brot** (PDF): un per cada episodi marcat com a brot (`reported_type = "relapse"`) o amb `crisis_signs`. Inclou l'episodi, l'evolució de 10 dies abans i els 4 primers del brot (mitjana dels 7 dies previs i basal de 4 setmanes) i consideracions (febre/infecció → descartar pseudobrot; calor → Uhthoff).
+- Es generen quan es consulten (`backend/reports/store.ensure`). Si l'episodi canvia, l'informe de brot s'actualitza i torna a quedar pendent de llegir; si deixa de ser brot, desapareix.
 - El PDF el genera `backend/reports/pdf.py` sense dependències (Helvetica, WinAnsi). Mai inclou l'àlies, el nom ni el DNI/NIE: només el nom d'usuari públic.
 
 ## Episodis
@@ -22,4 +22,4 @@ Codis 403: `relation_inactive`, `reports_not_shared` (el pacient no ha activat �
 `RelationDetail.reports = {available, shared, reason, total?, unread?}` (total i no llegits només al costat professional).
 
 ## Demo
-La demo del pacient porta 4 setmanes de diari i una crisi fictícia (fa 10 dies, visió i formigueig) i comparteix informes amb `serra_neurologia`. A la demo professional, `marina_demo` té 5 setmanes de diari i una crisi.
+La demo del pacient porta 4 setmanes de diari i un brot fictici (fa 10 dies, visió i formigueig) i comparteix informes amb `serra_neurologia`. A la demo professional, `marina_demo` té 5 setmanes de diari i un brot.

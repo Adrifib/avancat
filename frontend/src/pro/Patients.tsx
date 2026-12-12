@@ -222,7 +222,7 @@ function Reports({ relation, onChange }: { relation: RelationDetail; onChange: (
         <p className="reports-sharing" data-testid="pro-reports-locked"><ShieldAlert size={18} aria-hidden="true" />{NOT_SHARED[relation.reports.reason ?? "reports_not_shared"]}</p>
       ) : (
         <>
-          <p className="reports-sharing on"><ShieldCheck size={18} aria-hidden="true" />El pacient comparteix els seus informes setmanals i de crisi amb tu.</p>
+          <p className="reports-sharing on"><ShieldCheck size={18} aria-hidden="true" />El pacient comparteix els seus informes setmanals i de brot amb tu.</p>
           {loading && !data && <Loading />}
           {error && <ErrorState message={error} onRetry={reload} />}
           {data && data.reports.length === 0 && <Empty>Encara no hi ha informes.</Empty>}
@@ -235,7 +235,7 @@ function Reports({ relation, onChange }: { relation: RelationDetail; onChange: (
                     <FileText size={22} aria-hidden="true" />
                     <span className="report-body">
                       <span className="report-title">
-                        <span className={`report-kind report-kind-${report.kind}`}>{report.kind === "weekly" ? "Setmanal" : "Crisi"}</span>
+                        <span className={`report-kind report-kind-${report.kind}`}>{report.kind === "weekly" ? "Setmanal" : "Brot"}</span>
                         <span title={`${formatDate(report.period_start)} – ${formatDate(report.period_end)}`}>{shortRange(report.period_start, report.period_end)}</span>
                       </span>
                       {report.highlight && <span className="note">{report.highlight}</span>}

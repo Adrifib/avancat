@@ -45,7 +45,7 @@ def render(report):
     doc.fields([
         ("Pacient (usuari)", data["username"]),
         ("Període", f"Del {_long(period['start'])} al {_long(period['end'])}"),
-        ("Tipus de document", "Informe de continuïtat setmanal" if data["kind"] == "weekly" else "Informe de crisi (brot declarat)"),
+        ("Tipus de document", "Informe de continuïtat setmanal" if data["kind"] == "weekly" else "Informe de brot (declarat pel pacient)"),
         ("Data d’emissió", generated),
     ])
     doc.space(6)
@@ -101,7 +101,7 @@ def _episode(doc, episode):
     if episode["type_source"]:
         pairs.append(("Origen del tipus", episode["type_source"]))
     if episode["signs"]:
-        pairs.append(("Signes de crisi", ", ".join(episode["signs"])))
+        pairs.append(("Signes del brot", ", ".join(episode["signs"])))
     if episode["symptoms"]:
         pairs.append(("Símptomes", ", ".join(episode["symptoms"])))
     pairs.append(("Febre o infecció", {True: "Sí", False: "No", None: "No consta"}[episode["infection"]]))
@@ -115,13 +115,13 @@ def _crisis(doc, data):
     doc.heading("1. Episodi declarat")
     _episode(doc, episode)
 
-    doc.heading("2. Evolució: 10 dies abans i primers dies de la crisi")
+    doc.heading("2. Evolució: 10 dies abans i primers dies del brot")
     if data["rows"]:
         headers = ["Símptoma"] + [("*" if day == data.get("crisis_day") else "") + date_label(day)[3:] for day in data["dates"]] + ["7 d", "Basal"]
         rows = [[row["label"]] + [scale_value(row["id"], value) for value in row["values"]]
                 + [_number(row["recent_mean"]), _number(row["baseline_mean"])] for row in data["rows"]]
         doc.table(headers, rows, [3.4] + [0.85] * 14 + [1, 1.1], size=7.5)
-        doc.paragraph("*: dia d’inici de la crisi. «7 d»: mitjana dels 7 dies previs a l’inici. «Basal»: mitjana de les 4 setmanes anteriors.",
+        doc.paragraph("*: dia d’inici del brot. «7 d»: mitjana dels 7 dies previs a l’inici. «Basal»: mitjana de les 4 setmanes anteriors.",
                       8, rgb=MUTED)
     else:
         doc.paragraph("No hi ha registres del diari els dies previs.", 10)

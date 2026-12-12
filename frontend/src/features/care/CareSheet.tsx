@@ -52,14 +52,14 @@ export default function CareSheet({ id, onClose, onChange }: { id: string; onClo
         )}
         {relation && relation.status === "active" && (
           <>
-            <p className="note">Aquest professional no veu el teu diari, episodis, prediccions ni costos: només el que escriguis aquí{relation.reports.shared ? " i els informes setmanals i de crisi que comparteixes" : ""}.</p>
+            <p className="note">Aquest professional no veu el teu diari, episodis, prediccions ni costos: només el que escriguis aquí{relation.reports.shared ? " i els informes setmanals i de brot que comparteixes" : ""}.</p>
             <Chat relation={relation} />
             <Requests relation={relation} onChange={onChange} />
             <Contact relation={relation} onSaved={() => void reload()} />
             <section className="card stack" aria-labelledby="care-reports-title" data-testid="care-reports">
               <h3 id="care-reports-title"><FileText size={18} aria-hidden="true" /> Informes</h3>
               {relation.reports.shared
-                ? <p data-testid="care-reports-shared">{relation.counterpart.username} pot veure els teus informes setmanals i de crisi. Els tens tots a Diari → «Informes mèdics».</p>
+                ? <p data-testid="care-reports-shared">{relation.counterpart.username} pot veure els teus informes setmanals i de brot. Els tens tots a Diari → «Informes mèdics».</p>
                 : <p data-testid="care-reports-locked"><span className="care-pill">No compartits</span> Si vols que {relation.counterpart.username} vegi els teus informes, activa «Informes» als permisos d’aquesta relació a Perfil.</p>}
             </section>
             {confirm ? (
