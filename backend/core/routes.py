@@ -21,10 +21,9 @@ from .auth import (
 )
 from .catalog import CATALOG
 from .models import DEFAULT_TIMEZONE, Consents, DailyInput, EpisodeInput, LocalDate, Login, Profile, Register
+from . import store
 from .store import (
     db,
-    episode_from_row,
-    episode_params,
     insert_episode,
     read_days,
     read_episodes,
@@ -208,21 +207,15 @@ def get_episodes(user: HealthUser, conn: Db):
 
 @router.post("/episodes")
 def create_episode(body: EpisodeInput, user: HealthUser, conn: Db):
-    return insert_episode(conn, user["id"], str(uuid4()), body)
+    return insert_episode(conn, user["id"], str(uuid4()), body, store.utc_now())
 
 
 @router.put("/episodes/{episode_id}")
 def update_episode(episode_id: UUID, body: EpisodeInput, user: HealthUser, conn: Db):
-    row = conn.execute("""
-        UPDATE episodes SET
-            start_at = :start_at, end_at = :end_at, symptoms = :symptoms, intensity = :intensity,
-            impact = :impact, notes = :notes, infection = :infection, classification = :classification
-        WHERE id = :id AND user_id = :user_id
-        RETURNING *
-    """, episode_params(user["id"], str(episode_id), body)).fetchone()
-    if row is None:
+    episode = store.update_episode(conn, user["id"], str(episode_id), body, store.utc_now())
+    if episode is None:
         raise HTTPException(404, "No s’ha trobat l’episodi.")
-    return episode_from_row(row)
+    return episode
 
 
 @router.delete("/episodes/{episode_id}", status_code=204)
