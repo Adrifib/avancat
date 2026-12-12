@@ -1,0 +1,24 @@
+.brand-mark,
+.pro-mark {
+  flex-shrink: 0;
+  overflow: hidden;
+  background: #1d3f64 url("/logo.png") center / contain no-repeat;
+}
+
+.brand-mark > img,
+.pro-mark > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: inherit;
+}
+
+.brand-mark > svg,
+.pro-mark > svg {
+  display: none;
+}
+
+.pro-header .pro-mark {
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 28%);
+}

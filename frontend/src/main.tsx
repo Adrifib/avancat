@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import "@fontsource-variable/plus-jakarta-sans/wght.css";
 import "./styles.css";
+import "./brand.css";
 import { trackViewport } from "./ui/viewport";
 
 declare const __BUILD_ID__: string;

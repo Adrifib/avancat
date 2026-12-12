@@ -1,5 +1,5 @@
 import Avatar from "../features/forum/Avatar";
-import { BadgeCheck, HeartPulse, LogOut, MessagesSquare, Stethoscope, Users } from "lucide-react";
+import { BadgeCheck, LogOut, MessagesSquare, Stethoscope, Users } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { ApiError, UNAUTHORIZED_EVENT, api, errorMessage, write } from "../api";
@@ -50,7 +50,7 @@ function Login({ onEnter }: { onEnter: (me: ProMe) => void }) {
     <main className="pro-login">
       <div className="pro-login-inner">
         <div className="welcome-brand">
-          <span className="brand-mark" aria-hidden="true"><HeartPulse size={26} /></span>
+          <span className="brand-mark" aria-hidden="true"><img src="/logo.png" width="56" height="56" alt="" /></span>
           <p className="brand">demà, millor<span className="brand-dot">.</span> <span className="pro-brand-tag">Professionals</span></p>
         </div>
         <h1>Accés per a professionals sanitaris</h1>
@@ -114,7 +114,7 @@ export default function ProApp() {
     <div className="pro-shell">
       <header className="pro-header">
         <div className="pro-header-brand">
-          <span className="pro-mark" aria-hidden="true"><HeartPulse size={20} /></span>
+          <span className="pro-mark" aria-hidden="true"><img src="/logo.png" width="56" height="56" alt="" /></span>
           <p className="pro-brand">demà, millor<span className="brand-dot">.</span> <span className="pro-brand-tag">Panell professional</span></p>
         </div>
         <nav className="pro-tabs" aria-label="Seccions">
