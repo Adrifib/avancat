@@ -66,10 +66,29 @@ class PatientPermissionsTests(Base):
         self.assertIsNone(again["patient_contact"])
         self.reports_closed(self.pro, 403)
 
-    @unittest.expectedFailure  # pendent a community: list_medication fa servir own_relation
-    def test_revoked_professional_cannot_list_medication(self):
+    def nothing_old_visible(self, status):
+        """El que el professional veu del xat i la medicació: tancat (409) o buit després de tornar a acceptar."""
+        for path in (self.care + "/medication-requests", self.care + "/messages"):
+            found = self.call("GET", path, status, client=self.pro)
+            if status == 200:
+                self.assertEqual(found.json(), [])
+        export = self.call("GET", "/export", client=self.pro).json()["community"]
+        self.assertEqual((export["care_messages"], export["medication_requests"]), ([], []))
+        detail = self.call("GET", self.mine, client=self.pro).json()
+        self.assertEqual((detail["unread"], detail["open_medication_requests"]), (0, 0))
+
+    def test_old_chat_and_medication_stay_hidden_after_revoking_and_linking_again(self):
+        self.call("POST", self.care + "/messages", 201, json={"body": "Missatge fictici"})
+        self.assertEqual(len(self.call("GET", self.care + "/medication-requests", client=self.pro).json()), 1)
+
         self.call("PUT", self.care, json={"action": "revoke"})
-        self.call("GET", self.care + "/medication-requests", 409, client=self.pro)
+        self.nothing_old_visible(409)
+        self.call("POST", "/pro/patients", 201, client=self.pro, json=self.invite)
+        self.nothing_old_visible(409)
+        self.call("PUT", self.care, json={"action": "accept"})
+        self.nothing_old_visible(200)
+        self.call("PUT", f"{self.care}/medication-requests/{self.request}", 404, client=self.pro,
+                  json={"status": "accepted"})
 
 
 if __name__ == "__main__":
