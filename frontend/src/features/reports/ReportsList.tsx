@@ -65,7 +65,7 @@ export default function ReportsList({ version = 0 }: { version?: number }) {
         <p className={`reports-sharing ${data.shared_with.length ? "on" : ""}`} data-testid="reports-sharing">
           {data.shared_with.length
             ? <><ShieldCheck size={18} aria-hidden="true" />Els veu: {data.shared_with.join(", ")}.</>
-            : <><ShieldAlert size={18} aria-hidden="true" />No els comparteixes amb cap professional. Ho pots activar a Perfil → Professionals associats → «Informes».</>}
+            : <><ShieldAlert size={18} aria-hidden="true" />No els comparteixes amb cap professional. Ho pots activar a Menú → Contacte professional → «Informes».</>}
         </p>
       )}
       {loading && !data && <Loading label="Carregant els informes…" />}
