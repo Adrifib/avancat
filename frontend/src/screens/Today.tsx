@@ -195,14 +195,20 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
                 {ms && prediction.target_window && (
                   <p className="forecast-window">Pròximes 24 h · fins {formatDateTime(prediction.target_window.end_at)}</p>
                 )}
-                {!prediction.target_window && !entryToday && prediction.data_sufficiency.level !== "insufficient" && (
+                {!ms && (
+                  <p className="forecast-window" data-testid="prediction-index-window">
+                    Calculat el {formatDateTime(prediction.target_window?.start_at ?? prediction.generated_at)}
+                    {prediction.target_window && <> · es manté fins al {formatDateTime(prediction.target_window.end_at)}, quan es tornarà a calcular amb el diari</>}
+                  </p>
+                )}
+                {!prediction.target_window && !entryToday && (!ms || prediction.data_sufficiency.level !== "insufficient") && (
                   <p className="forecast-window" data-testid="prediction-needs-checkin">{ms ? "Fes el registre d'avui per fixar la previsió." : "Fes el registre d'avui per actualitzar l'índex."}</p>
                 )}
               </div>
             </div>
             {!ms && (
               <p className="banner" role="note" data-testid="prediction-trend-notice" style={{ margin: 0 }}>
-                <strong>Índex experimental de tendència, no una probabilitat.</strong> Per a {diseaseLabel(disease)} compara els teus registres amb el teu dia habitual. No està validat clínicament i no fa diagnòstics.
+                <strong>Índex experimental de tendència, no una probabilitat.</strong> Per a {diseaseLabel(disease)} només mesura si els teus símptomes han empitjorat en els últims dies segons el teu diari. No està validat clínicament i no fa diagnòstics.
               </p>
             )}
             {ms ? <>
@@ -221,7 +227,7 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
             </> : (
               <details className="forecast-what" data-testid="prediction-what">
                 <summary>Què indica aquest índex?</summary>
-                <p style={{ margin: ".4rem 0 0" }}>Va de 0 a 100: com més alt, més s’allunyen els teus registres recents del teu dia habitual. No diu la probabilitat que passi res ni distingeix tipus d’episodi. Si notes un {words.name}, anota-ho i parla-ho amb el teu equip sanitari.</p>
+                <p style={{ margin: ".4rem 0 0" }}>Compara els registres del diari dels últims 3 dies amb els dies anteriors i amb el teu nivell de les setmanes passades. Només compta l’empitjorament: 0 vol dir que no se n’ha detectat cap (també si has millorat) i 100, l’empitjorament més gran que pot mesurar l’escala. Es calcula un cop i es manté 24 hores. No és una probabilitat ni un diagnòstic, i no distingeix tipus d’episodi. Si notes un {words.name}, anota-ho i parla-ho amb el teu equip sanitari.</p>
               </details>
             )}
             {data?.recent_crisis && (
@@ -230,7 +236,11 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
               </p>
             )}
             {prediction.score == null || !level ? (
-              <p className="forecast-empty" data-testid="prediction-empty"><strong>{ms ? "Sense estimació." : "Sense índex."}</strong> Encara no hi ha prou registres; {ms ? "això no vol dir un risc del 0\u00a0%" : "no mostrem cap xifra fins que n’hi hagi"}. Continua amb el registre diari.</p>
+              <p className="forecast-empty" data-testid="prediction-empty"><strong>{ms ? "Sense estimació." : "Sense índex."}</strong> {ms
+                ? "Encara no hi ha prou registres; això no vol dir un risc del 0\u00a0%. Continua amb el registre diari."
+                : !entryToday
+                  ? "Falta el registre d’avui: l’índex necessita la resposta d’avui i la d’almenys un altre dia recent. No mostrem cap xifra fins aleshores."
+                  : "Encara no hi ha prou registres; no mostrem cap xifra fins que n’hi hagi. Continua amb el registre diari."}</p>
             ) : (
               <>
                 <Gauge value={prediction.score}
@@ -247,7 +257,7 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
                 ) : (
                   /* Fora de l'EM no hi ha bandes ni consells: només què vol dir l'escala. */
                   <p style={{ textAlign: "center", margin: ".25rem 0 0", fontSize: ".9375rem" }} data-testid="prediction-index-scale">
-                    0 = com el teu dia habitual · 100 = molt diferent. Resumeix els últims registres; no diu què passarà.
+                    0 = cap empitjorament detectat respecte dels dies anteriors (també si has millorat) · 100 = l’empitjorament més gran de l’escala. No és una probabilitat ni un diagnòstic.
                   </p>
                 )}
                 {confidence && (
@@ -263,7 +273,7 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
             )}
             <p style={{ textAlign: "center", margin: 0 }}>
               <span className="disclaimer" data-testid="prediction-disclaimer"><FlaskConical size={14} aria-hidden="true" />
-                {prediction.disclaimer || "Estimació experimental — model simulat, no validat clínicament"}</span>
+                {prediction.disclaimer || (ms ? "Estimació experimental — model simulat, no validat clínicament" : "Índex experimental — no validat clínicament")}</span>
             </p>
           </section>
 
@@ -328,7 +338,9 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
             </div>
             <div className="uncertainty-row">
               <span className="icon-bubble" aria-hidden="true"><FlaskConical size={18} /></span>
-              <p>Model experimental amb dades simulades. No fa diagnòstics ni substitueix el teu equip sanitari.</p>
+              <p>{ms
+                ? "Model experimental amb dades simulades. No fa diagnòstics ni substitueix el teu equip sanitari."
+                : "Índex experimental calculat només amb el teu diari, pendent de validació clínica. No fa diagnòstics ni substitueix el teu equip sanitari."}</p>
             </div>
             <div className="uncertainty-row">
               <span className="icon-bubble" aria-hidden="true"><Database size={18} /></span>
@@ -339,7 +351,7 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
               <WeatherBlock weather={prediction.weather} />
               <dl className="facts">
                 {ms && <div><dt>Finestra</dt><dd>{prediction.target_window ? `${formatDateTime(prediction.target_window.start_at)} – ${formatDateTime(prediction.target_window.end_at)}` : "—"}</dd></div>}
-                <div><dt>Emesa</dt><dd>{formatTime(prediction.generated_at)}</dd></div>
+                <div><dt>Emesa</dt><dd>{ms ? formatTime(prediction.generated_at) : formatDateTime(prediction.generated_at)}</dd></div>
               </dl>
               {prediction.missing_inputs.length > 0 && <p className="note" style={{ margin: 0 }}>{plural(prediction.missing_inputs.length, "entrada", "entrades")} sense dades recents.</p>}
             </details>
@@ -354,7 +366,7 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
 
       {data && data.pending.length > 0 && (
         <section className="card">
-          <p>Tens {data.pending.length === 1 ? "una finestra tancada" : `${data.pending.length} finestres tancades`} per confirmar. Així el model aprèn de tu.</p>
+          <p>Tens {data.pending.length === 1 ? "una finestra tancada" : `${data.pending.length} finestres tancades`} per confirmar. {ms ? "Així el model aprèn de tu." : "Les respostes ajudaran a avaluar l’índex; no en canvien el càlcul."}</p>
           <Button variant="secondary" onClick={onDiary}>Confirma-ho a Diari</Button>
         </section>
       )}

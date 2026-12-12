@@ -315,7 +315,9 @@ function Personal({ session, onSaved }: { session: Session; onSaved: (session: S
               </label>
             ))}
           </fieldset>
-          <p>Com et trobes en un dia habitual? La predicció compara cada registre amb aquesta referència.</p>
+          <p data-testid="profile-reference-note">{diseaseOf(profile) === "ms" || !diseaseOf(profile)
+            ? "Com et trobes en un dia habitual? La predicció compara cada registre amb aquesta referència."
+            : "Com et trobes en un dia habitual? Queda com a referència al teu perfil; l’índex de tendència no la fa servir, només compara els registres del teu diari."}</p>
           {reference.map((item) => (
             <label key={item.id} className="profile-field">
               {item.label} (habitual)
