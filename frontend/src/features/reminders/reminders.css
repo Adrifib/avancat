@@ -1,0 +1,14 @@
+.reminders { display: grid; gap: .85rem; margin-top: 1rem; padding: 1.25rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-card); box-shadow: var(--shadow-soft); }
+.reminders p, .reminders h2 { margin: 0; }
+.reminders h2 { font-size: 1.125rem; }
+.reminders-head { display: flex; gap: .85rem; align-items: center; }
+.reminders-icon { display: grid; place-items: center; flex: none; width: 48px; height: 48px; border-radius: 50%; background: var(--primary-pastel); color: var(--primary-dark); transition: background var(--t) var(--ease), color var(--t) var(--ease); }
+.reminders-on .reminders-icon { background: var(--grad-ocean); color: #fff; }
+.reminders-state { color: var(--muted); font-size: .9375rem; }
+.reminders-on .reminders-state { color: var(--primary-dark); font-weight: 600; }
+.reminders-slots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; margin: 0; padding: 0; list-style: none; }
+.reminders-slots li { padding: .7rem .25rem; border-radius: var(--radius-btn); background: var(--bg); border: 1px solid var(--line); text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--muted); }
+.reminders-on .reminders-slots li { background: var(--primary-pastel); border-color: transparent; color: var(--primary-dark); }
+.reminders-help { padding: .85rem 1rem; border-radius: var(--radius); background: var(--warn-soft); color: var(--warn); }
+.reminders-notice:empty { display: none; }
+@media (prefers-reduced-motion: reduce) { .reminders-icon { transition: none; } }
