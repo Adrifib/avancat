@@ -147,9 +147,6 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
         )}
       </div>
 
-      <CareCard />
-      <ForumEntry />
-
       {loading && !data && <Loading label="Calculant l’estimació…" />}
       {error && <ErrorState message={error} onRetry={reload} />}
 
@@ -251,6 +248,10 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
           </section>
         </>
       )}
+
+      {/* Equip sanitari i comunitat: després de la previsió, abans del registre (ordre de la direcció d'art). */}
+      <CareCard />
+      <ForumEntry />
 
       {/* 7–8. Registre diari per categories i botó de desar */}
       <section className="log" aria-labelledby="log-title" id="registre">

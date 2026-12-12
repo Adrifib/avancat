@@ -339,3 +339,6 @@ dd { margin: 0; font-weight: 700; }
 .forecast-what { margin: 0; }
 .forecast-what summary { cursor: pointer; font-weight: 700; }
 .forecast-what ul { margin: .4rem 0 0; padding-left: 1.1rem; }
+.values-quiet { margin-top: .35rem; font-size: .875rem; color: var(--muted); }
+.values-quiet summary { cursor: pointer; font-weight: 600; min-height: 32px; display: flex; align-items: center; }
+.values-quiet .values { margin-top: .35rem; }

@@ -10,6 +10,7 @@ són inventats, no hi ha noms, DNI ni correus. Accés per provar-ho: pacients am
 """
 import json
 import os
+import re
 import random
 import secrets
 from datetime import UTC, date, datetime, time, timedelta
@@ -109,7 +110,7 @@ class Builder:
         row = self.conn.execute("""
             INSERT INTO users (id, alias, name, demo, password_hash, password_salt, profile, consents)
             VALUES (?, ?, ?, 0, ?, ?, ?, ?) RETURNING *
-        """, (str(uuid4()), alias, f"Compte fictici {alias}", self.hash, self.salt, json.dumps(profile),
+        """, (str(uuid4()), alias, re.split(r"[._]", username)[0].capitalize(), self.hash, self.salt, json.dumps(profile),
               json.dumps(consents))).fetchone()
         store.set_username(self.conn, row["id"], username, validate=False)
         store.set_role(self.conn, row["id"], role, verification, fictitious=True)

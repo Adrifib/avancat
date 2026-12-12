@@ -8,6 +8,8 @@ import { Button, Card, Empty, ErrorState, Loading } from "../ui";
 import { useLoad } from "../ui/useLoad";
 import ReportsList from "../features/reports/ReportsList";
 
+const WELLBEING = new Set(["fatigue", "sleep_quality", "activity", "stress", "mood"]);
+
 function lastDays(today: string, count: number) {
   const [year, month, day] = today.split("-").map(Number);
   return Array.from({ length: count }, (_, index) => {
@@ -137,11 +139,26 @@ export default function Diary({ catalog, onEdit, version, today }: { catalog: Ca
                       {entry.usual ? "Com sempre" : entry.worsening ? "Empitjorament indicat" : entry.worsening === false ? "Sense empitjorament" : "Empitjorament: no ho sé"}
                       {!entry.complete && " · incomplet"}
                     </p>
-                    <ul className="values">
-                      {Object.entries(entry.values).map(([id, value]) => (
+                    {(() => {
+                      // Es mostren els valors que diuen alguna cosa; els «Cap»/«No» queden plegats però no s'amaguen.
+                      const all = Object.entries(entry.values);
+                      const shownValues = all.filter(([id, value]) => WELLBEING.has(id) || (value != null && value !== 0));
+                      const quiet = all.filter((item) => !shownValues.includes(item));
+                      const item = ([id, value]: [string, number | null]) => (
                         <li key={id}><span aria-hidden="true">{EMOJI[id] ?? "•"} </span><span>{label(id)}</span> <strong>{answer(id, value)}</strong></li>
-                      ))}
-                    </ul>
+                      );
+                      return (
+                        <>
+                          <ul className="values">{shownValues.map(item)}</ul>
+                          {quiet.length > 0 && (
+                            <details className="values-quiet">
+                              <summary>{quiet.length === 1 ? "1 resposta més sense canvis" : `${quiet.length} respostes més sense canvis`}</summary>
+                              <ul className="values">{quiet.map(item)}</ul>
+                            </details>
+                          )}
+                        </>
+                      );
+                    })()}
                   </li>
                 ))}
               </ul>

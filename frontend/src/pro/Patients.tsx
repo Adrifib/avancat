@@ -1,4 +1,4 @@
-import { FileText, Mail, Phone, Pill, Send, ShieldAlert, ShieldCheck, UserPlus } from "lucide-react";
+import { BellRing, FileText, Mail, MessageCircle, Phone, Pill, Search, Send, ShieldAlert, ShieldCheck, UserPlus, Users } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, errorMessage, write } from "../api";
@@ -19,6 +19,12 @@ const KINDS: Record<MedicationRequest["kind"], string> = {
 const REQUEST_STATUS: Record<MedicationRequest["status"], string> = {
   pending: "Pendent", accepted: "Acceptada", rejected: "Rebutjada", needs_visit: "Cal una visita", cancelled: "Cancel·lada pel pacient",
 };
+const shortDay = new Intl.DateTimeFormat("ca-ES", { day: "numeric", month: "short" });
+function shortRange(start: string, end: string) {
+  const day = (value: string) => { const [y, m, d] = value.split("-").map(Number); return shortDay.format(new Date(y, m - 1, d)); };
+  return `${day(start)} – ${day(end)}`;
+}
+
 const PREFERRED = { chat: "Xat", phone: "Telèfon", email: "Correu" };
 const PERMISSIONS = { daily: "Diari", episodes: "Episodis", predictions: "Predicció", costs: "Costos", reports: "Informes" };
 
@@ -230,7 +236,7 @@ function Reports({ relation, onChange }: { relation: RelationDetail; onChange: (
                     <span className="report-body">
                       <span className="report-title">
                         <span className={`report-kind report-kind-${report.kind}`}>{report.kind === "weekly" ? "Setmanal" : "Crisi"}</span>
-                        {formatDate(report.period_start)} – {formatDate(report.period_end)}
+                        <span title={`${formatDate(report.period_start)} – ${formatDate(report.period_end)}`}>{shortRange(report.period_start, report.period_end)}</span>
                       </span>
                       {report.highlight && <span className="note">{report.highlight}</span>}
                     </span>
@@ -359,12 +365,67 @@ function MyContact({ me, onMe }: { me: ProMe; onMe: (me: ProMe) => void }) {
   );
 }
 
+function Overview({ items, onOpen }: { items: RelationDetail[]; onOpen: (id: string) => void }) {
+  const active = items.filter((item) => item.status === "active");
+  const pending = items.filter((item) => item.status === "pending" && item.can_answer);
+  const messages = active.reduce((sum, item) => sum + item.unread, 0);
+  const reports = active.reduce((sum, item) => sum + (item.reports.unread ?? 0), 0);
+  const requests = active.reduce((sum, item) => sum + item.open_medication_requests, 0);
+  const priority = active
+    .map((item) => ({ item, score: (item.reports.unread ?? 0) * 2 + item.unread * 3 + item.open_medication_requests * 3 }))
+    .filter(({ score }) => score > 0)
+    .sort((a, b) => b.score - a.score);
+  const tiles = [
+    { label: "Pacients actius", value: active.length, Icon: Users },
+    { label: "Missatges nous", value: messages, Icon: MessageCircle },
+    { label: "Informes per llegir", value: reports, Icon: FileText },
+    { label: "Peticions de medicació", value: requests, Icon: Pill },
+  ];
+  return (
+    <div className="stack pro-overview" data-testid="pro-overview">
+      <div className="pro-hero">
+        <h2>Resum del dia</h2>
+        <p>Tria un pacient per veure el xat, les peticions, el contacte i els informes que t’ha compartit.</p>
+      </div>
+      <ul className="pro-kpis">
+        {tiles.map(({ label, value, Icon }) => (
+          <li key={label} className={value > 0 && label !== "Pacients actius" ? "pro-kpi pro-kpi-hot" : "pro-kpi"}>
+            <span className="pro-kpi-icon"><Icon size={20} aria-hidden="true" /></span>
+            <strong>{value}</strong><span>{label}</span>
+          </li>
+        ))}
+      </ul>
+      <section className="card stack" aria-labelledby="pro-priority-title">
+        <h3 id="pro-priority-title"><BellRing size={18} aria-hidden="true" /> Per revisar</h3>
+        {pending.length > 0 && <p className="note">{pending.length === 1 ? "1 pacient et demana" : `${pending.length} pacients et demanen`} seguiment.</p>}
+        {priority.length === 0 ? <Empty>Ho tens tot al dia.</Empty> : (
+          <ul className="pro-priority">
+            {priority.slice(0, 8).map(({ item }) => (
+              <li key={item.id}>
+                <button type="button" className="pro-priority-item" onClick={() => onOpen(item.id)}>
+                  <Who relation={item} />
+                  <span className="pro-priority-why">
+                    {item.unread > 0 && <span>{item.unread === 1 ? "1 missatge" : `${item.unread} missatges`}</span>}
+                    {(item.reports.unread ?? 0) > 0 && <span>{item.reports.unread === 1 ? "1 informe" : `${item.reports.unread} informes`}</span>}
+                    {item.open_medication_requests > 0 && <span>{item.open_medication_requests === 1 ? "1 petició" : `${item.open_medication_requests} peticions`}</span>}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
+
 export default function Patients({ me, onMe }: { me: ProMe; onMe: (me: ProMe) => void }) {
   const verified = me.badge === "verified_professional";
   const { data, error, loading, reload } = useLoad(
     () => (verified ? api<RelationDetail[]>("/pro/patients") : Promise.resolve([] as RelationDetail[])), [verified],
   );
   const [selected, setSelected] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
 
   if (!verified) {
     return (
@@ -375,19 +436,27 @@ export default function Patients({ me, onMe }: { me: ProMe; onMe: (me: ProMe) =>
     );
   }
 
+  const visible = (data ?? []).filter((item) => item.counterpart.username.toLowerCase().includes(query.trim().toLowerCase()));
   const groups: [string, RelationDetail[]][] = [
-    ["Actius", (data ?? []).filter((item) => item.status === "active")],
-    ["Pendents", (data ?? []).filter((item) => item.status === "pending")],
-    ["Finalitzats", (data ?? []).filter((item) => item.status === "rejected" || item.status === "revoked")],
+    ["Actius", visible.filter((item) => item.status === "active")],
+    ["Pendents", visible.filter((item) => item.status === "pending")],
+    ["Finalitzats", visible.filter((item) => item.status === "rejected" || item.status === "revoked")],
   ];
   return (
     <div className="pro-patients">
-      <aside className="stack" aria-label="Pacients associats">
+      <aside className="stack pro-sidebar" aria-label="Pacients associats">
         <h1>Pacients</h1>
         <Invite onDone={() => void reload()} />
         {loading && !data && <Loading />}
         {error && <ErrorState message={error} onRetry={reload} />}
         {data && data.length === 0 && <Empty>Encara no tens pacients associats.</Empty>}
+        {data && data.length > 4 && (
+          <label className="pro-search">
+            <Search size={18} aria-hidden="true" />
+            <input type="search" value={query} placeholder="Cerca un pacient" aria-label="Cerca un pacient"
+              onChange={(event) => setQuery(event.target.value)} data-testid="pro-search" />
+          </label>
+        )}
         {groups.filter(([, items]) => items.length > 0).map(([label, items]) => (
           <section key={label} aria-label={label}>
             <h2 className="pro-group">{label}</h2>
@@ -414,7 +483,7 @@ export default function Patients({ me, onMe }: { me: ProMe; onMe: (me: ProMe) =>
       </aside>
       <section className="pro-detail" aria-label="Fitxa del pacient">
         {selected ? <Detail key={selected} id={selected} onChange={() => void reload()} />
-          : <Empty>Tria un pacient per veure el xat, les peticions i el contacte.</Empty>}
+          : <Overview items={data ?? []} onOpen={setSelected} />}
       </section>
     </div>
   );
