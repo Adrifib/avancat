@@ -12,7 +12,7 @@ const SOURCES: Record<Weather["source"], string> = {
   missing: "Sense dades meteorològiques",
 };
 const LEVELS = {
-  insufficient: "Baixa · estimació de referència",
+  insufficient: "Baixa",
   preliminary: "Preliminar",
   personal: "Amb ajust personal",
 };
@@ -121,7 +121,10 @@ export default function Today({ today, timezone, onCheckin, onEpisodes, onDiary,
           <dl className="facts">
             <div data-testid="prediction-confidence">
               <dt>Suficiència de les dades</dt>
-              <dd data-testid="prediction-evidence">{LEVELS[prediction.data_sufficiency.level]}</dd>
+              <dd data-testid="prediction-evidence">
+                {LEVELS[prediction.data_sufficiency.level]}
+                {prediction.data_sufficiency.level === "insufficient" && prediction.score != null && " · estimació de referència"}
+              </dd>
               <dd>{formatNumber(prediction.data_sufficiency.coverage * 100, "%", 0)} dels darrers set dies amb registre</dd>
             </div>
             <div>

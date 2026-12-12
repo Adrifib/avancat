@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, errorMessage, write } from "../api";
 import { formatDateTime, fromLocalInput, localDateTimeInput } from "../format";
@@ -27,6 +27,7 @@ const TYPE_SOURCES: Record<EpisodeTypeSource, string> = {
   self_reported: "Descripció pròpia",
   clinician_reported: "Valoració d’un professional que he rebut",
 };
+const REGISTER_BUTTON_ID = "episode-register";
 
 async function supportsEpisodeReports(signal: AbortSignal) {
   // The forecast and episode endpoints can be upgraded independently.
@@ -50,8 +51,17 @@ export default function Episodes({ catalog, timezone, onClose }: {
   const [notice, setNotice] = useState("");
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const sending = useRef(false);
+  const returnFocusTo = useRef<string | null>(null);
+  const isEditing = editing !== null;
   const symptoms = catalog.filter(item => item.category === "symptom" || editing?.value.symptoms.includes(item.id));
   const label = (id: string) => catalog.find((item) => item.id === id)?.label ?? id;
+
+  useEffect(() => {
+    if (isEditing || busy || !returnFocusTo.current) return;
+    const opener = document.getElementById(returnFocusTo.current);
+    returnFocusTo.current = null;
+    (opener ?? document.getElementById(REGISTER_BUTTON_ID))?.focus();
+  }, [isEditing, busy]);
 
   async function run(action: () => Promise<void>) {
     if (sending.current) return;
@@ -99,7 +109,8 @@ export default function Episodes({ catalog, timezone, onClose }: {
     });
   }
 
-  function edit(episode?: Episode) {
+  function edit(opener: HTMLButtonElement, episode?: Episode) {
+    returnFocusTo.current = opener.id;
     setNotice("");
     setFormError(null);
     if (episode) {
@@ -134,7 +145,7 @@ export default function Episodes({ catalog, timezone, onClose }: {
             <fieldset className="choice stack" disabled={busy}>
               <p className="note">Hora de la teva zona: {timezone}</p>
               <Field label="Inici" htmlFor="episode-start">
-                <input id="episode-start" name="start" type="datetime-local" defaultValue={toInput(value.start_at)} required />
+                <input id="episode-start" name="start" type="datetime-local" defaultValue={toInput(value.start_at)} autoFocus required />
               </Field>
               <Field label="Final (opcional)" htmlFor="episode-end">
                 <input id="episode-end" name="end" type="datetime-local" defaultValue={toInput(value.end_at)} />
@@ -177,10 +188,10 @@ export default function Episodes({ catalog, timezone, onClose }: {
                     <legend>Tipus d’episodi declarat (opcional)</legend>
                     <Field label="Tipus declarat" htmlFor="episode-reported-type">
                       <select id="episode-reported-type" value={value.reported_type ?? ""}
-                        onChange={event => {
-                          const reportedType = (event.target.value as ReportedEpisodeType) || null;
-                          set(reportedType ? { reported_type: reportedType } : { reported_type: null, type_source: null });
-                        }}>
+                        onChange={event => set({
+                          reported_type: (event.target.value as ReportedEpisodeType) || null,
+                          type_source: null,
+                        })}>
                         <option value="">Sense tipus declarat</option>
                         {Object.entries(REPORTED_TYPES).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
                       </select>
@@ -212,7 +223,8 @@ export default function Episodes({ catalog, timezone, onClose }: {
           </form>
         ) : (
           <>
-            <Button disabled={busy || !!confirmDelete} onClick={() => edit()}>Registra un episodi</Button>
+            <Button id={REGISTER_BUTTON_ID} disabled={busy || !!confirmDelete}
+              onClick={event => edit(event.currentTarget)}>Registra un episodi</Button>
             {notice && <p className="notice" role="status">{notice}</p>}
             {loading && !data && <Loading />}
             {error && <ErrorState message={error} onRetry={reload} />}
@@ -224,7 +236,8 @@ export default function Episodes({ catalog, timezone, onClose }: {
                     <div className="entry-head">
                       <strong>{formatDateTime(episode.start_at, timezone)}</strong>
                       <div className="row">
-                        <Button variant="ghost" disabled={busy || !!confirmDelete} onClick={() => edit(episode)}>Edita</Button>
+                        <Button id={`episode-edit-${episode.id}`} variant="ghost" disabled={busy || !!confirmDelete}
+                          onClick={event => edit(event.currentTarget, episode)}>Edita</Button>
                         <Button variant="danger" disabled={busy || !!confirmDelete} onClick={() => setConfirmDelete(episode.id)}>Esborra</Button>
                       </div>
                     </div>

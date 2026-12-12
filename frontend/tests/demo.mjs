@@ -122,6 +122,23 @@ async function run() {
   });
 
 
+  await step("Obrir i cancel·lar el formulari d’episodis amb el teclat", async () => {
+    const launcher = target("episodes-open");
+    await launcher.focus();
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Episodis" });
+    const register = dialog.getByRole("button", { name: "Registra un episodi", exact: true });
+    await register.focus();
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.activeElement?.id === "episode-start");
+    await dialog.getByRole("button", { name: "Cancel·la", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.activeElement?.id === "episode-register");
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert(await launcher.evaluate(element => document.activeElement === element));
+  });
+
   await step("Desar un check-in i comprovar que un zero es conserva", async () => {
     await target("checkin-open").click();
     await fillFatigue(0);
@@ -245,7 +262,7 @@ async function run() {
     assert.deepEqual(forecast.pending, []);
     assert.deepEqual((await successful(await api("/daily"))).entries, []);
     await target("prediction-score").filter({ hasText: `${forecast.current.score} %` }).waitFor();
-    await target("prediction-evidence").filter({ hasText: /Baixa/ }).waitFor();
+    await target("prediction-evidence").filter({ hasText: /^Baixa · estimació de referència$/ }).waitFor();
     await checkTypes(forecast.current, "unavailable");
     await noOverflow("Compte nou");
   });
@@ -286,7 +303,8 @@ async function run() {
     await target(`episode-type-${first.id}`).filter({ hasText: /Sospita pròpia/ }).waitFor();
     await checkTypes((await successful(await api("/predictions"))).current, "unavailable");
 
-    await dialog.getByRole("button", { name: "Edita", exact: true }).click();
+    const edit = dialog.getByRole("button", { name: "Edita", exact: true });
+    await edit.click();
     assert.equal(await start.inputValue(), "2026-01-15T05:10");
     assert.equal(await end.inputValue(), "2026-01-15T07:15");
     assert.equal(await symptom.getAttribute("aria-pressed"), "true");
@@ -310,7 +328,17 @@ async function run() {
     }
     await target(`episode-type-${first.id}`).filter({ hasText: /Valoració d’un professional/ }).waitFor();
 
-    await dialog.getByRole("button", { name: "Edita", exact: true }).click();
+    await edit.click();
+    await page.waitForFunction(() => document.activeElement?.id === "episode-start");
+    assert.equal(await source.inputValue(), "clinician_reported");
+    await type.selectOption("pseudo");
+    assert.equal(await source.inputValue(), "");
+    assert(await source.evaluate(field => field.validity.valueMissing));
+    await dialog.getByRole("button", { name: "Cancel·la", exact: true }).click();
+    await page.waitForFunction(id => document.activeElement?.id === id, `episode-edit-${first.id}`);
+
+    await edit.click();
+    assert.equal(await source.inputValue(), "clinician_reported");
     await type.selectOption("");
     assert(await source.isDisabled());
     const cleared = await mutation("PUT", `/episodes/${first.id}`, () => button("Desa l’episodi").click());
@@ -318,6 +346,7 @@ async function run() {
     assert.equal(cleared.type_source, null);
     assert.equal(cleared.recorded_at, first.recorded_at);
     await target(`episode-type-${first.id}`).waitFor({ state: "hidden" });
+    await page.waitForFunction(id => document.activeElement?.id === id, `episode-edit-${first.id}`);
     await noOverflow("Episodis");
   });
 }
