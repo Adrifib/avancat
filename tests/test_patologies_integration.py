@@ -42,7 +42,7 @@ class SharedCare(Base):
             self.assertFalse(revoked.get(field))
         self.assertFalse(revoked["reports"]["shared"])
 
-    def test_seventy_additional_patients_on_restart(self):
+    def test_one_demo_patient_per_new_disease_on_restart(self):
         with self.db() as conn, conn:
             population.seed(conn)
         with self.db() as conn, conn:
@@ -57,8 +57,8 @@ class SharedCare(Base):
                         FROM users u JOIN account_roles r ON r.user_id=u.id
                         WHERE r.role='patient' AND r.fictitious=1 AND json_extract(u.profile,'$.disease')=?
                     """, (code,)).fetchall()
-                    self.assertEqual(len(rows), 10)
-                    self.assertTrue(all(row["linked"] for row in rows))
+                    self.assertEqual(len(rows), 1)
+                    self.assertTrue(rows[0]["linked"])
 
 
 class DiseaseJourney(unittest.TestCase):
