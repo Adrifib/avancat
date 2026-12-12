@@ -11,6 +11,7 @@ import Episodes from "./screens/Episodes";
 import Onboarding from "./screens/Onboarding";
 import Today from "./screens/Today";
 import Welcome from "./screens/Welcome";
+import { refreshHomeWidget } from "./widgetBridge";
 import type { CatalogItem, Daily, Journal, Session } from "./types";
 import { Button, ErrorState, Loading } from "./ui";
 import { useDialog } from "./ui/useDialog";
@@ -52,11 +53,11 @@ function Private({ session, onSession }: { session: Session; onSession: (session
 
   useEffect(() => { void loadBasics(); }, [loadBasics, version]);
 
-  // El widget de Windows (panell de Widgets) es refresca quan canvia la ratxa o el registre d'avui.
+  // El widget de la pantalla d'inici (pop amb la ratxa) es refresca quan canvia la ratxa o el registre d'avui.
   const doneToday = !!todayEntry?.complete;
   useEffect(() => {
-    if (streak != null) navigator.serviceWorker?.controller?.postMessage({ type: "widgets:refresh" });
-  }, [streak, doneToday]);
+    if (streak != null) refreshHomeWidget(streak, doneToday, session.today);
+  }, [streak, doneToday, session.today]);
 
   // El fòrum no fa servir dades de salut: es manté encara que es retiri aquest permís.
   const tabs = health ? TABS : TABS.filter((item) => item.id === "perfil" || item.id === "forum");
