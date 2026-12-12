@@ -1,4 +1,8 @@
-"""Programador persistent: decideix quina franja toca, la reserva a SQLite i n'envia l'avís un sol cop."""
+"""Programador persistent: decideix què toca avisar, ho reserva a SQLite i ho envia un sol cop.
+
+Tres menes d'avís: el registre del dia (per franges), un missatge nou d'un professional i la prova que
+demana la persona. Els missatges es llegeixen del xat ja desat; el xat no sap que aquest mòdul existeix.
+"""
 import json
 import logging
 import math
@@ -17,7 +21,9 @@ SLOTS = (12, 18, 21)
 DEFAULT_TIMEZONE = "Europe/Madrid"
 GRACE = timedelta(minutes=30)  # passat aquest marge la franja es perd: no s'envien avisos endarrerits
 BACKOFF_SECONDS = (60, 300)    # espera abans del segon i del tercer intent, l'últim
-TICK_SECONDS = 30
+TICK_SECONDS = 10
+MESSAGE_WINDOW = timedelta(hours=6)  # més antics ja no s'avisen, per exemple després d'una aturada llarga
+TEST_SECONDS = 120
 KEEP_DAYS = 7
 
 CANDIDATES = """
@@ -63,9 +69,9 @@ def transaction(conn):
 def pending(conn, session_hash, key_id, now):
     """Subscripció i franja que toca enviar ara, o None si ja no cal: sessió, permís, hora i registre del dia."""
     row = conn.execute(CANDIDATES + " AND s.session_hash = ?", (key_id, now.isoformat(), session_hash)).fetchone()
-    if row is None:
+    if row is None or not row["checkin"]:
         return None
-    due = due_slot(now, json.loads(row["profile"]).get("timezone", DEFAULT_TIMEZONE))
+    due = due_slot(now, json.loads(row["profile"]).get("timezone") or DEFAULT_TIMEZONE)
     if due is None or due[2].timestamp() < row["created_at"]:
         return None
     if conn.execute(
@@ -104,23 +110,129 @@ def unchanged(conn, job, key_id, now):
     return latest is not None and all(latest[key] == job[key] for key in ("endpoint", "day", "slot"))
 
 
+def settle(conn, job, result, now):
+    """(estat final, pròxim intent). Dins d'una transacció: una subscripció caducada s'elimina aquí."""
+    if result.state == "gone":
+        # Si mentrestant s'ha renovat, l'endpoint nou es conserva.
+        conn.execute("DELETE FROM reminder_subscriptions WHERE session_hash = ? AND endpoint = ?",
+                     (job["session_hash"], job["endpoint"]))
+        return "failed", None
+    if result.state == "retry":
+        if job["attempts"] > len(BACKOFF_SECONDS):
+            return "failed", None
+        wait = max(BACKOFF_SECONDS[job["attempts"] - 1], result.retry_after or 0)
+        return "retry", math.ceil(now.timestamp()) + wait
+    return result.state, None
+
+
 def finish(conn, job, result, now):
-    state, retry_at = result.state, None
     with transaction(conn):
-        if state == "gone":
-            # Si mentrestant s'ha renovat, l'endpoint nou es conserva.
-            conn.execute("DELETE FROM reminder_subscriptions WHERE session_hash = ? AND endpoint = ?",
-                         (job["session_hash"], job["endpoint"]))
-            state = "failed"
-        elif state == "retry":
-            if job["attempts"] > len(BACKOFF_SECONDS):
-                state = "failed"
-            else:
-                wait = max(BACKOFF_SECONDS[job["attempts"] - 1], result.retry_after or 0)
-                retry_at = math.ceil(now.timestamp()) + wait
+        state, retry_at = settle(conn, job, result, now)
         conn.execute("""
-            UPDATE reminder_deliveries SET state = ?, retry_at = ? WHERE session_hash = ? AND day = ? AND slot = ?
-        """, (state, retry_at, job["session_hash"], job["day"], job["slot"]))
+            UPDATE reminder_deliveries SET state = ?, retry_at = ?, reason = ?
+            WHERE session_hash = ? AND day = ? AND slot = ?
+        """, (state, retry_at, result.reason, job["session_hash"], job["day"], job["slot"]))
+
+
+def device(conn, session_hash, key_id, now):
+    return conn.execute(CANDIDATES + " AND s.session_hash = ?", (key_id, now.isoformat(), session_hash)).fetchone()
+
+
+def unread_messages(conn, row, now):
+    """Missatges de professionals que aquest dispositiu encara no ha vist ni estava avisat abans d'activar-los.
+
+    Mateixes condicions que el xat: vincle actiu, professional verificat i res d'un vincle anterior. El fòrum
+    és en una altra taula i no hi entra.
+    """
+    from backend.community.store import is_verified_professional, role_of
+
+    if row["messages_since"] is None:
+        return []
+    since = max(datetime.fromtimestamp(row["messages_since"], UTC), now - MESSAGE_WINDOW)
+    found = conn.execute("""
+        SELECT m.id, r.professional_id FROM care_messages m JOIN care_relations r ON r.id = m.relation_id
+        WHERE r.patient_id = ? AND r.status = 'active' AND m.sender_id = r.professional_id AND m.read_at IS NULL
+            AND m.created_at >= r.requested_at AND m.created_at >= ? AND m.created_at <= ?
+    """, (row["user_id"], since.isoformat(), now.isoformat())).fetchall()
+    verified = {sender: is_verified_professional(role_of(conn, sender)) for sender in {item[1] for item in found}}
+    return [item[0] for item in found if verified[item[1]]]
+
+
+def claim_messages(conn, session_hash, key_id, now):
+    """Reserva en un sol avís tots els missatges pendents del dispositiu."""
+    with transaction(conn):
+        row = device(conn, session_hash, key_id, now)
+        unread = unread_messages(conn, row, now) if row else []
+        if not unread:
+            return None
+        known = {item["message_id"]: item for item in conn.execute(
+            "SELECT message_id, state, attempts, retry_at FROM reminder_messages WHERE session_hash = ?",
+            (session_hash,))}
+        # El servei de push ha demanat esperar: tampoc s'hi insisteix amb un missatge més nou.
+        waiting = [known[message] for message in unread if message in known and known[message]["state"] == "retry"]
+        if any(item["retry_at"] > now.timestamp() for item in waiting):
+            return None
+        messages = [message for message in unread if message not in known or known[message]["state"] == "retry"]
+        if not messages:
+            return None
+        attempts = max((item["attempts"] for item in waiting), default=0) + 1
+        conn.executemany("""
+            INSERT INTO reminder_messages (session_hash, message_id, state, attempts, claimed_at)
+            VALUES (?, ?, 'sending', ?, ?)
+            ON CONFLICT (session_hash, message_id) DO UPDATE SET
+                state = 'sending', attempts = excluded.attempts, retry_at = NULL
+        """, [(session_hash, message, attempts, now.timestamp()) for message in messages])
+        return {**dict(row), "kind": "message", "messages": messages, "attempts": attempts}
+
+
+def messages_unchanged(conn, job, key_id, now):
+    """Encara en queda algun per llegir, amb el vincle actiu i aquest dispositiu subscrit."""
+    row = device(conn, job["session_hash"], key_id, now)
+    return row is not None and row["endpoint"] == job["endpoint"] and not set(job["messages"]).isdisjoint(
+        unread_messages(conn, row, now))
+
+
+def finish_messages(conn, job, result, now):
+    with transaction(conn):
+        state, retry_at = settle(conn, job, result, now)
+        conn.executemany("""
+            UPDATE reminder_messages SET state = ?, retry_at = ?, reason = ? WHERE session_hash = ? AND message_id = ?
+        """, [(state, retry_at, result.reason, job["session_hash"], message) for message in job["messages"]])
+
+
+def claim_test(conn, session_hash, key_id, now):
+    with transaction(conn):
+        row = device(conn, session_hash, key_id, now)
+        if row is None or row["test_state"] != "queued" or now.timestamp() - row["test_at"] > TEST_SECONDS:
+            return None
+        conn.execute("UPDATE reminder_subscriptions SET test_state = 'sending' WHERE session_hash = ?", (session_hash,))
+        return {**dict(row), "kind": "test", "attempts": len(BACKOFF_SECONDS) + 1}  # la prova no es reintenta
+
+
+def test_unchanged(conn, job, key_id, now):
+    row = device(conn, job["session_hash"], key_id, now)
+    return row is not None and row["endpoint"] == job["endpoint"]
+
+
+def finish_test(conn, job, result, now):
+    with transaction(conn):
+        state, _ = settle(conn, job, result, now)
+        conn.execute("UPDATE reminder_subscriptions SET test_state = ?, test_reason = ? WHERE session_hash = ?",
+                     (state, result.reason, job["session_hash"]))
+
+
+def deliver(conn, session_hash, config, transport, clock, reserve, still_wanted, close):
+    job = reserve(conn, session_hash, config.key_id, clock())
+    if job is None:
+        return False
+    try:
+        result = transport(job, config, clock().timestamp(), lambda: still_wanted(conn, job, config.key_id, clock()))
+    except Exception as error:
+        # Només el tipus: el missatge podria contenir l'endpoint.
+        log.error("Avís no enviat (%s).", type(error).__name__)
+        result = push.Result("failed", reason="error")
+    close(conn, job, result, clock())
+    return result.state == "sent"
 
 
 def tick(path, config, transport=push.send, clock=lambda: datetime.now(UTC)):
@@ -129,22 +241,23 @@ def tick(path, config, transport=push.send, clock=lambda: datetime.now(UTC)):
     conn = connect(path)
     try:
         now = clock()
-        conn.execute("DELETE FROM reminder_deliveries WHERE day < ?",
-                     ((now - timedelta(days=KEEP_DAYS)).date().isoformat(),))
+        old = now - timedelta(days=KEEP_DAYS)
+        conn.execute("DELETE FROM reminder_deliveries WHERE day < ?", (old.date().isoformat(),))
+        conn.execute("DELETE FROM reminder_messages WHERE claimed_at < ?", (old.timestamp(),))
+        conn.execute("INSERT INTO reminder_heartbeat VALUES (1, ?) "
+                     "ON CONFLICT (id) DO UPDATE SET ticked_at = excluded.ticked_at", (now.timestamp(),))
         rows = conn.execute(CANDIDATES, (config.key_id, now.isoformat())).fetchall()
-        for row in rows:
-            job = claim(conn, row["session_hash"], config.key_id, clock())
-            if job is None:
-                continue
-            try:
-                result = transport(job, config, clock().timestamp(),
-                                   lambda job=job: unchanged(conn, job, config.key_id, clock()))
-            except Exception as error:
-                # Només el tipus: el missatge podria contenir l'endpoint.
-                log.error("Recordatori no enviat (%s).", type(error).__name__)
-                result = push.Result("failed")
-            finish(conn, job, result, clock())
-            sent += result.state == "sent"
+        for reserve, still_wanted, close in (
+            (claim_test, test_unchanged, finish_test),
+            (claim, unchanged, finish),
+            (claim_messages, messages_unchanged, finish_messages),
+        ):
+            for row in rows:
+                try:
+                    sent += deliver(conn, row["session_hash"], config, transport, clock, reserve, still_wanted, close)
+                except Exception as error:
+                    # Un compte amb dades inesperades no deixa els altres sense avís.
+                    log.error("Avís no preparat (%s).", type(error).__name__)
     finally:
         conn.close()
     return sent

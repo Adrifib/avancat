@@ -59,14 +59,14 @@ class PushTests(unittest.TestCase):
 
     def test_browser_can_decrypt_a_payload_without_personal_data(self):
         key, p256dh, auth = browser_keys()
-        body = push.encrypt(push.PAYLOAD, p256dh, auth)
+        body = push.encrypt(push.NOTICES["message"].payload, p256dh, auth)
         salt, sender = body[:16], body[21:86]
         shared = key.exchange(ec.ECDH(), ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), sender))
         info = b"WebPush: info\0" + public_bytes(key.public_key()) + sender
         ikm = push.derive(shared, b64decode(auth), info, 32)
         plain = AESGCM(push.derive(ikm, salt, b"Content-Encoding: aes128gcm\0", 16)).decrypt(
             push.derive(ikm, salt, b"Content-Encoding: nonce\0", 12), body[86:], None)
-        self.assertEqual(json.loads(plain.rstrip(b"\x02")), {"type": "checkin"})
+        self.assertEqual(json.loads(plain.rstrip(b"\x02")), {"type": "message"})
 
     def test_vapid_token_is_signed_for_the_provider_origin(self):
         settings = config()
@@ -121,6 +121,26 @@ class PushTests(unittest.TestCase):
         mixed = [(0, 0, 0, "", (address, 443)) for address in ("8.8.8.8", "10.0.0.5")]
         with patch.object(push.socket, "getaddrinfo", return_value=mixed):
             self.assertEqual(push.public_addresses("fcm.googleapis.com"), [])
+
+    def test_both_address_families_are_tried(self):
+        found = [(0, 0, 0, "", (address, 443)) for address in ("2606:4700::1", "2606:4700::2", "8.8.8.8")]
+        with patch.object(push.socket, "getaddrinfo", return_value=found):
+            self.assertEqual([str(item) for item in push.public_addresses("fcm.googleapis.com")], ["2606:4700::1", "8.8.8.8"])
+
+    def test_each_notice_wakes_the_phone_and_replaces_only_its_own_kind(self):
+        import httpx
+
+        _, p256dh, auth = browser_keys()
+        seen = {}
+        for kind in push.NOTICES:
+            def post(client, url, **options):
+                seen[kind] = options["headers"]
+                return httpx.Response(201)
+
+            with patch.object(push, "public_addresses", return_value=["192.0.2.1"]), patch.object(httpx.Client, "post", post):
+                push.send({"endpoint": endpoint("a"), "p256dh": p256dh, "auth": auth, "kind": kind}, config(), 0, lambda: True)
+        self.assertEqual({headers["Urgency"] for headers in seen.values()}, {"high"})
+        self.assertEqual(len({headers["Topic"] for headers in seen.values()}), 3)
 
     def test_provider_answers(self):
         self.assertEqual([push.interpret(code).state for code in (201, 404, 410, 429, 503, 400, 403, 302)],
@@ -360,6 +380,33 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(self.tick(at(18, 15)), [])
         self.assertEqual(self.tick(at(21)), [("a", str(DAY), 21)])
 
+    def test_one_broken_profile_does_not_silence_the_others(self):
+        self.account("0-trencat", "Zona/Inexistent")  # va primer
+        self.account("z-buit", None)  # sense zona: la de per defecte
+        with self.assertLogs("backend.reminders.scheduler", logging.ERROR):
+            self.assertEqual(sorted(item[0] for item in self.tick(at(12))), ["a", "z-buit"])
+
+    def test_reminder_preference_off_keeps_the_device_but_sends_nothing(self):
+        store.set_preferences(self.conn, b"a", False, False, at(1).timestamp())
+        self.assertEqual(self.tick(at(12)), [])
+        store.set_preferences(self.conn, b"a", True, False, at(13).timestamp())
+        self.assertEqual(self.tick(at(18)), [("a", str(DAY), 18)])
+
+    def test_update_from_the_first_version_keeps_devices_without_message_notices(self):
+        self.conn.executescript("""
+            DROP TABLE reminder_subscriptions; DROP TABLE reminder_deliveries; DROP TABLE reminder_messages;
+            CREATE TABLE reminder_subscriptions (session_hash BLOB PRIMARY KEY NOT NULL REFERENCES sessions(token_hash)
+                ON DELETE CASCADE, user_id TEXT NOT NULL, endpoint TEXT UNIQUE NOT NULL, p256dh TEXT NOT NULL,
+                auth TEXT NOT NULL, key_id TEXT NOT NULL, created_at INTEGER NOT NULL);
+            CREATE TABLE reminder_deliveries (session_hash BLOB NOT NULL, day TEXT NOT NULL, slot INTEGER NOT NULL,
+                state TEXT NOT NULL, attempts INTEGER NOT NULL, retry_at INTEGER, PRIMARY KEY (session_hash, day, slot));
+        """)
+        self.conn.execute("INSERT INTO reminder_subscriptions VALUES (?, 'a', 'x', 'x', 'x', ?, 0)", (b"a", self.config.key_id))
+        store.schema(self.conn)
+        row = store.current(self.conn, b"a", self.config.key_id)
+        self.assertEqual((row["checkin"], row["messages_since"]), (1, None))
+        self.assertEqual(len(self.tick(at(12))), 1)
+
     def test_changed_server_key_and_device_limit(self):
         self.assertEqual(scheduler.tick(self.path, config(), self.transport, lambda: at(12)), 0)
         for index in range(store.MAX_DEVICES + 2):
@@ -526,6 +573,206 @@ class HttpTests(unittest.TestCase):
             state = self.call("GET", "/reminders")
             self.assertEqual((state["configured"], state["public_key"], state["active"]), (False, None, False))
             self.call("PUT", "/reminders/subscription", 503, json=self.subscription("a"))
+
+
+class MessageTests(HttpTests):
+    """Avisos de missatges sobre el xat real: la mateixa API que fan servir pacient i professional."""
+
+    def setUp(self):
+        super().setUp()
+        from backend.community import store as community
+
+        self.community = community
+        self.account("DEMO-PACIENT1")
+        self.patient = self.call("GET", "/auth/session")["user"]["id"]
+        self.doctor = self.open()
+        self.account("DEMO-METGE001", self.doctor)
+        self.professional = self.call("GET", "/auth/session", client=self.doctor)["user"]["id"]
+        self.conn = scheduler.connect(self.path)
+        self.addCleanup(self.conn.close)
+        community.set_role(self.conn, self.professional, "professional", "verified", True)
+        self.relation = "relacio"
+        self.conn.execute(
+            "INSERT INTO care_relations (id, patient_id, professional_id, status, requested_at, accepted_at, permissions) "
+            "VALUES (?, ?, ?, 'active', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00', '{}')",
+            (self.relation, self.patient, self.professional))
+        self.outbox, self.answers = [], []
+
+    def enable(self, name="a", **extra):
+        session = self.call("GET", "/reminders")["session_id"]
+        return self.call("PUT", "/reminders/subscription", json=self.subscription(name, messages=True, **extra),
+                         headers={"X-Reminders-Session": session})
+
+    def prefer(self, checkin, messages, status=200):
+        session = self.call("GET", "/reminders")["session_id"]
+        return self.call("PUT", "/reminders/preferences", status, json={"checkin": checkin, "messages": messages},
+                         headers={"X-Reminders-Session": session})
+
+    def write(self, client=None, status=201):
+        return self.call("POST", f"/care/relations/{self.relation}/messages", status, client or self.doctor,
+                         json={"body": "[Fictici] CONTINGUT PRIVAT"})
+
+    def transport(self, job, settings, now, wanted):
+        if not wanted():
+            return Result("failed", reason="not_needed")
+        self.outbox.append(job)
+        return self.answers.pop(0) if self.answers else Result("sent")
+
+    def notices(self, later=0):
+        before = len(self.outbox)
+        moment = datetime.now(UTC) + timedelta(seconds=later)
+        with patch.object(scheduler, "due_slot", return_value=None):
+            scheduler.tick(self.path, vapid.load(), self.transport, lambda: moment)
+        return [job["kind"] for job in self.outbox[before:]]
+
+    def test_each_message_is_announced_once_and_several_together(self):
+        self.write()  # anterior a l'activació: històric
+        self.assertTrue(self.enable()["messages"])
+        self.assertEqual(self.notices(), [])
+        self.write()
+        self.write()
+        self.assertEqual(self.notices(), ["message"])
+        self.assertEqual(self.notices() + self.notices(60), [])
+        self.write()
+        self.assertEqual(self.notices(), ["message"])
+
+    def test_only_a_professional_writing_to_the_patient_counts(self):
+        self.enable()
+        self.write(self.client)  # el mateix pacient
+        self.assertEqual(self.notices(), [])
+        # El fòrum: una publicació del professional no és cap missatge.
+        channel = self.conn.execute("SELECT id FROM forum_channels LIMIT 1").fetchone()[0]
+        self.conn.execute("INSERT INTO forum_posts (id, channel_id, author_id, body, created_at) VALUES ('p', ?, ?, 'x', ?)",
+                          (channel, self.professional, datetime.now(UTC).isoformat()))
+        self.assertEqual(self.notices(), [])
+
+    def test_relation_verification_and_reading_are_respected(self):
+        self.enable()
+        changes = (
+            ("UPDATE care_relations SET status = 'revoked'", "UPDATE care_relations SET status = 'active'"),
+            ("UPDATE care_relations SET requested_at = '2099-01-01T00:00:00+00:00'",
+             "UPDATE care_relations SET requested_at = '2026-01-01T00:00:00+00:00'"),
+            ("UPDATE account_roles SET verification = 'pending'", "UPDATE account_roles SET verification = 'verified'"),
+        )
+        for change, restore in changes:
+            with self.subTest(change):
+                self.write()
+                self.conn.execute(change)
+                self.assertEqual(self.notices(), [])
+                self.conn.execute(restore)
+                self.assertEqual(self.notices(), ["message"])
+        self.write()
+        self.call("GET", f"/care/relations/{self.relation}/messages")  # el pacient el llegeix abans de la passada
+        self.assertEqual(self.notices(), [])
+
+    def test_reading_while_preparing_cancels_the_notice(self):
+        self.enable()
+        self.write()
+        self.transport = lambda job, settings, now, wanted: (
+            self.call("GET", f"/care/relations/{self.relation}/messages"), self.outbox.extend([job] * wanted()),
+            Result("failed"))[-1]
+        self.assertEqual(self.notices(), [])
+
+    def test_preferences_and_removal(self):
+        self.enable()
+        self.assertFalse(self.prefer(True, False)["messages"])
+        self.write()
+        self.assertEqual(self.notices(), [])
+        self.assertTrue(self.prefer(True, True)["messages"])
+        self.assertEqual(self.notices(), [])  # els d'abans d'encendre-ho no compten
+        self.write()
+        self.assertEqual(self.notices(), ["message"])
+        self.deactivate()
+        self.write()
+        self.assertEqual(self.notices(), [])
+        self.prefer(True, True, 409)
+        self.enable("nou")
+        self.assertEqual(self.notices(), [])
+
+    def test_old_cached_app_does_not_turn_messages_on_and_renewal_keeps_the_choice(self):
+        self.assertFalse(self.activate("a")["messages"])
+        self.prefer(False, True)
+        state = self.call("GET", "/reminders")
+        renewed = self.call("PUT", "/reminders/subscription", json=self.subscription("b", previous=state["endpoint_id"]))
+        self.assertEqual((renewed["checkin"], renewed["messages"]), (False, True))
+
+    def test_retries_are_bounded_and_wait_even_with_newer_messages(self):
+        self.enable()
+        self.write()
+        self.answers = [Result("retry", reason="http_503")] * 5
+        self.assertEqual(self.notices(), ["message"])
+        self.write()
+        self.assertEqual(self.notices(5), [])
+        self.assertEqual([len(self.notices(later)) for later in (65, 70, 400, 900, 2000)], [1, 0, 1, 0, 0])
+
+    def test_stale_messages_are_not_announced_after_a_long_stop(self):
+        self.enable()
+        self.write()
+        self.assertEqual(self.notices(7 * 3600), [])
+
+    def test_crash_and_concurrent_processes_never_repeat(self):
+        self.enable()
+        self.write()
+        moment = datetime.now(UTC)
+        barrier = threading.Barrier(4)
+
+        def worker(_):
+            barrier.wait()
+            return scheduler.tick(self.path, vapid.load(), self.transport, lambda: moment)
+
+        with patch.object(scheduler, "due_slot", return_value=None), ThreadPoolExecutor(4) as pool:
+            self.assertEqual(sum(pool.map(worker, range(4))), 1)
+        self.write()
+        conn = scheduler.connect(self.path)
+        self.assertIsNotNone(scheduler.claim_messages(
+            conn, conn.execute("SELECT session_hash FROM reminder_subscriptions").fetchone()[0], vapid.load().key_id, datetime.now(UTC)))
+        conn.close()
+        self.assertEqual(self.notices(), [])
+
+    def test_the_chat_can_write_while_a_notice_is_being_sent(self):
+        self.enable()
+        self.write()
+        self.transport = lambda *_: (self.write(), self.outbox.append({"kind": "message"}), Result("sent"))[-1]
+        self.assertEqual(self.notices(), ["message"])
+
+    def test_test_notice_goes_through_the_scheduler(self):
+        session = {"X-Reminders-Session": self.call("GET", "/reminders")["session_id"]}
+        self.call("POST", "/reminders/test", 409, headers=session)
+        self.enable()
+        self.call("POST", "/reminders/test", 409)
+        self.assertFalse(self.call("GET", "/reminders")["scheduler_alive"])
+        self.assertEqual(self.call("POST", "/reminders/test", 202, headers=session)["test"]["state"], "queued")
+        self.call("POST", "/reminders/test", 429, headers=session)
+        self.answers = [Result("failed", reason="http_403")]
+        self.assertEqual(self.notices() + self.notices(), ["test"])
+        state = self.call("GET", "/reminders")
+        self.assertEqual(state["test"], {"state": "failed", "reason": "http_403"})
+        self.assertTrue(state["scheduler_alive"])
+
+    def test_diagnosis_says_what_fails_without_private_data(self):
+        from backend.reminders import diagnose
+
+        self.enable("SECRET-DEL-DISPOSITIU")
+        now = datetime.now(UTC).timestamp()
+        self.assertFalse(diagnose.report(self.path, vapid.load(), now)[1])  # cap passada encara
+        self.write()
+        self.answers = [Result("failed", reason="http_403")]
+        self.notices()
+        lines, good = diagnose.report(self.path, vapid.load(), now)
+        text = "\n".join(lines)
+        self.assertTrue(good, text)
+        self.assertIn("1 failed (http_403)", text)
+        self.assertIn("missatges: 1", text)
+        for private in ("SECRET", "PRIVAT", "DEMO-", self.patient, os.environ["DEMA_VAPID_PRIVATE_KEY"]):
+            self.assertNotIn(private, text)
+        lines, good = diagnose.report(self.path, None, now)
+        self.assertFalse(good)
+        self.assertIn("FALTEN", lines[0])
+
+
+# Els casos comuns ja s'executen a HttpTests.
+for name in [name for name in vars(HttpTests) if name.startswith("test_")]:
+    setattr(MessageTests, name, None)
 
 
 if __name__ == "__main__":

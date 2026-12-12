@@ -20,12 +20,24 @@ from .vapid import b64decode, public_bytes
 # peticions a adreces que triï un client (SSRF).
 PROVIDERS = ("fcm.googleapis.com",)
 PROVIDER_SUFFIXES = (".push.services.mozilla.com", ".notify.windows.com", ".push.apple.com")
-TTL_SECONDS = 3600
 TIMEOUT_SECONDS = 5
 MAX_ADDRESSES = 2
 RECORD_SIZE = 4096
-# L'avís no porta cap dada: el text és fix i viu a frontend/public/sw.js.
-PAYLOAD = b'{"type":"checkin"}'
+
+
+@dataclass(frozen=True)
+class Notice:
+    """Un avís només porta el seu tipus: els textos són fixos i viuen a frontend/public/sw.js."""
+    payload: bytes
+    ttl: int
+    topic: str  # un avís pendent de lliurar se substitueix, no s'acumula
+
+
+NOTICES = {
+    "checkin": Notice(b'{"type":"checkin"}', 3600, "registre"),
+    "message": Notice(b'{"type":"message"}', 12 * 3600, "missatge"),
+    "test": Notice(b'{"type":"test"}', 300, "prova"),
+}
 
 # A nivell INFO aquestes biblioteques registren la URL sencera, que és l'endpoint privat del dispositiu.
 for name in ("httpx", "httpcore"):
@@ -34,9 +46,13 @@ for name in ("httpx", "httpcore"):
 
 @dataclass(frozen=True)
 class Result:
-    """sent · gone (subscripció caducada) · retry (segur que no s'ha lliurat) · failed (no es repeteix)."""
+    """sent · gone (subscripció caducada) · retry (segur que no s'ha lliurat) · failed (no es repeteix).
+
+    ``reason`` és per al diagnòstic: un codi curt, mai l'adreça del dispositiu ni la resposta sencera.
+    """
     state: str
     retry_after: int | None = None
+    reason: str | None = None
 
 
 def valid_endpoint(value):
@@ -92,7 +108,12 @@ def public_addresses(host):
     """
     found = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
     addresses = [ipaddress.ip_address(address) for address in dict.fromkeys(entry[4][0] for entry in found)]
-    return addresses[:MAX_ADDRESSES] if all(address.is_global for address in addresses) else []
+    if not all(address.is_global for address in addresses):
+        return []
+    # Una de cada família si n'hi ha: un contenidor sense IPv6 no s'ha de quedar només amb adreces IPv6.
+    first = {address.version: address for address in reversed(addresses)}
+    mixed = sorted(first.values(), key=addresses.index)
+    return (mixed + [address for address in addresses if address not in mixed])[:MAX_ADDRESSES]
 
 
 def wait_seconds(header, now):
@@ -112,12 +133,13 @@ def wait_seconds(header, now):
 def interpret(status, retry_after=None, now=0):
     if 200 <= status < 300:
         return Result("sent")
+    reason = f"http_{status}"
     if status in (404, 410):
-        return Result("gone")
+        return Result("gone", reason=reason)
     # Només rebutjos inequívocs: un 500, 502 o 504 pot arribar quan l'avís ja s'ha acceptat.
     if status in (429, 503):
-        return Result("retry", wait_seconds(retry_after, now))
-    return Result("failed")
+        return Result("retry", wait_seconds(retry_after, now), reason)
+    return Result("failed", reason=reason)
 
 
 def send(subscription, vapid, now, wanted):
@@ -127,14 +149,15 @@ def send(subscription, vapid, now, wanted):
     """
     endpoint = subscription["endpoint"]
     if not valid_endpoint(endpoint):
-        return Result("failed")
+        return Result("failed", reason="endpoint")
+    notice = NOTICES[subscription.get("kind", "checkin")]
     host = urlsplit(endpoint).hostname
     try:
         addresses = public_addresses(host)
     except OSError:
-        return Result("retry")
+        return Result("retry", reason="dns")
     if not addresses:
-        return Result("failed")
+        return Result("failed", reason="private_address")
     import httpx
 
     headers = {
@@ -142,15 +165,16 @@ def send(subscription, vapid, now, wanted):
         "Authorization": vapid.authorization(endpoint, now),
         "Content-Encoding": "aes128gcm",
         "Content-Type": "application/octet-stream",
-        "TTL": str(TTL_SECONDS),
-        "Topic": "registre",  # un avís pendent de lliurar se substitueix, no s'acumula
-        "Urgency": "normal",
+        "TTL": str(notice.ttl),
+        "Topic": notice.topic,
+        # Amb «normal», Android en repòs pot retenir l'avís fins que s'encén la pantalla o caduca.
+        "Urgency": "high",
     }
-    body = encrypt(PAYLOAD, subscription["p256dh"], subscription["auth"])
+    body = encrypt(notice.payload, subscription["p256dh"], subscription["auth"])
     with httpx.Client(timeout=TIMEOUT_SECONDS, follow_redirects=False, trust_env=False) as client:
         for address in addresses:
             if not wanted():
-                return Result("failed")
+                return Result("failed", reason="not_needed")
             try:
                 # El nom original es manté per al certificat TLS (SNI) i per a Host.
                 response = client.post(httpx.URL(endpoint).copy_with(host=str(address)), content=body,
@@ -158,6 +182,6 @@ def send(subscription, vapid, now, wanted):
             except (httpx.ConnectError, httpx.ConnectTimeout):
                 continue
             except httpx.HTTPError:
-                return Result("failed")  # podria haver arribat: és millor perdre un avís que repetir-lo
+                return Result("failed", reason="no_answer")  # podria haver arribat: és millor perdre un avís que repetir-lo
             return interpret(response.status_code, response.headers.get("Retry-After"), now)
-    return Result("retry")
+    return Result("retry", reason="connection")

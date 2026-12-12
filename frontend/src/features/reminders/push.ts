@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { Capacitor } from "@capacitor/core";
 import { ApiError, api, write } from "../../api";
 
 export type ReminderStatus = {
@@ -10,6 +11,11 @@ export type ReminderStatus = {
   user_id: string;
   session_id: string;
   endpoint_id: string | null;
+  checkin: boolean;
+  messages: boolean;
+  scheduler_alive: boolean;
+  last_delivery: { day: string; slot: number; state: string; reason: string | null } | null;
+  test: { state: "queued" | "sending" | "sent" | "failed"; reason: string | null } | null;
 };
 
 export type DeviceState = "unsupported" | "unconfigured" | "blocked" | "off" | "on";
@@ -20,8 +26,16 @@ export class PermissionDenied extends Error {}
 
 const OTHER_SESSION = "La sessió ha canviat en una altra pestanya. Torna a obrir l’app i prova-ho de nou.";
 
+/** Why this device cannot get notices, when the browser itself is the reason. */
+export function unsupportedReason(): "android-app" | "ios-tab" | "browser" {
+  if (Capacitor.isNativePlatform()) return "android-app"; // its WebView has no push service
+  // iPadOS introduces itself as a Mac with a touch screen.
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  return ios && !window.matchMedia("(display-mode: standalone)").matches ? "ios-tab" : "browser";
+}
+
 export function pushSupported() {
-  return window.isSecureContext && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  return !Capacitor.isNativePlatform() && window.isSecureContext && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 }
 
 // One change at a time: a late clean-up must never drop a subscription that was just created.
@@ -90,13 +104,29 @@ export async function enableReminders(status: ReminderStatus): Promise<ReminderS
     try {
       const { endpoint, keys } = subscription.toJSON();
       return await api<ReminderStatus>(PATH, {
-        method: "PUT", headers: { "X-Reminders-Session": status.session_id }, body: JSON.stringify({ endpoint, keys }),
+        method: "PUT", headers: { "X-Reminders-Session": status.session_id }, body: JSON.stringify({ endpoint, keys, messages: true }),
       });
     } catch (failure) {
       await subscription.unsubscribe().catch(() => undefined);
       throw failure;
     }
   });
+}
+
+export function savePreferences(status: ReminderStatus, checkin: boolean, messages: boolean) {
+  return exclusive(() => api<ReminderStatus>("/reminders/preferences", {
+    method: "PUT", headers: { "X-Reminders-Session": status.session_id }, body: JSON.stringify({ checkin, messages }),
+  }));
+}
+
+/** Asks the server for a real notice on this device and waits for the answer of the push service. */
+export async function sendTest(status: ReminderStatus): Promise<ReminderStatus> {
+  let next = await api<ReminderStatus>("/reminders/test", { method: "POST", headers: { "X-Reminders-Session": status.session_id } });
+  for (let tries = 0; tries < 20 && (next.test?.state === "queued" || next.test?.state === "sending"); tries += 1) {
+    await new Promise((resolve) => window.setTimeout(resolve, 1500));
+    next = await api<ReminderStatus>("/reminders");
+  }
+  return next;
 }
 
 export function disableReminders(status: ReminderStatus) {

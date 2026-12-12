@@ -12,3 +12,7 @@
 .reminders-help { padding: .85rem 1rem; border-radius: var(--radius); background: var(--warn-soft); color: var(--warn); }
 .reminders-notice:empty { display: none; }
 @media (prefers-reduced-motion: reduce) { .reminders-icon { transition: none; } }
+.reminders-choices { display: grid; gap: .25rem; margin: 0; padding: 0; border: 0; }
+.reminders-choices legend { padding: 0; font-weight: 700; }
+.reminders-choices label { display: flex; gap: .65rem; align-items: center; min-height: 44px; }
+.reminders-choices input { flex: none; width: 22px; height: 22px; accent-color: var(--primary-dark); }
