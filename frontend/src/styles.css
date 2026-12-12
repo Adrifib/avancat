@@ -346,3 +346,21 @@ dd { margin: 0; font-weight: 700; }
 .brot-card .section-title { margin: 0; }
 .brot-notify { border: 1px solid var(--primary-light); background: var(--primary-pastel); }
 .brot-message { margin: 0; padding: .6rem .8rem; border-left: 3px solid var(--primary); border-radius: 10px; background: var(--surface); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Widget de la mascota (pop) a Avui */
+.streak-widget {
+  display: block; width: 100%; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; font: inherit; color: inherit;
+  border-radius: 24px; -webkit-tap-highlight-color: transparent;
+}
+.streak-widget:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
+.streak-art { position: relative; aspect-ratio: 400 / 220; border-radius: 24px; overflow: hidden; box-shadow: 0 12px 32px rgba(66, 124, 181, .18); }
+.streak-art img, .streak-art svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.streak-widget:active .streak-art { transform: scale(.985); }
+.streak-widget--happy .streak-art { animation: pop-bounce 2.8s ease-in-out infinite; }
+.streak-widget--normal .streak-art img { animation: pop-sway 5s ease-in-out infinite; transform-origin: 30% 80%; }
+@keyframes pop-bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+@keyframes pop-sway { 0%, 100% { transform: scale(1.02) rotate(0); } 50% { transform: scale(1.02) rotate(.6deg); } }
+@media (prefers-reduced-motion: reduce) { .streak-widget .streak-art, .streak-widget .streak-art img { animation: none; } }
+.streak-widget-caption { display: flex; flex-direction: column; gap: .1rem; padding: .6rem .35rem 0; }
+.streak-widget-caption strong { font-size: 1rem; color: var(--primary-dark); }
+.streak-widget-caption span { font-size: .875rem; color: var(--muted); }
