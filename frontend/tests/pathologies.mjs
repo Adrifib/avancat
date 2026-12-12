@@ -145,11 +145,17 @@ async function run(browser, origin, database) {
     const username = `${code}_${stamp}`.toLowerCase();
     let session;
 
+    /** Barra inferior: avui, progress, costs, comunitat. Menú lateral (nav-menu): diari, informes, contacte, perfil. */
+    async function nav(tab) {
+      if (["diari", "informes", "contacte", "perfil"].includes(tab)) await t("nav-menu").click();
+      await t(`nav-${tab}`).click();
+    }
+
     async function go(tab) {
       // En tancar un full, l'app retira la seva entrada de l'historial; carregar al mateix instant ho interromp.
       await page.waitForTimeout(100);
       await page.goto(origin);
-      await t(`nav-${tab}`).click();
+      await nav(tab);
     }
 
     /** Respon un símptoma del formulari obert amb l'opció que porta aquest valor. */
@@ -224,7 +230,7 @@ async function run(browser, origin, database) {
       await page.getByLabel("Contrasenya", { exact: true }).fill(password);
       const back = await mutation("POST", "/auth/login", () => button("Entra").click());
       assert.equal(back.profile.disease, code);
-      await t("nav-perfil").click();
+      await nav("perfil");
       await t("profile-disease").filter({ hasText: spec.label }).waitFor();
     });
 
@@ -262,7 +268,7 @@ async function run(browser, origin, database) {
       const saved = await mutation("PUT", `/daily/${session.today}`, () => today.getByTestId("checkin-save").click());
       assert.equal(saved.values[spec.own], 1);
 
-      await t("nav-diari").click();
+      await nav("diari");
       const entry = t(`diary-entry-${session.today}`);
       await entry.getByText(own.options[1], { exact: true }).waitFor();
       await entry.getByRole("button", { name: /^Edita el registre/ }).click();
@@ -440,7 +446,8 @@ async function run(browser, origin, database) {
 
         hidden(await look(), "Invitació pendent");
 
-        await go("perfil");
+        // Vincles i permisos viuen a Contacte (menú lateral), ja no a Perfil.
+        await go("contacte");
         const relation = t(`care-relation-${doctor.username}`);
         const relationPath = `/care/relations/${invitation.id}`;
         await mutation("PUT", relationPath, () => relation.getByTestId("care-accept").click());

@@ -72,6 +72,7 @@ async function run(browser, origin) {
 
   /** Canvi d'usuari dins la mateixa pestanya: surt des de Perfil i entra amb el formulari, sense recarregar. */
   async function switchTo(user) {
+    await t("nav-menu").click();
     await t("nav-perfil").click();
     await t("profile-logout").click();
     await t("welcome-demo").waitFor();

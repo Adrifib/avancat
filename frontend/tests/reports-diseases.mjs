@@ -67,7 +67,14 @@ async function run() {
 
   async function openReports() {
     await page.goto(origin);
+    // Els informes tenen pàgina pròpia al menú lateral; Diari ja no els mostra.
+    await target("nav-menu").click();
     await target("nav-diari").click();
+    await target("nav-diari").waitFor({ state: "hidden" });
+    await page.locator("[data-testid^=diary-entry-]").first().waitFor();
+    assert.equal(await target("reports").count(), 0, "Diari no ha de mostrar la llista d’informes");
+    await target("nav-menu").click();
+    await target("nav-informes").click();
     const list = target("reports");
     await list.scrollIntoViewIfNeeded();
     await list.locator("a.report").first().waitFor();
@@ -137,6 +144,7 @@ async function run() {
   });
 
   await step("Canvi d’usuari a Parkinson: cap informe de l’altre i sense «brot»", async () => {
+    await target("nav-menu").click();
     await target("nav-perfil").click();
     await target("profile-logout").click();
     await target("welcome-demo").waitFor();

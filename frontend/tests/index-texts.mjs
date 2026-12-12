@@ -67,6 +67,7 @@ async function run(browser, origin) {
   });
 
   await step("Perfil: la referència queda al perfil però no compta per a l’índex", async () => {
+    await t("nav-menu").click();
     await t("nav-perfil").click();
     const reference = t("profile-reference-note");
     await reference.waitFor();

@@ -105,9 +105,13 @@ async function run() {
     assert.equal(journal.entries.find((entry) => entry.date === session.today).values.fatigue, 3);
     const forecast = await (await context.request.get(apiUrl("/predictions"))).json();
     assert.equal(typeof forecast.current.score, "number");
+    // Diari és al menú lateral i no ofereix l'assistent: només n'hi ha a Avui.
+    await target("nav-menu").click();
     await target("nav-diari").click();
     await target(`diary-entry-${session.today}`).waitFor();
+    assert.equal(await target("assistant-open").count(), 0, "L’assistent només ha d’aparèixer a Avui");
     await target("nav-avui").click();
+    await target("assistant-open").waitFor();
   });
 
   await step("Cancel·lar i Escape no canvien el formulari", async () => {
