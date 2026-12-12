@@ -6,7 +6,7 @@ import { Card, Empty, ErrorState, Loading } from "../../ui";
 import { useLoad } from "../../ui/useLoad";
 import "./reports.css";
 
-const KIND = { weekly: "Setmanal", crisis: "Brot" };
+const KIND = { weekly: "Setmanal", crisis: "Episodi" };
 
 /** Informes en PDF del pacient, del més recent al més antic. */
 export default function ReportsList({ version = 0 }: { version?: number }) {
@@ -15,8 +15,8 @@ export default function ReportsList({ version = 0 }: { version?: number }) {
   return (
     <Card title="Informes mèdics" testId="reports">
       <p className="note" style={{ marginTop: 0 }}>
-        Cada setmana tancada es genera un informe de continuïtat amb els valors dels teus símptomes, i un informe de brot
-        cada cop que marques un brot. Són PDF amb format d’informe mèdic.
+        Cada setmana tancada es genera un informe de continuïtat amb els valors dels teus símptomes, i un informe específic
+        quan registres un episodi amb signes destacats. Són PDF amb format d’informe mèdic.
       </p>
       {data && (
         <p className={`reports-sharing ${data.shared_with.length ? "on" : ""}`} data-testid="reports-sharing">

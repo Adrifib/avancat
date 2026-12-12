@@ -8,7 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 
-from backend.core import db, require_health, require_user
+from backend.core import catalog, db, require_health, require_user
 
 from . import limits, rules, transcribe
 
@@ -100,4 +100,10 @@ async def voice(request: Request):
     text = await run_in_threadpool(listen, data)
     if not text:
         raise HTTPException(422, "No t’he sentit bé. Torna-ho a provar, a prop del micròfon.")
-    return {"transcript": text, **rules.extract(text)}
+    result = rules.extract(text)
+    disease = user["profile"].get("disease")
+    if disease and disease != "ms":
+        allowed = {item["id"] for item in catalog.catalog_for(disease)}
+        result["values"] = {key: value for key, value in result["values"].items() if key in allowed}
+        result["mentioned"] = [key for key in result["mentioned"] if key in allowed]
+    return {"transcript": text, **result}

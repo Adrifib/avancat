@@ -71,7 +71,7 @@ def ensure(conn, user_id, now=None):
             end = week + timedelta(days=6)
             has_data = any(week <= day <= end for day in dated)
             if has_data and week.isoformat() not in existing:
-                data = builder.weekly(username, week, days, episodes, zone)
+                data = builder.weekly(username, week, days, episodes, zone, profile.get("disease") or "ms")
                 conn.execute("""
                     INSERT INTO reports (id, user_id, kind, period_start, period_end, created_at, data)
                     VALUES (?, ?, 'weekly', ?, ?, ?, ?) ON CONFLICT DO NOTHING
@@ -86,7 +86,7 @@ def ensure(conn, user_id, now=None):
                            (user_id, episode["id"])).fetchone()
         if row is not None and row[1] == source:
             continue
-        data = builder.crisis(username, episode, days, zone)
+        data = builder.crisis(username, episode, days, zone, profile.get("disease") or "ms")
         if row is None:
             conn.execute("""
                 INSERT INTO reports (id, user_id, kind, period_start, period_end, episode_id, source_updated_at,
