@@ -69,7 +69,7 @@ export default function Today({ today, onCheckin, onEpisodes, onDiary, entryToda
         <Card className="prediction" testId="prediction-card" title="Pròximes 24 hores">
           <p className="disclaimer" data-testid="prediction-disclaimer">{prediction.disclaimer || "Estimació experimental — model simulat, no validat clínicament"}</p>
           {prediction.score == null ? (
-            <p>Encara no hi ha prou registres per fer una estimació. Continua amb el registre diari.</p>
+            <p data-testid="prediction-empty"><strong>Sense estimació.</strong> Encara no hi ha prou registres; això no vol dir un risc del 0 %. Continua amb el registre diari.</p>
           ) : (
             <div className={`score score-${band(prediction.score).tone}`}>
               <span className="score-value" aria-label={`${prediction.score} per cent`}>{prediction.score}<small> %</small></span>
