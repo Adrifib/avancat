@@ -1,7 +1,10 @@
 // Caches only the public shell. API calls, the session and exports always go to the network.
 const VERSION = new URL(self.location.href).searchParams.get("v") || "1";
 const CACHE = `dema-shell-${VERSION}`;
-const SHELL = ["/", "/index.html", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
+const BRAND = [
+  "/manifest.webmanifest", "/icon-48.png", "/icon-192.png", "/icon-512.png", "/icon-maskable.png",
+];
+const SHELL = ["/", "/index.html", "/logo.png", ...BRAND, ...BRAND.map(path => path + "?v=pop1")];
 
 const cacheable = (response) => response.ok && !/no-store/i.test(response.headers.get("Cache-Control") || "");
 
@@ -22,6 +25,15 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
   // The professional web (/pro/) is a separate page: never answer it with the patient shell.
   if (url.pathname === "/pro" || url.pathname.startsWith("/pro/")) return;
+  // Only serve the public URLs populated at install. Never persist arbitrary query strings
+  // or let a direct visit to an icon replace the patient HTML fallback.
+  if (url.pathname === "/logo.png" || BRAND.includes(url.pathname)) {
+    if (SHELL.includes(url.pathname + url.search)) {
+      event.respondWith(caches.open(CACHE).then(cache => cache.match(request))
+        .then(hit => hit || fetch(request)));
+    }
+    return;
+  }
   if (request.mode === "navigate") {
     event.respondWith(fetch(request).then((response) => {
       if (cacheable(response)) {

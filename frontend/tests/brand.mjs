@@ -37,6 +37,13 @@ try {
       await navigator.serviceWorker.register("/sw.js?v=legacy");
       await navigator.serviceWorker.ready;
       const cache = await caches.open("dema-shell-legacy");
+      localStorage.setItem("fixture-preference", "ca");
+      const unrelated = await caches.open("fixture-unrelated");
+      await unrelated.put("/fixture", new Response("preserve"));
+      for (const request of await cache.keys()) {
+        const url = new URL(request.url);
+        if (url.search || url.pathname === "/logo.png") await cache.delete(request);
+      }
       for (const path of ["/manifest.webmanifest", "/icon-192.png", "/icon-512.png"]) {
         await cache.put(path, new Response("legacy"));
       }
@@ -143,22 +150,42 @@ try {
     }
     const keys = await page.evaluate(async () => {
       await fetch("/api/brand-probe").then(r => r.json());
+      await fetch("/logo.png?fixture=uncached");
       const urls = [];
       for (const name of await caches.keys()) {
-        for (const r of await (await caches.open(name)).keys()) urls.push(new URL(r.url).pathname);
+        for (const r of await (await caches.open(name)).keys()) {
+          const url = new URL(r.url);
+          urls.push(url.pathname + url.search);
+        }
       }
       return urls;
     });
     assert.ok(keys.includes("/index.html"));
     assert.ok(keys.every(k => !k.startsWith("/api/") && !k.startsWith("/pro/")), keys.join(","));
-    const offline = await page.evaluate(async () => {
-      const missing = [];
-      for (const url of ["/logo.png", "/icon-48.png?v=pop1", "/icon-maskable.png?v=pop1", "/manifest.webmanifest?v=pop1"]) {
-        if (!await caches.match(url)) missing.push(url);
-      }
-      return missing;
-    });
-    if (offline.length) console.warn("Not precached by sw.js:", offline.join(", "));
+    assert.ok(!keys.includes("/logo.png?fixture=uncached"));
+    assert.equal(await page.evaluate(() => localStorage.getItem("fixture-preference")), "ca");
+    assert.equal(await page.evaluate(async () => (await caches.match("/fixture")).text()), "preserve");
+    const resources = ["/logo.png", ...["manifest.webmanifest", "icon-48.png", "icon-192.png",
+      "icon-512.png", "icon-maskable.png"].flatMap(name => ["/" + name, "/" + name + "?v=pop1"])];
+    for (const url of resources) assert.ok(keys.includes(url), "Not precached: " + url);
+    // Compare offline responses with the deployed bytes, bypassing Chrome's HTTP cache.
+    const expected = await Promise.all(resources.map(async url => {
+      const response = await fetch(origin + url);
+      assert.ok(response.ok);
+      return (await import("node:crypto")).createHash("sha256").update(new Uint8Array(await response.arrayBuffer())).digest("hex");
+    }));
+    await context.setOffline(true);
+    const actual = await page.evaluate(async urls => Promise.all(urls.map(async url => {
+      const response = await fetch(url, { cache: "no-store" });
+      if (!response.ok) throw new Error(url);
+      const hash = await crypto.subtle.digest("SHA-256", await response.arrayBuffer());
+      return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
+    })), resources);
+    assert.deepEqual(actual, expected);
+    for (const url of ["/api/brand-probe", "/pro/", "/logo.png?fixture=uncached"]) {
+      assert.equal(await page.evaluate(path => fetch(path, { cache: "no-store" }).then(() => true, () => false), url), false, url);
+    }
+    console.log(width, "offline public resources, private exclusions and upgrade OK");
     await context.close();
   }
 } finally {
