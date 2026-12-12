@@ -39,6 +39,7 @@ export default function AttemptGate({ game, attempts, onStarted, onRefused, onJo
         <>
           <p><strong>{attemptsText(attempts.remaining)}</strong></p>
           <p>En començar en gastes un, encara que surtis abans d’acabar.</p>
+          <p className="arcade-hint">La marca entra al rànquing amb un pseudònim automàtic, sense el teu nom.</p>
           <Button className="btn-block" disabled={starting} onClick={start} data-testid="attempt-start">
             <Play /> Gasta un intent i juga
           </Button>

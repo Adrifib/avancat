@@ -164,22 +164,27 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
           <p className="brand">demà, millor<span className="brand-dot">.</span></p>
         </div>
         {/* Només canvia l'aspecte d'Avui (contrast i mida del text): cap dada ni cap formulari es reinicia. */}
-        <button type="button" className="reading-toggle" aria-pressed={accessible} data-testid="reading-toggle"
-          title={accessible ? "Torna a l’aspecte habitual" : "Més contrast i text una mica més gran"}
-          onClick={() => setAccessible((active) => !active)}>
-          <Contrast size={18} aria-hidden="true" /><span>Mode accessible</span>
-        </button>
+        <div className="today-actions">
+          <button type="button" className="reading-toggle" aria-pressed={accessible} data-testid="reading-toggle"
+            title={accessible ? "Torna a l’aspecte habitual" : "Més contrast i text una mica més gran"}
+            onClick={() => setAccessible((active) => !active)}>
+            <Contrast size={18} aria-hidden="true" /><span>Mode accessible</span>
+          </button>
+          {streak != null && (
+            <span className="streak" data-testid="today-streak" role="img"
+              aria-label={`Ratxa: ${plural(streak, "dia seguit", "dies seguits")} amb registre`}>
+              <Flame size={18} aria-hidden="true" />{streak}
+            </span>
+          )}
+        </div>
       </header>
 
-      {/* 2. Salutació i ratxa */}
+      {/* 2. Salutació */}
       <div className="greeting">
         <div>
           <p className="today-date">{formatLongDate(session.today)}</p>
           <h1>{greeting()}{firstName ? `, ${firstName}` : ""}!</h1>
         </div>
-        {streak != null && streak > 0 && (
-          <span className="streak" data-testid="today-streak"><Flame size={18} aria-hidden="true" />{plural(streak, "dia", "dies")}<span className="sr-only"> seguits amb registre</span></span>
-        )}
       </div>
 
       {loading && !data && <Loading label="Calculant l’estimació…" />}

@@ -153,6 +153,8 @@ input:not([type="checkbox"]):not([type="radio"]):hover, select:hover, textarea:h
 .today-top { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding-top: .25rem; }
 .today-top .welcome-brand { min-width: 0; gap: .5rem; }
 .today-top .brand { white-space: nowrap; }
+.today-actions { flex: none; display: flex; align-items: center; gap: .4rem; }
+.today-actions .streak { gap: .2rem; padding: .35rem .6rem; }
 .today-date { color: var(--muted); font-size: .875rem; margin: 0; }
 .reading-toggle {
   flex: none; display: inline-flex; align-items: center; gap: .35rem; min-height: 44px; white-space: nowrap;
@@ -164,7 +166,11 @@ input:not([type="checkbox"]):not([type="radio"]):hover, select:hover, textarea:h
 @media (max-width: 359px) {
   .today-top .brand-mark { width: 34px !important; height: 34px !important; }
   .today-top .brand { font-size: 1rem; }
-  .reading-toggle { padding: .3rem .6rem; gap: .25rem; }
+}
+/* En pantalles de mòbil el botó queda només amb la icona (el nom es manté per als lectors) per deixar lloc a la ratxa. */
+@media (max-width: 429px) {
+  .reading-toggle { justify-content: center; min-width: 44px; padding: .3rem; gap: 0; }
+  .reading-toggle span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 .today-accessible {
   --primary-dark: #102b49; --ink: #102b49; --muted: #253f59; --line: #57728c;
