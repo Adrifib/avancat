@@ -1,11 +1,13 @@
 import { BookHeart, Flag, House, MessagesSquare, Mic, UserRound, WalletCards } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, UNAUTHORIZED_EVENT, api, errorMessage } from "./api";
 import Costs from "./features/costs/Costs";
 import { ForumScreen } from "./features/forum/ForumScreen";
 import Progress from "./features/gamification/Progress";
 import Profile from "./features/profile/Profile";
+import Reminders from "./features/reminders/Reminders";
+import { useReminderClick, useReminderOwner } from "./features/reminders/push";
 import Checkin from "./screens/Checkin";
 import Diary from "./screens/Diary";
 import Episodes from "./screens/Episodes";
@@ -44,6 +46,19 @@ function Private({ session, onSession }: { session: Session; onSession: (session
   // Remounts the form on Avui after a voice save so it shows the new answers.
   const [voiceSaves, setVoiceSaves] = useState(0);
   const voiceAvailable = health && Boolean(voice.data?.transcription) && voiceSupported();
+
+  const mounted = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useReminderClick(useCallback(() => {
+    setOverlay(null);
+    setVoiceOpen(false);
+    // The app may have been open since yesterday: the form must be the one for the current day.
+    void api<Session>("/auth/session").then((next) => {
+      if (!mounted.current) return; // signed out meanwhile
+      if (next.today !== session.today) { setCatalog([]); setTodayEntry(null); } // both are loaded again for the new day
+      onSession(next);
+    }).catch(() => undefined).finally(() => setTab("avui"));
+  }, [onSession, session.today]));
 
   const saveToday = (entry: Daily) => {
     setTodayEntry(entry);
@@ -92,6 +107,7 @@ function Private({ session, onSession }: { session: Session; onSession: (session
           <Progress today={session.today} onJournal={() => setTab("avui")} key={`${session.today}:${version}:${todayEntry?.updated_at ?? ""}`} />
         )}
         {active === "perfil" && <Profile session={session} onSessionChange={onSession} />}
+        {active === "perfil" && health && <Reminders userId={session.user.id} timezone={session.profile.timezone} />}
       </main>
 
       {overlay?.kind === "checkin" && (
@@ -165,6 +181,9 @@ export default function App() {
     window.addEventListener(UNAUTHORIZED_EVENT, expired);
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, expired);
   }, []);
+
+  // A browser left without this account, or without the health consent, must not keep its push subscription.
+  useReminderOwner(state === "ready", session?.consents.health ? session.user.id : null);
 
   const change = useCallback((next: Session | null) => {
     setSession(next);
