@@ -10,6 +10,7 @@ import Today from "./screens/Today";
 import Welcome from "./screens/Welcome";
 import type { CatalogItem, Daily, Journal, Session } from "./types";
 import { Button, ErrorState, Loading } from "./ui";
+import { useDialog } from "./ui/useDialog";
 
 type Tab = "avui" | "diari" | "costs" | "perfil";
 type Overlay = { kind: "checkin"; date: string; entry: Daily | null } | { kind: "episodes" } | null;
@@ -78,12 +79,7 @@ function Private({ session, onSession }: { session: Session; onSession: (session
               setVersion((value) => value + 1);
             }} />
         ) : (
-          <div className="sheet" role="dialog" aria-modal="true" aria-label="Registre">
-            <div className="sheet-body stack">
-              {error ? <ErrorState message={error} onRetry={loadBasics} /> : <Loading />}
-              <Button variant="ghost" onClick={() => setOverlay(null)}>Tanca</Button>
-            </div>
-          </div>
+          <PendingSheet error={error} onRetry={loadBasics} onClose={() => setOverlay(null)} />
         )
       )}
       {overlay?.kind === "episodes" && <Episodes catalog={catalog} onClose={() => { setOverlay(null); setVersion((value) => value + 1); }} />}
@@ -146,4 +142,18 @@ export default function App() {
   }
   // A new key drops every cached private state when the account or the health consent changes.
   return <Private key={`${session.user.id}:${session.consents.health}`} session={session} onSession={change} />;
+}
+
+/** Modal shown while the check-in catalogue is still loading (or failed to load). */
+function PendingSheet({ error, onRetry, onClose }: { error: string | null; onRetry: () => void; onClose: () => void }) {
+  const dialog = useDialog<HTMLDivElement>(onClose);
+  return (
+    <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="pending-sheet-title" ref={dialog}>
+      <div className="sheet-body stack">
+        <h2 id="pending-sheet-title" tabIndex={-1}>Registre</h2>
+        {error ? <ErrorState message={error} onRetry={onRetry} /> : <Loading />}
+        <Button variant="ghost" onClick={onClose}>Tanca</Button>
+      </div>
+    </div>
+  );
 }
