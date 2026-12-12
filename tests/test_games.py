@@ -56,7 +56,10 @@ class GameScores(unittest.TestCase):
         self.score(self.first, 60)
         self.assertEqual([row["score"] for row in self.board(self.second)["leaders"]], [60, 50])
         self.assertEqual(self.board(self.second)["nickname"], board["nickname"])
-        self.assertEqual(self.first.put("games/participation", json={"enabled": False}).status_code, 404)
+        # The opt-in endpoint is gone. With frontend/dist mounted (as on Windows) the static files answer 405.
+        before = self.board(self.second)
+        self.assertIn(self.first.put("games/participation", json={"enabled": False}).status_code, (404, 405))
+        self.assertEqual(self.board(self.second), before)
         self.second.delete("auth/account").raise_for_status()
         self.assertEqual([row["mine"] for row in self.board(self.first)["leaders"]], [1])
 

@@ -39,16 +39,18 @@ try {
     await page.setViewportSize({ width, height: 844 });
     const box = await flame.boundingBox();
     const toggle = await target("reading-toggle").boundingBox();
-    const header = await page.locator(".today-top").boundingBox();
-    assert(box.x > toggle.x + toggle.width - 1 && box.y < 80, `La flama no és a dalt a la dreta a ${width} px`);
-    assert(Math.abs(box.x + box.width - header.x - header.width) <= 1, `La flama no toca el marge dret a ${width} px`);
+    const header = await page.locator(".topbar-inner").boundingBox();
+    const logo = await page.locator(".topbar-logo").boundingBox();
+    assert(box.x > header.x + header.width / 2 && box.y < 56, `La flama no és a la capçalera a la dreta a ${width} px`);
+    assert(Math.abs(header.x + header.width - box.x - box.width - 12) <= 1, `La flama no és al marge dret a ${width} px`);
+    assert(Math.abs(logo.x + logo.width / 2 - header.x - header.width / 2) <= 1, `El logotip no és al centre a ${width} px`);
     assert(toggle.width >= 44 && toggle.height >= 44);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Desbordament a ${width} px`);
     await page.getByRole("button", { name: "Mode accessible" }).waitFor();
     if (process.env.DEMA_AVUI_SCREENSHOT) await page.screenshot({ path: `${process.env.DEMA_AVUI_SCREENSHOT}-${width}.png` });
   }
   await page.setViewportSize({ width: 390, height: 844 });
-  console.log("✓ Flama amb la ratxa a dalt a la dreta, accessible i sense desbordament");
+  console.log("✓ Ratxa a la capçalera comuna, a la dreta, accessible i sense desbordament");
 
   const yesterday = new Date(`${today}T00:00:00Z`);
   yesterday.setUTCDate(yesterday.getUTCDate() - 1);
@@ -58,13 +60,21 @@ try {
 
   await target("voice-open").click();
   await target("voice-sheet").waitFor();
-  for (const tab of ["diari", "comunitat", "costs", "progress", "perfil"]) {
+  for (const tab of ["diari", "informes", "contacte", "comunitat", "costs", "progress", "perfil"]) {
+    if (["diari", "informes", "contacte", "perfil"].includes(tab)) await target("nav-menu").click();
     await target(`nav-${tab}`).click();
+    await target("today-streak").waitFor();
     assert.equal(await target("voice-open").count(), 0, `Assistent visible a ${tab}`);
     assert.equal(await target("voice-sheet").count(), 0, `Assistent obert a ${tab}`);
   }
   await target("nav-avui").click();
   await target("voice-open").waitFor();
+  // Obrir el menú lateral també tanca l'assistent.
+  await target("voice-open").click();
+  await target("voice-sheet").waitFor();
+  await target("nav-menu").click();
+  await target("voice-sheet").waitFor({ state: "detached" });
+  await page.keyboard.press("Escape");
   assert.equal(await target("voice-sheet").count(), 0, "L'assistent s'ha de tancar en sortir");
   console.log("✓ Assistent només a Avui i tancat en sortir");
 
