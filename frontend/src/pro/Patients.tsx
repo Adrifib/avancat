@@ -203,7 +203,7 @@ function Requests({ relation, onChange }: { relation: RelationDetail; onChange: 
 }
 
 const NOT_SHARED: Record<string, string> = {
-  reports_not_shared: "El pacient no ha autoritzat compartir els informes amb tu. Ho pot activar a la seva app (Perfil → Professionals associats → «Informes»).",
+  reports_not_shared: "El pacient no ha autoritzat compartir els informes amb tu. Ho pot activar a la seva app (Menú → Contacte professional → «Informes»).",
   health_consent_revoked: "El pacient ha retirat el permís de dades de salut: els informes no es poden veure.",
   relation_inactive: "La relació no està activa.",
 };

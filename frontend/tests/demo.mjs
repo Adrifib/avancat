@@ -68,9 +68,28 @@ async function run() {
   async function topbarShowsStreak(destination) {
     const { streak } = await successful(await api("/daily"));
     const bar = topbar();
-    await bar.locator(".brand").waitFor();
-    await bar.filter({ hasText: new RegExp(`(^|\\D)${streak.current}(\\D|$)`) }).waitFor();
+    await bar.locator(".topbar-logo .brand-mark").waitFor();
+    await bar.getByTestId("today-streak").filter({ hasText: new RegExp(`^\\s*${streak.current}\\s*$`) }).waitFor();
     assert.equal(await bar.count(), 1, `${destination}: ha d’haver una sola barra superior`);
+    assert.equal(await target("today-streak").count(), 1, `${destination}: ratxa duplicada`);
+    assert.equal(await page.locator(".brand-mark").count(), 1, `${destination}: marca duplicada`);
+    // Menú a l’esquerra, marca centrada i ratxa a la dreta, tots a la mateixa fila.
+    const layout = await bar.evaluate((header) => {
+      const box = (selector) => header.querySelector(selector).getBoundingClientRect();
+      const inner = box(".topbar-inner"), menu = box("[data-testid=nav-menu]");
+      const mark = box(".topbar-logo .brand-mark"), streakBox = box("[data-testid=today-streak]");
+      const middle = (rect) => rect.top + rect.height / 2;
+      return {
+        order: menu.right <= mark.left && mark.right <= streakBox.left,
+        centred: Math.abs(mark.left + mark.width / 2 - (inner.left + inner.width / 2)) < 4,
+        row: [mark, streakBox].every((rect) => Math.abs(middle(rect) - middle(menu)) < 6),
+        inside: streakBox.right <= window.innerWidth && menu.left >= 0,
+      };
+    });
+    assert(layout.order, `${destination}: ordre menú, marca, ratxa`);
+    assert(layout.centred, `${destination}: la marca ha d’estar centrada a la barra`);
+    assert(layout.row, `${destination}: menú, marca i ratxa a la mateixa fila`);
+    assert(layout.inside, `${destination}: la barra superior no surt de la pantalla`);
   }
 
   async function fillFatigue(value) {
@@ -101,10 +120,12 @@ async function run() {
     const toggle = page.getByRole("button", { name: "Mode accessible" });
     const size = () => page.locator("#forecast-title").evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
     const sameRow = () => page.evaluate(() => {
-      const bar = document.querySelector("[data-testid=nav-menu]").closest("header");
-      const brand = bar.querySelector(".brand").getBoundingClientRect();
-      const button = document.querySelector("[data-testid=reading-toggle]").getBoundingClientRect();
-      return Math.abs(brand.top + brand.height / 2 - (button.top + button.height / 2)) < 8 && button.right <= window.innerWidth;
+      // La marca és a la capçalera comuna; el botó comparteix fila amb la salutació d’Avui.
+      const button = document.querySelector("[data-testid=reading-toggle]");
+      const text = button.closest(".greeting").firstElementChild.getBoundingClientRect();
+      const rect = button.getBoundingClientRect();
+      const middle = rect.top + rect.height / 2;
+      return middle >= text.top && middle <= text.bottom && rect.left >= text.right && rect.right <= window.innerWidth;
     });
     const original = await size();
     await page.evaluate(() => { window.__senseRecarregar = true; });
@@ -126,7 +147,7 @@ async function run() {
       await page.setViewportSize({ width, height: 740 });
       for (const pressed of ["false", "true"]) {
         if (await toggle.getAttribute("aria-pressed") !== pressed) await toggle.click();
-        assert(await sameRow(), `${width} px: el botó ha de quedar a la fila de la marca`);
+        assert(await sameRow(), `${width} px: el botó ha de quedar a la fila de la salutació`);
         const scroll = await page.evaluate(() => document.documentElement.scrollWidth);
         assert(scroll <= width, `${width} px: amplada ${scroll} px`);
       }

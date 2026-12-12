@@ -78,6 +78,10 @@ async function run() {
     const list = target("reports");
     await list.scrollIntoViewIfNeeded();
     await list.locator("a.report").first().waitFor();
+    await target("nav-informes").waitFor({ state: "hidden" });
+    const sharing = (await target("reports-sharing").innerText()).trim();
+    assert.match(sharing, /^(Els veu: .+\.|No els comparteixes amb cap professional\. Ho pots activar a Menú → Contacte professional → «Informes»\.)$/,
+      `Text de compartició obsolet: ${sharing}`);
     return list;
   }
 
