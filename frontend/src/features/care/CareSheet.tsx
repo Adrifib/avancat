@@ -41,7 +41,7 @@ export default function CareSheet({ id, onClose, onChange }: { id: string; onClo
     <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="care-title" ref={dialog} data-testid="care-sheet">
       <div className="sheet-body stack">
         <header className="sheet-head">
-          <h2 id="care-title" tabIndex={-1}>{relation ? <CommunityAuthor author={relation.counterpart} /> : "Professional"}</h2>
+          <h2 id="care-title" tabIndex={-1}>{relation ? <CommunityAuthor author={relation.counterpart} withAvatar size={44} /> : "Professional"}</h2>
           <Button variant="ghost" className="btn-icon" onClick={onClose} aria-label="Torna"><X size={22} aria-hidden="true" /></Button>
         </header>
         {loading && !relation && <Loading />}

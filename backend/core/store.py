@@ -99,9 +99,12 @@ def db(request: Request):
     try:
         conn.execute("PRAGMA foreign_keys = ON")
         # Forecast reads can persist issued snapshots and weather cache entries.
-        write = request.method not in {"GET", "HEAD", "OPTIONS"} or request.url.path in {
-            "/api/v1/predictions", "/api/v1/weather",
-        }
+        # Algunes lectures escriuen (instantànies de predicció, memòria cau del temps, informes que es generen
+        # en consultar-los): obren la transacció com a escriptura per evitar «database is locked».
+        path = request.url.path
+        write = request.method not in {"GET", "HEAD", "OPTIONS"} or path in {
+            "/api/v1/predictions", "/api/v1/weather", "/api/v1/reports",
+        } or path.startswith(("/api/v1/pro/patients", "/api/v1/care/relations"))
         with conn:
             conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             yield conn

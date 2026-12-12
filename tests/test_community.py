@@ -74,7 +74,7 @@ class CommunityTests(Base):
         self.register("DEMO-USER01", "Marta_92")
         me = self.call("GET", "/community/me").json()
         self.assertEqual(me, {"username": "Marta_92", "role": "patient", "verification": None, "badge": None,
-                              "fictitious": False, "can_post_professional": False})
+                              "fictitious": False, "can_post_professional": False, "avatar": None})
         other = self.open_client()
         taken = self.register("DEMO-USER02", "marta_92", client=other, status=409).json()
         self.assertEqual(taken["code"], "taken")
@@ -148,7 +148,7 @@ class CommunityTests(Base):
         self.register("DEMO-USER01", "lluna", name="Anna Secreta")
         post = self.call("POST", "/forum/channels/general/posts", 201, json={"body": "<b>Hola</b> a tothom"}).json()
         self.assertEqual(post["body"], "<b>Hola</b> a tothom")  # text pla, la UI no interpreta HTML
-        self.assertEqual(post["author"], {"username": "lluna", "badge": None, "fictitious": False})
+        self.assertEqual(post["author"], {"username": "lluna", "badge": None, "fictitious": False, "avatar": None})
         self.assertTrue(post["mine"])
         other = self.open_client()
         self.register("DEMO-USER02", "pau", client=other)
@@ -226,7 +226,7 @@ class CommunityTests(Base):
 
         seen = self.call("GET", "/care/relations", client=prof).json()
         self.assertEqual(seen[0]["my_side"], "professional")
-        self.assertEqual(seen[0]["counterpart"], {"username": "pacient_a", "badge": None, "fictitious": False})
+        self.assertEqual(seen[0]["counterpart"], {"username": "pacient_a", "badge": None, "fictitious": False, "avatar": None})
         active = self.call("PUT", f"/care/relations/{relation['id']}", client=prof, json={"action": "accept"}).json()
         self.assertEqual(active["status"], "active")
         self.assertIsNotNone(active["accepted_at"])

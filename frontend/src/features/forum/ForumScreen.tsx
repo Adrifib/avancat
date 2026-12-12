@@ -1,12 +1,13 @@
-import { ArrowLeft, ChevronRight, LockKeyhole, MessagesSquare } from "lucide-react";
+import { ArrowLeft, CornerDownRight, Hash, LockKeyhole, MessagesSquare, Reply, Send, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { ApiError, api, errorMessage, write } from "../../api";
-import { formatDateTime, plural } from "../../format";
+import { formatDateTime, formatTime, plural } from "../../format";
 import type { Channel, Me, Post, PostsPage } from "../../types";
 import { Button, Empty, ErrorState, Field, Loading } from "../../ui";
 import { useLoad } from "../../ui/useLoad";
-import { CommunityAuthor, UsernameForm } from "./CommunityIdentity";
+import Avatar from "./Avatar";
+import { CommunityBadges, UsernameForm } from "./CommunityIdentity";
 import "./forum.css";
 
 export function ForumEntry() {
@@ -75,9 +76,15 @@ export function ForumScreen({ onBack }: { onBack?: () => void }) {
   }
 
   return (
-    <section className="screen forum" aria-label="Fòrum de la comunitat">
-      <header className="screen-head">
-        <h1>Comunitat</h1>
+    <section className={`screen forum ${channel ? "forum-has-channel" : ""}`} aria-label="Fòrum de la comunitat">
+      <header className="forum-top">
+        <div className="forum-brand">
+          <span className="forum-brand-icon" aria-hidden="true"><MessagesSquare size={22} /></span>
+          <div>
+            <h1>Comunitat</h1>
+            <p className="note">Converses entre pacients i professionals verificats. Tot el que hi escrius és públic dins l’app.</p>
+          </div>
+        </div>
         {onBack && <Button variant="ghost" onClick={onBack}><ArrowLeft size={18} aria-hidden="true" />Tornar</Button>}
       </header>
       <div role="status" className={notice ? "note" : "sr-only"}>{notice}</div>
@@ -89,32 +96,58 @@ export function ForumScreen({ onBack }: { onBack?: () => void }) {
           <UsernameForm username={null} onSaved={saveUsername} />
         </section>
       )}
-      {channel ? (
-        <ChannelView key={channel.id} channel={channel} onCountChange={updateCount}
-          onBack={() => { returningToList.current = true; setSelected(null); }} />
-      ) : channels.data ? (
-        <section className="stack" aria-labelledby="forum-channels-title">
-          <h2 id="forum-channels-title" ref={listTitle} tabIndex={-1}>Canals</h2>
-          {channels.data.length === 0 && <Empty>Encara no hi ha canals.</Empty>}
-          <ul className="forum-list">
-            {channels.data.map((item) => (
-              <li key={item.id}>
-                <Button variant="secondary" className="forum-channel"
-                  aria-labelledby={`forum-channel-${item.id}`} onClick={() => setSelected(item.id)}>
-                  <span>
-                    <strong id={`forum-channel-${item.id}`}>{item.name}</strong>
-                    <span className="note">{item.description}</span>
-                    <span className="note">{plural(item.post_count, "publicació", "publicacions")}</span>
-                  </span>
-                  <ChevronRight size={20} aria-hidden="true" />
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : channels.loading ? <Loading label="Carregant els canals…" /> : null}
+      {channels.loading && !channels.data && <Loading label="Carregant els canals…" />}
+      {channels.data && (
+        <div className="forum-layout">
+          <nav className="forum-sidebar" aria-labelledby="forum-channels-title">
+            <h2 id="forum-channels-title" ref={listTitle} tabIndex={-1}>Canals</h2>
+            {channels.data.length === 0 && <Empty>Encara no hi ha canals.</Empty>}
+            <ul className="forum-channels">
+              {channels.data.map((item) => (
+                <li key={item.id}>
+                  <button type="button" className={`forum-channel ${item.id === selected ? "forum-channel-on" : ""}`}
+                    aria-current={item.id === selected ? "true" : undefined}
+                    aria-labelledby={`forum-channel-${item.id}`} onClick={() => setSelected(item.id)}>
+                    <span className="forum-channel-hash" aria-hidden="true">
+                      {item.professional_only ? <LockKeyhole size={16} /> : <Hash size={16} />}
+                    </span>
+                    <span className="forum-channel-text">
+                      <strong id={`forum-channel-${item.id}`}>{item.name}</strong>
+                      <span className="note">{item.description}</span>
+                    </span>
+                    <span className="forum-channel-count" aria-label={plural(item.post_count, "publicació", "publicacions")}>{item.post_count}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {account.data?.username && (
+              <div className="forum-me">
+                <Avatar username={account.data.username} avatar={account.data.avatar} size={32} />
+                <span><strong>{account.data.username}</strong><span className="note">La teva identitat pública</span></span>
+              </div>
+            )}
+          </nav>
+          <div className="forum-main">
+            {channel ? (
+              <ChannelView key={channel.id} channel={channel} onCountChange={updateCount}
+                onBack={() => { returningToList.current = true; setSelected(null); }} />
+            ) : (
+              <div className="forum-placeholder">
+                <MessagesSquare size={36} aria-hidden="true" />
+                <p>Tria un canal per llegir i participar.</p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </section>
   );
+}
+
+const GROUP_MS = 5 * 60 * 1000;
+
+function snippet(text: string) {
+  return text.length > 90 ? `${text.slice(0, 90)}…` : text;
 }
 
 function ChannelView({ channel, onBack, onCountChange }: {
@@ -132,12 +165,20 @@ function ChannelView({ channel, onBack, onCountChange }: {
   const [notice, setNotice] = useState("");
   const title = useRef<HTMLHeadingElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
+  const stream = useRef<HTMLOListElement>(null);
+  const stickToBottom = useRef(true);
   const count = [...body].length;
   const busy = action !== null || loading;
   const postsById = new Map(data?.posts.map((post) => [post.id, post]));
   const nextBefore = data?.next_before;
+  // L'API retorna primer les més noves; el xat les mostra de la més antiga a la més nova.
+  const ordered = [...(data?.posts ?? [])].reverse();
 
   useEffect(() => { title.current?.focus(); }, []);
+  useEffect(() => {
+    const node = stream.current;
+    if (node && stickToBottom.current) node.scrollTop = node.scrollHeight;
+  }, [data?.posts.length]);
 
   async function run(nextAction: NonNullable<typeof action>, task: () => Promise<void>) {
     if (busy) return;
@@ -158,7 +199,10 @@ function ChannelView({ channel, onBack, onCountChange }: {
     if (!channel.can_post || !body.trim() || count > 2000) return;
     void run("publish", async () => {
       const post = await write<Post>(path, { body, reply_to: reply?.id ?? null }, "POST");
+      stickToBottom.current = true;
       setData((page) => ({ posts: [post, ...(page?.posts ?? [])], next_before: page?.next_before ?? null }));
+      // Al mòbil la pàgina és la que fa scroll: es mostra la publicació nova sobre el redactor.
+      window.setTimeout(() => stream.current?.lastElementChild?.scrollIntoView({ block: "nearest" }), 50);
       setBody("");
       setReply(null);
       onCountChange(1);
@@ -183,6 +227,7 @@ function ChannelView({ channel, onBack, onCountChange }: {
   }
 
   function more(before: string) {
+    stickToBottom.current = false;
     void run("page", async () => {
       const page = await api<PostsPage>(`${path}?${new URLSearchParams({ before })}`);
       setData((current) => ({
@@ -193,85 +238,121 @@ function ChannelView({ channel, onBack, onCountChange }: {
   }
 
   return (
-    <section className="stack" aria-labelledby="forum-channel-title">
-      <div className="row"><Button variant="ghost" onClick={onBack}><ArrowLeft size={18} aria-hidden="true" />Torna als canals</Button></div>
-      <div>
-        <h2 id="forum-channel-title" ref={title} tabIndex={-1}>{channel.name}</h2>
-        <p className="note">{channel.description}</p>
-      </div>
+    <section className="forum-channel-view" aria-labelledby="forum-channel-title">
+      <header className="forum-channel-head">
+        <Button variant="ghost" className="forum-back" onClick={onBack}><ArrowLeft size={18} aria-hidden="true" />Torna als canals</Button>
+        <div className="forum-channel-title">
+          <h2 id="forum-channel-title" ref={title} tabIndex={-1}>
+            <span aria-hidden="true">{channel.professional_only ? <LockKeyhole size={18} /> : <Hash size={18} />}</span>{channel.name}
+          </h2>
+          <p className="note">{channel.description}</p>
+        </div>
+      </header>
+      <div role="status" aria-live="polite" className={notice ? "note forum-notice" : "sr-only"}>{notice}</div>
+      {failure && <ErrorState message={failure} />}
+      {error && <ErrorState message={error} onRetry={reload} />}
+      {loading && !data && <Loading label="Carregant les publicacions…" />}
+      {data && (
+        <ol className="forum-stream" aria-label="Publicacions" ref={stream}
+          onScroll={(event) => {
+            const node = event.currentTarget;
+            stickToBottom.current = node.scrollHeight - node.scrollTop - node.clientHeight < 40;
+          }}>
+          {nextBefore && (
+            <li className="forum-more">
+              <Button variant="secondary" disabled={busy} onClick={() => more(nextBefore)}>
+                {action === "page" ? "Carregant…" : "Mostra publicacions anteriors"}
+              </Button>
+            </li>
+          )}
+          {data.posts.length === 0 && <li><Empty>Encara no hi ha publicacions en aquest canal. Sigues la primera persona a escriure-hi.</Empty></li>}
+          {ordered.map((post, index) => {
+            const previous = ordered[index - 1];
+            const grouped = Boolean(previous && !post.reply_to && previous.author.username === post.author.username
+              && new Date(post.created_at).getTime() - new Date(previous.created_at).getTime() < GROUP_MS);
+            const parent = post.reply_to ? postsById.get(post.reply_to) : undefined;
+            return (
+              <li key={post.id} className={`forum-item ${grouped ? "forum-item-grouped" : ""}`}>
+                {post.reply_to && (
+                  <p className="forum-reply-ref">
+                    <CornerDownRight size={14} aria-hidden="true" />
+                    {parent ? <>En resposta a <strong>{parent.author.username}</strong>: <span>{snippet(parent.body)}</span></> : "En resposta a una altra publicació"}
+                  </p>
+                )}
+                <article className={`forum-msg ${grouped ? "forum-msg-grouped" : ""} ${post.mine ? "forum-msg-mine" : ""}`}
+                  aria-label={`Publicació de ${post.author.username}`}>
+                  <div className="forum-msg-row">
+                    <div className="forum-msg-avatar">
+                      {grouped ? <time className="forum-msg-hover-time" dateTime={post.created_at}>{formatTime(post.created_at)}</time>
+                        : <Avatar username={post.author.username} avatar={post.author.avatar} size={40} />}
+                    </div>
+                    <div className="forum-msg-content">
+                      {!grouped && (
+                        <header className="forum-msg-head">
+                          <strong className="forum-msg-author">{post.author.username}</strong>
+                          <CommunityBadges badge={post.author.badge} fictitious={post.author.fictitious} />
+                          <time className="note" dateTime={post.created_at}>{formatDateTime(post.created_at)}</time>
+                        </header>
+                      )}
+                      <p className="forum-post-body">{post.body}</p>
+                      {pendingDelete === post.id && (
+                        <div className="forum-confirm" role="group" aria-label="Confirmació de supressió">
+                          <p>Vols suprimir aquesta publicació?</p>
+                          <div className="row">
+                            <Button variant="secondary" autoFocus disabled={busy} onClick={() => {
+                              setPendingDelete(null);
+                              title.current?.focus();
+                            }}>Cancel·la</Button>
+                            <Button variant="danger" disabled={busy} onClick={() => remove(post.id)}>Suprimeix la publicació</Button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                    <div className="forum-msg-actions">
+                      {channel.can_post && (
+                        <button type="button" className="forum-icon-btn" disabled={busy} aria-label="Respon" title="Respon"
+                          onClick={() => { setReply(post); composer.current?.focus(); }}><Reply size={16} aria-hidden="true" /></button>
+                      )}
+                      {post.mine && pendingDelete !== post.id && (
+                        <button type="button" className="forum-icon-btn" disabled={busy} aria-label="Suprimeix" title="Suprimeix"
+                          onClick={() => setPendingDelete(post.id)}><Trash2 size={16} aria-hidden="true" /></button>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              </li>
+            );
+          })}
+        </ol>
+      )}
       {channel.professional_only && !channel.can_post && (
-        <p className="safety"><LockKeyhole size={18} aria-hidden="true" />Només hi poden publicar professionals verificats.</p>
+        <p className="forum-locked"><LockKeyhole size={18} aria-hidden="true" />Només hi poden publicar professionals verificats.</p>
       )}
       {channel.can_post && (
-        <form className="card stack" onSubmit={publish} aria-busy={action === "publish"}>
+        <form className="forum-composer" onSubmit={publish} aria-busy={action === "publish"}>
           {reply && (
-            <div className="row">
-              <span>Resposta a <strong>{reply.author.username}</strong></span>
+            <div className="forum-replying">
+              <span><CornerDownRight size={14} aria-hidden="true" /> Resposta a <strong>{reply.author.username}</strong></span>
               <Button variant="ghost" onClick={() => { setReply(null); composer.current?.focus(); }}>Cancel·la la resposta</Button>
             </div>
           )}
           <Field label={reply ? "Escriu una resposta" : "Escriu una publicació"} htmlFor="forum-body"
             hint="Evita incloure dades de salut o d’identificació. Màxim 2.000 caràcters.">
-            <textarea id="forum-body" ref={composer} rows={4} value={body} readOnly={action === "publish"}
-              aria-describedby="forum-body-hint forum-character-count" aria-invalid={count > 2000 || undefined}
-              onChange={(event) => setBody(event.target.value)} />
+            <div className="forum-composer-row">
+              <textarea id="forum-body" ref={composer} rows={2} value={body} readOnly={action === "publish"}
+                placeholder={`Escriu a #${channel.name}`}
+                aria-describedby="forum-body-hint forum-character-count" aria-invalid={count > 2000 || undefined}
+                onChange={(event) => setBody(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) event.currentTarget.form?.requestSubmit();
+                }} />
+              <Button type="submit" disabled={busy || !data || !body.trim() || count > 2000}>
+                <Send size={18} aria-hidden="true" />{action === "publish" ? "Publicant…" : reply ? "Envia la resposta" : "Publica"}
+              </Button>
+            </div>
           </Field>
-          <p id="forum-character-count" className="note">{count} / 2.000</p>
-          <Button type="submit" disabled={busy || !data || !body.trim() || count > 2000}>
-            {action === "publish" ? "Publicant…" : reply ? "Envia la resposta" : "Publica"}
-          </Button>
+          <p id="forum-character-count" className={`note ${count > 2000 ? "forum-over" : ""}`}>{count} / 2.000</p>
         </form>
-      )}
-      <div role="status" aria-live="polite" className={notice ? "note" : "sr-only"}>{notice}</div>
-      {failure && <ErrorState message={failure} />}
-      {error && <ErrorState message={error} onRetry={reload} />}
-      {loading && !data && <Loading label="Carregant les publicacions…" />}
-      {data && (
-        <>
-          {data.posts.length === 0 && <Empty>Encara no hi ha publicacions en aquest canal.</Empty>}
-          <ul className="forum-list" aria-label="Publicacions">
-            {data.posts.map((post) => {
-              const parent = post.reply_to ? postsById.get(post.reply_to) : undefined;
-              return (
-                <li key={post.id}>
-                  <article className="card stack" aria-label={`Publicació de ${post.author.username}`}>
-                    <header className="stack">
-                      <CommunityAuthor author={post.author} />
-                      <time className="note" dateTime={post.created_at}>{formatDateTime(post.created_at)}</time>
-                    </header>
-                    {post.reply_to && <p className="note">{parent ? `En resposta a ${parent.author.username}` : "En resposta a una altra publicació"}</p>}
-                    <p className="forum-post-body">{post.body}</p>
-                    <div className="row">
-                      {channel.can_post && (
-                        <Button variant="ghost" disabled={busy} onClick={() => { setReply(post); composer.current?.focus(); }}>Respon</Button>
-                      )}
-                      {post.mine && pendingDelete !== post.id && (
-                        <Button variant="ghost" disabled={busy} onClick={() => setPendingDelete(post.id)}>Suprimeix</Button>
-                      )}
-                    </div>
-                    {pendingDelete === post.id && (
-                      <div className="stack" role="group" aria-label="Confirmació de supressió">
-                        <p>Vols suprimir aquesta publicació?</p>
-                        <div className="row">
-                          <Button variant="secondary" autoFocus disabled={busy} onClick={() => {
-                            setPendingDelete(null);
-                            title.current?.focus();
-                          }}>Cancel·la</Button>
-                          <Button variant="danger" disabled={busy} onClick={() => remove(post.id)}>Suprimeix la publicació</Button>
-                        </div>
-                      </div>
-                    )}
-                  </article>
-                </li>
-              );
-            })}
-          </ul>
-          {nextBefore && (
-            <Button variant="secondary" disabled={busy} onClick={() => more(nextBefore)}>
-              {action === "page" ? "Carregant…" : "Mostra publicacions anteriors"}
-            </Button>
-          )}
-        </>
       )}
     </section>
   );

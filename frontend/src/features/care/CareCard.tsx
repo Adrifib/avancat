@@ -45,7 +45,7 @@ export default function CareCard() {
               <button type="button" className="care-team-item" onClick={() => setOpen(relation.id)}
                 data-testid={`care-chat-${relation.counterpart.username}`}>
                 <span className="care-team-who">
-                  <CommunityAuthor author={relation.counterpart} />
+                  <CommunityAuthor author={relation.counterpart} withAvatar />
                   <span className="note">{relation.unread > 0 ? `${relation.unread} missatges nous` : "Obre el xat"}</span>
                 </span>
                 {relation.unread > 0 && <span className="care-badge" aria-hidden="true">{relation.unread}</span>}

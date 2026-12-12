@@ -134,5 +134,28 @@ class ReportTests(Base):
         self.assertEqual(len(episodes), 1)
 
 
+class AvatarTests(Base):
+    PNG = ("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+
+    def test_upload_serve_and_remove_avatar(self):
+        self.register("DEMO-AV01", "lluna_av")
+        self.call("PUT", "/community/me/avatar", 422, json={"image": "data:image/png;base64,PHN2Zz48L3N2Zz4="})
+        self.call("PUT", "/community/me/avatar", 422, json={"image": "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="})
+        me = self.call("PUT", "/community/me/avatar", json={"image": self.PNG}).json()
+        self.assertTrue(me["avatar"].startswith("/api/v1/community/avatars/lluna_av?v="))
+        image = self.call("GET", "/community/avatars/LLUNA_AV")
+        self.assertEqual(image.headers["content-type"], "image/png")
+        self.assertTrue(image.content.startswith(b"\x89PNG"))
+        post = self.call("POST", "/forum/channels/general/posts", 201, json={"body": "Hola"}).json()
+        self.assertEqual(post["author"]["avatar"], me["avatar"])
+        self.assertIsNone(self.call("DELETE", "/community/me/avatar").json()["avatar"])
+        self.call("GET", "/community/avatars/lluna_av", 404)
+
+    def test_avatar_needs_username(self):
+        self.register("DEMO-AV02")
+        self.assertEqual(self.call("PUT", "/community/me/avatar", 403, json={"image": self.PNG}).json()["code"],
+                         "username_required")
+
+
 if __name__ == "__main__":
     unittest.main()

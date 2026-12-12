@@ -1,3 +1,4 @@
+import Avatar from "../features/forum/Avatar";
 import { BadgeCheck, HeartPulse, LogOut, MessagesSquare, Stethoscope, Users } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
@@ -12,6 +13,7 @@ type Tab = "forum" | "patients";
 export function Identity({ me }: { me: ProMe }) {
   return (
     <span className="pro-identity" data-testid="pro-identity">
+      {me.username && <Avatar username={me.username} avatar={me.avatar} size={34} />}
       <strong>{me.username}</strong>
       {me.badge === "verified_professional" && (
         <span className="pro-badge"><BadgeCheck size={16} aria-hidden="true" />Professional verificat</span>

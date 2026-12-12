@@ -132,7 +132,8 @@ async function run(browser, origin) {
       assert.equal(response.status(), 200);
       const { posts } = await response.json();
       const post = posts.find(({ id }) => id === published.id);
-      assert.deepEqual(Object.keys(post.author).sort(), ["badge", "fictitious", "username"]);
+      assert.deepEqual(Object.keys(post.author).sort(), ["avatar", "badge", "fictitious", "username"]);
+      assert.equal(post.author.avatar, null);
       assert.equal(post.mine, false);
       assert(!JSON.stringify(post).includes(privateAlias) && !JSON.stringify(post).includes(privateName));
     } finally {

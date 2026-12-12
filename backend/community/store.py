@@ -46,6 +46,12 @@ def schema(conn):
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS avatars (
+            user_id TEXT PRIMARY KEY NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            mime TEXT NOT NULL CHECK (mime IN ('image/png', 'image/jpeg', 'image/webp')),
+            data BLOB NOT NULL,
+            updated_at TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS care_relations (
             id TEXT PRIMARY KEY NOT NULL,
             patient_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -189,11 +195,40 @@ def set_username(conn, user_id, username, validate=True, name=None):
         raise ValueError("taken") from error
 
 
+def avatar_url(conn, user_id):
+    """URL de la foto de perfil pujada (amb versió per evitar la memòria cau) o None: llavors el client dibuixa
+    un avatar generat a partir del nom d'usuari."""
+    row = conn.execute("""
+        SELECT p.username, a.updated_at FROM avatars a JOIN public_profiles p ON p.user_id = a.user_id
+        WHERE a.user_id = ?
+    """, (user_id,)).fetchone()
+    if row is None:
+        return None
+    version = "".join(char for char in row[1] if char.isdigit())[-12:]
+    return f"/api/v1/community/avatars/{row[0]}?v={version}"
+
+
+def set_avatar(conn, user_id, mime, data):
+    conn.execute("""
+        INSERT INTO avatars (user_id, mime, data, updated_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT (user_id) DO UPDATE SET mime = excluded.mime, data = excluded.data, updated_at = excluded.updated_at
+    """, (user_id, mime, data, now()))
+
+
+def avatar_of(conn, username):
+    from . import usernames
+
+    return conn.execute("""
+        SELECT a.mime, a.data FROM avatars a JOIN public_profiles p ON p.user_id = a.user_id WHERE p.username_key = ?
+    """, (usernames.key(username),)).fetchone()
+
+
 def me(conn, user_id):
     role = role_of(conn, user_id)
     verified = is_verified_professional(role)
     return {
         "username": username_of(conn, user_id),
+        "avatar": avatar_url(conn, user_id),
         "role": role["role"],
         "verification": role["verification"],
         "badge": "verified_professional" if verified else None,
@@ -205,7 +240,8 @@ def me(conn, user_id):
 def author_of(conn, user_id):
     """Vista pública: nunca id, alias ni nombre."""
     view = me(conn, user_id)
-    return {"username": view["username"] or "compte esborrat", "badge": view["badge"], "fictitious": view["fictitious"]}
+    return {"username": view["username"] or "compte esborrat", "badge": view["badge"], "fictitious": view["fictitious"],
+            "avatar": view["avatar"]}
 
 
 # --- Foro ---------------------------------------------------------------------------------------

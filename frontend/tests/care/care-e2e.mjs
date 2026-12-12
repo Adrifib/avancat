@@ -148,6 +148,24 @@ async function run(browser, origin) {
     await noOverflow("Diari amb informes");
   });
 
+  await step("Foto de perfil pujada i fòrum tipus xat amb avatars", async () => {
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGNwqtmKFTEMLQkAISRcwdF07R4AAAAASUVORK5CYII=", "base64");
+    await p("nav-perfil").click();
+    await p("avatar-input").setInputFiles({ name: "foto.png", mimeType: "image/png", buffer: png });
+    await p("avatar-picker").getByText("Foto de perfil desada.", { exact: true }).waitFor();
+    await p("avatar-picker").locator("img.avatar").waitFor();
+    await p("nav-forum").click();
+    await patient.getByRole("button", { name: "General", exact: true }).click();
+    const stream = patient.getByRole("list", { name: "Publicacions" });
+    await stream.locator(".avatar-generated").first().waitFor();
+    await patient.getByLabel("Escriu una publicació", { exact: true }).fill("Hola a tothom! (missatge fictici)");
+    await patient.getByRole("button", { name: "Publica", exact: true }).click();
+    const mine = stream.getByRole("article").filter({ hasText: "Hola a tothom! (missatge fictici)" });
+    await mine.locator("img.avatar").waitFor();
+    await noOverflow("Fòrum tipus xat");
+    await patient.getByRole("button", { name: "Torna als canals", exact: true }).click();
+  });
+
   await step("Pestanya Fòrum a la barra inferior, sense desbordar a 360 px", async () => {
     await patient.setViewportSize({ width: 360, height: 780 });
     await p("nav-forum").click();

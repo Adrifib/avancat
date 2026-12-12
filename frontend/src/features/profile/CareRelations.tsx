@@ -102,7 +102,7 @@ export default function CareRelations({ role }: { role?: AccountRole }) {
             const current = pending || relation.status === "active";
             return (
               <li className="stack" key={relation.id} data-testid={`care-relation-${relation.counterpart.username}`}>
-                <CommunityAuthor author={relation.counterpart} />
+                <CommunityAuthor author={relation.counterpart} withAvatar />
                 <p>Estat de la relació · <strong>{STATUSES[relation.status]}</strong>
                   {relation.unread > 0 && <> · <span className="care-badge" aria-label={`${relation.unread} missatges nous`}>{relation.unread}</span></>}
                 </p>

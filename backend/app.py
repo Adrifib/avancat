@@ -109,7 +109,7 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
             response = JSONResponse({"detail": "Origen de la petició no permès."}, status_code=403)
         else:
             response = await call_next(request)
-        if is_api:
+        if is_api and not request.url.path.startswith("/api/v1/community/avatars/"):
             response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"

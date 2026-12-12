@@ -2,7 +2,7 @@ import type { Me } from "../types";
 
 export type ProContact = { center: string; phone: string | null; email: string | null; hours: string };
 export type ProMe = Me & { contact: ProContact | null };
-export type Author = { username: string; badge: "verified_professional" | null; fictitious: boolean };
+export type Author = { username: string; badge: "verified_professional" | null; fictitious: boolean; avatar?: string | null };
 export type PatientContact = { phone: string | null; email: string | null; preferred: "chat" | "phone" | "email"; notes: string };
 export type Permissions = { daily: boolean; episodes: boolean; predictions: boolean; costs: boolean; reports: boolean };
 export type RelationDetail = {

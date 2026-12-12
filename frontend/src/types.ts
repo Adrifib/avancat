@@ -122,13 +122,14 @@ export type Verification = "pending" | "verified" | "rejected";
 export type Badge = "verified_professional" | null;
 export type Me = {
   username: string | null;
+  avatar?: string | null;
   role: AccountRole;
   verification: Verification | null;
   badge: Badge;
   fictitious: boolean;
   can_post_professional: boolean;
 };
-export type Author = { username: string; badge: Badge; fictitious: boolean };
+export type Author = { username: string; badge: Badge; fictitious: boolean; avatar?: string | null };
 export type Channel = {
   id: "general" | "consells" | "experiencies" | "professionals" | "fora-de-context";
   name: string;

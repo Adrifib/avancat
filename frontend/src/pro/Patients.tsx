@@ -7,6 +7,8 @@ import { Button, Empty, ErrorState, Loading } from "../ui";
 import { useLoad } from "../ui/useLoad";
 import type { MedicationRequest, Message, ProContact, ProMe, ProReport, RelationDetail } from "./types";
 import "../features/reports/reports.css";
+import Avatar from "../features/forum/Avatar";
+import AvatarPicker from "../features/forum/AvatarPicker";
 
 const STATUS: Record<RelationDetail["status"], string> = {
   active: "Activa", pending: "Pendent", rejected: "Rebutjada", revoked: "Revocada",
@@ -23,6 +25,7 @@ const PERMISSIONS = { daily: "Diari", episodes: "Episodis", predictions: "Predic
 function Who({ relation }: { relation: RelationDetail }) {
   return (
     <span className="pro-identity">
+      <Avatar username={relation.counterpart.username} avatar={relation.counterpart.avatar} size={36} />
       <strong>{relation.counterpart.username}</strong>
       {relation.counterpart.fictitious && <span className="pro-fictitious">fictici</span>}
     </span>
@@ -342,7 +345,8 @@ function MyContact({ me, onMe }: { me: ProMe; onMe: (me: ProMe) => void }) {
   }
   return (
     <details className="card">
-      <summary>El meu contacte per als pacients</summary>
+      <summary>El meu perfil i contacte per als pacients</summary>
+      <div style={{ marginTop: ".75rem" }}><AvatarPicker account={me} onSaved={(next) => onMe({ ...me, avatar: next.avatar })} /></div>
       <form className="stack" onSubmit={save} style={{ marginTop: ".75rem" }}>
         <label className="field">Centre<input value={value.center} maxLength={120} onChange={(event) => setValue({ ...value, center: event.target.value })} /></label>
         <label className="field">Telèfon<input value={value.phone ?? ""} maxLength={30} onChange={(event) => setValue({ ...value, phone: event.target.value })} /></label>
