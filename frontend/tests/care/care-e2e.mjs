@@ -89,6 +89,37 @@ async function run(browser, origin) {
     assert(contact.ok());
   });
 
+  await step("Demo: Avui mostra l’equip sanitari fictici amb missatges i la invitació pendent", async () => {
+    await p("nav-avui").click();
+    const card = p("care-card");
+    await card.getByText("El teu equip sanitari", { exact: true }).waitFor();
+    await p("care-chat-serra_neurologia").getByText("2 missatges nous", { exact: true }).waitFor();
+    await p("care-card-invite-roca_infermeria").waitFor();
+    await noOverflow("Avui amb l’equip sanitari");
+    await p("care-chat-serra_neurologia").click();
+    await p("care-chat").getByText("Sóc la teva neuròloga de demo", { exact: false }).waitFor();
+    await p("care-pro-contact").getByText("Dimarts i dijous de 9 a 13", { exact: true }).waitFor();
+    await p("care-chat-body").fill("Ho apunto al diari, gràcies. (fictici)");
+    await p("care-chat-send").click();
+    await p("care-chat").getByText("Ho apunto al diari, gràcies. (fictici)", { exact: true }).waitFor();
+    await sheet.getByRole("button", { name: "Torna", exact: true }).first().click();
+    await p("care-chat-serra_neurologia").getByText("Obre el xat", { exact: true }).waitFor();
+    await p("care-card-invite-roca_infermeria").getByRole("button", { name: "Accepta", exact: true }).click();
+    await p("care-chat-roca_infermeria").waitFor();
+  });
+
+  await step("Pestanya Fòrum a la barra inferior, sense desbordar a 360 px", async () => {
+    await patient.setViewportSize({ width: 360, height: 780 });
+    await p("nav-forum").click();
+    await patient.getByRole("heading", { name: "Canals", exact: true }).waitFor();
+    await patient.getByRole("button", { name: "Informació de professionals", exact: true }).waitFor();
+    const nav = await patient.locator(".tabbar").evaluate((node) => ({ width: node.clientWidth, content: node.scrollWidth }));
+    assert(nav.content <= nav.width, "La barra inferior desborda a 360 px");
+    const width = await patient.evaluate(() => document.documentElement.scrollWidth);
+    assert(width <= 360, `Fòrum desborda a 360 px (${width})`);
+    await patient.setViewportSize(phone);
+  });
+
   await step("El professional convida el pacient pel seu username des de la web", async () => {
     await pro.reload();
     await d("pro-invite").getByRole("textbox").fill(patientName);

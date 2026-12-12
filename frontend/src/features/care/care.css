@@ -16,3 +16,11 @@
 .care-pill { display: inline-block; padding: .1rem .55rem; border-radius: 999px; background: var(--bg-2); font-size: .85em; font-weight: 600; margin-right: .35rem; }
 .care-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 1.4rem; padding: 0 .4rem; border-radius: 999px; background: var(--primary); color: #fff; font-size: .8rem; font-weight: 700; }
 .care-invite { background: var(--primary-pastel); border-radius: 14px; padding: .6rem .75rem; }
+.care-card-title { display: flex; align-items: center; gap: .4rem; margin: 0; font-size: 1.1rem; }
+.care-team { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .5rem; }
+.care-team-item {
+  width: 100%; display: flex; align-items: center; gap: .6rem; padding: .7rem .8rem; border: 1px solid var(--line); border-radius: 16px;
+  background: var(--bg); color: inherit; font: inherit; text-align: left; cursor: pointer; min-height: 56px;
+}
+.care-team-item:hover { background: var(--bg-2); }
+.care-team-who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .15rem; }

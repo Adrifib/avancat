@@ -1,8 +1,9 @@
-import { BookHeart, House, UserRound, WalletCards } from "lucide-react";
+import { BookHeart, House, MessagesSquare, UserRound, WalletCards } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, UNAUTHORIZED_EVENT, api, errorMessage } from "./api";
 import Costs from "./features/costs/Costs";
+import { ForumScreen } from "./features/forum/ForumScreen";
 import Profile from "./features/profile/Profile";
 import Checkin from "./screens/Checkin";
 import Diary from "./screens/Diary";
@@ -14,13 +15,14 @@ import type { CatalogItem, Daily, Journal, Session } from "./types";
 import { Button, ErrorState, Loading } from "./ui";
 import { useDialog } from "./ui/useDialog";
 
-type Tab = "avui" | "diari" | "costs" | "perfil";
+type Tab = "avui" | "diari" | "costs" | "forum" | "perfil";
 type Overlay = { kind: "checkin"; date: string; entry: Daily | null } | { kind: "episodes" } | null;
 
 const TABS: { id: Tab; label: string; icon: LucideIcon; testId: string }[] = [
   { id: "avui", label: "Avui", icon: House, testId: "nav-avui" },
   { id: "diari", label: "Diari", icon: BookHeart, testId: "nav-diari" },
   { id: "costs", label: "Cost ocult", icon: WalletCards, testId: "nav-costs" },
+  { id: "forum", label: "Fòrum", icon: MessagesSquare, testId: "nav-forum" },
   { id: "perfil", label: "Perfil", icon: UserRound, testId: "nav-perfil" },
 ];
 
@@ -50,8 +52,9 @@ function Private({ session, onSession }: { session: Session; onSession: (session
 
   useEffect(() => { void loadBasics(); }, [loadBasics, version]);
 
-  const tabs = health ? TABS : TABS.filter((item) => item.id === "perfil");
-  const active = health ? tab : "perfil";
+  // El fòrum no fa servir dades de salut: es manté encara que es retiri aquest permís.
+  const tabs = health ? TABS : TABS.filter((item) => item.id === "perfil" || item.id === "forum");
+  const active = health || tab === "forum" ? tab : "perfil";
 
   return (
     <div className="app">
@@ -70,6 +73,7 @@ function Private({ session, onSession }: { session: Session; onSession: (session
           <Diary catalog={catalog} version={version} today={session.today} onEdit={(date, entry) => setOverlay({ kind: "checkin", date, entry })} />
         )}
         {active === "costs" && <Costs />}
+        {active === "forum" && <ForumScreen />}
         {active === "perfil" && <Profile session={session} onSessionChange={onSession} />}
       </main>
 

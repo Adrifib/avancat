@@ -3,6 +3,7 @@ import {
   ThermometerSun, TrendingDown, TrendingUp,
 } from "lucide-react";
 import { api } from "../api";
+import CareCard from "../features/care/CareCard";
 import { ForumEntry } from "../features/forum/ForumScreen";
 import { formatDateTime, formatLongDate, formatNumber, formatSigned, formatTime, plural } from "../format";
 import type { CatalogItem, ConfidenceLevel, Daily, EpisodeType, Forecast, Session, TypeScope, Weather } from "../types";
@@ -146,6 +147,7 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
         )}
       </div>
 
+      <CareCard />
       <ForumEntry />
 
       {loading && !data && <Loading label="Calculant l’estimació…" />}

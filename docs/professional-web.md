@@ -28,6 +28,8 @@ y el contacto son canales que el paciente abre al aceptar la relación, y que ci
 - **Demo.** `POST /api/v1/pro/auth/demo` abre una cuenta profesional **ficticia** y verificada (`sanitari_demo_NNNN`,
   `fictitious: true`). Trae un paciente ficticio activo (`marina_demo`, con chat, una petición y contacto) y otro que lo
   ha pedido (`jordi_demo`, pendiente). Se desactiva con `DEMA_PRO_DEMO=0`. **En producción debe estar desactivado.**
+- **Demo del paciente.** `POST /auth/demo` crea además una relación activa con `serra_neurologia` (ficticia, con tres mensajes `[Fictici]` y contacto) y una invitación pendiente de `roca_infermeria`. Se desactiva con `DEMA_DEMO_CARE=0`.
+- **En la app del paciente**, el chat se abre desde la tarjeta «El teu equip sanitari» de Avui o desde Perfil, y el foro tiene su pestaña «Fòrum» en la barra inferior.
 
 ## API (`/api/v1`, cookie de sesión)
 

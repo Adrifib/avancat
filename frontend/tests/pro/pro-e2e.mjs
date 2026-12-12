@@ -129,8 +129,17 @@ async function run() {
     tab.setDefaultTimeout(10_000);
     await tab.goto(`${origin}/pro/`);
     await tab.getByTestId("pro-unverified").waitFor();
-    execFileSync(process.env.DEMA_E2E_PYTHON || "python", ["-m", "backend.community.admin", "verify", alias], {
-      cwd: root, env: process.env, stdio: "ignore" });
+    for (let attempt = 1; ; attempt++) {
+      try {
+        execFileSync(process.env.DEMA_E2E_PYTHON || "python", ["-m", "backend.community.admin", "verify", alias], {
+          cwd: root, env: process.env, stdio: "pipe", encoding: "utf8" });
+        break;
+      } catch (error) {
+        // La BD pot estar bloquejada un instant pel servidor: es reintenta i, si no, es mostra el motiu.
+        if (attempt === 3) throw new Error(`L’eina administrativa ha fallat: ${error.stderr || error.message}`);
+        await tab.waitForTimeout(1000);
+      }
+    }
     await tab.getByTestId("pro-logout").click();
     await tab.getByLabel("Nom d’usuari", { exact: true }).fill(username.toUpperCase());
     await tab.getByLabel("Contrasenya", { exact: true }).fill("contrasenya fictícia");

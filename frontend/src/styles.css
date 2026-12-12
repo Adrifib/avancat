@@ -319,6 +319,8 @@ dd { margin: 0; font-weight: 700; }
   gap: 3px; font-size: .8125rem; font-weight: 600; color: var(--muted); cursor: pointer; border-radius: 16px;
   transition: color var(--t) var(--ease), background-color var(--t) var(--ease);
 }
+.tab > span:last-child { white-space: nowrap; }
+@media (max-width: 380px) { .tab { font-size: .75rem; } .tab-icon { width: 44px; } }
 .tab-icon { display: grid; place-items: center; width: 48px; height: 28px; border-radius: 999px; transition: background-color var(--t) var(--ease); }
 .tab-on { color: var(--primary-dark); font-weight: 800; }
 .tab-on .tab-icon { background: var(--primary-pastel); }
