@@ -48,21 +48,28 @@ export type Daily = {
   updated_at: string;
 };
 export type Journal = { entries: Daily[]; streak: { current: number; best: number } };
+export type SymptomChange = "new" | "usual_worse" | "unknown";
+export type ReportedType = "relapse" | "pseudo" | "fatigue" | "other";
+export type TypeSource = "suspected" | "self_reported" | "clinician_reported";
 export type EpisodeInput = {
   start_at: string; end_at: string | null; symptoms: string[]; intensity: number;
   impact: number; infection: boolean | null; classification: string; notes: string;
+  /** Optional provenance (contract "Revisión del predictor tras PR #4"). Older rows may lack it. */
+  symptom_change?: SymptomChange | null;
+  reported_type?: ReportedType | null;
+  type_source?: TypeSource | null;
 };
-export type Episode = EpisodeInput & { id: string };
+export type Episode = EpisodeInput & { id: string; recorded_at?: string | null; updated_at?: string | null };
 export type Window = { id: string; start_at: string; end_at: string; episode_suggested?: boolean };
 export type Outcome = Window & { worsening: boolean | null; updated_at: string };
 export type Factor = { id: string; label: string; contribution: number };
 export type ConfidenceLevel = "low" | "medium" | "high";
+export type TypeScope = "synthetic_demo" | "unavailable";
 export type EpisodeType = {
   id: "relapse" | "pseudo" | "fatigue";
   label: string;
-  share: number;
-  probability: number;
-  confidence: number;
+  share: number | null;
+  probability: number | null;
   confidence_level: ConfidenceLevel;
   diary_episodes: number;
 };
@@ -75,6 +82,7 @@ export type Prediction = {
   model_source: string;
   data_sufficiency: { level: "insufficient" | "preliminary" | "personal"; coverage: number; label_count: number };
   confidence?: { value: number; level: ConfidenceLevel } | null;
+  type_scope?: TypeScope;
   episode_types?: EpisodeType[];
   type_model_version?: string;
   factors: Factor[];
