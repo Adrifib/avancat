@@ -9,7 +9,7 @@
   --costs-accent: #0b5d6b;
   --costs-accent-ink: #ffffff;
   --costs-danger: #a3231f;
-  --costs-focus: #f0b400;
+  --costs-focus: var(--focus, #1b4fd1); /* mateix focus que el shell; ≈6,9:1 sobre #fff i ≈6,4:1 sobre #f9f7f3 */
   display: grid;
   gap: 1rem;
   padding: 1rem;
