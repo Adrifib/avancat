@@ -115,7 +115,7 @@ def weekly(username, week_start, days, episodes, zone_name):
     summary.append("Empitjoren respecte a la setmana anterior: " + ", ".join(changes) + "." if changes
                    else "Cap símptoma empitjora de manera clara respecte a la setmana anterior.")
     if crises:
-        summary.append(f"Brots o crisis declarats: {len(crises)} (vegeu l’informe de crisi corresponent).")
+        summary.append(f"Brots declarats: {len(crises)} (vegeu l’informe del brot corresponent).")
     elif week_episodes:
         summary.append(f"Episodis d’empitjorament registrats: {len(week_episodes)}; cap marcat com a brot.")
     else:
@@ -169,7 +169,7 @@ def crisis(username, episode, days, zone_name):
         considerations.append("Sense febre, infecció ni calor declarades els dies previs.")
     return {
         "kind": "crisis",
-        "title": "Informe de crisi",
+        "title": "Informe de brot",
         "username": username,
         "period": {"start": window[0].isoformat(), "end": window[-1].isoformat()},
         "crisis_day": start_day.isoformat(),

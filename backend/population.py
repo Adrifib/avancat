@@ -297,7 +297,7 @@ class Builder:
             signs = ", ".join(SIGN_TEXT[s] for s in crisis["signs"])
             self.message(relation, patient, moment, f"Bon dia. Des d’aquest matí tinc {signs}. Ho he marcat com a possible brot a l’app.")
             self.message(relation, neuro, moment + timedelta(hours=1, minutes=20),
-                         "Gràcies per avisar. He vist l’informe de crisi. Tens febre o alguna infecció aquests dies?")
+                         "Gràcies per avisar. He vist l’informe del brot. Tens febre o alguna infecció aquests dies?")
             self.message(relation, patient, moment + timedelta(hours=2), "No, cap febre ni infecció.")
             self.message(relation, neuro, moment + timedelta(hours=2, minutes=30),
                          "D’acord. Et truquen del centre per veure’t demà a primera hora. Si empitjora avui mateix, vés a urgències.")

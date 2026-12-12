@@ -1,0 +1,30 @@
+{
+  "type": "AdaptiveCard",
+  "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+  "version": "1.5",
+  "backgroundImage": { "url": "${background}", "fillMode": "cover", "horizontalAlignment": "Center", "verticalAlignment": "Center" },
+  "minHeight": "150px",
+  "verticalContentAlignment": "${valign}",
+  "selectAction": { "type": "Action.Execute", "verb": "open", "title": "Obre Demà, millor" },
+  "body": [
+    {
+      "type": "TextBlock",
+      "text": "${streakText}",
+      "size": "ExtraLarge",
+      "weight": "Bolder",
+      "color": "Light",
+      "horizontalAlignment": "${align}",
+      "wrap": false
+    },
+    {
+      "type": "TextBlock",
+      "text": "${caption}",
+      "size": "Small",
+      "weight": "Bolder",
+      "color": "Light",
+      "horizontalAlignment": "${align}",
+      "wrap": true,
+      "spacing": "None"
+    }
+  ]
+}
