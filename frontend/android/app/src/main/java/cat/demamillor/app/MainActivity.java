@@ -12,7 +12,9 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         // Pont amb el widget del pop de la pantalla d'inici.
         registerPlugin(WidgetBridgePlugin.class);
+        registerPlugin(ReportFilesPlugin.class);
         super.onCreate(savedInstanceState);
+        getBridge().getWebView().setWebChromeClient(new MobileChromeClient(getBridge()));
         EdgeToEdge.enable(this);
         // Enrere recorre l'historial de la web (tanca fulls i torna a Avui); només surt si ja no en queda.
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
