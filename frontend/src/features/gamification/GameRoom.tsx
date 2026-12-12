@@ -9,10 +9,11 @@ import MusicGame from "./MusicGame";
 import PingPong from "./PingPong";
 import type { Mode } from "./pong";
 import Runner from "./Runner";
+import Tap from "./Tap";
 import TenSeconds from "./TenSeconds";
 import { getBoard } from "./Scores";
 
-const components = { music: MusicGame, pong: PingPong, runner: Runner, timer: TenSeconds };
+const components = { music: MusicGame, pong: PingPong, runner: Runner, timer: TenSeconds, tap: Tap };
 type Props = {
   selection: Selection;
   overview: Overview | null;

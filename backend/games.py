@@ -14,9 +14,9 @@ from backend.core.store import db
 router = APIRouter(prefix="/games")
 Db = Annotated[sqlite3.Connection, Depends(db)]
 Player = Annotated[dict, Depends(require_health)]
-Game = Literal["runner", "music", "pong", "timer"]
+Game = Literal["runner", "music", "pong", "timer", "tap"]
 Mode = Literal["Clàssic", "Tranquil"]
-# Games per day, across all four, plus one more once today's journal entry is complete.
+# Games per day, across all of them, plus one more once today's journal entry is complete.
 BASE_ATTEMPTS = int(os.environ.get("DEMA_GAME_ATTEMPTS", "1"))
 JOURNAL_ATTEMPTS = 1
 
@@ -162,6 +162,8 @@ def board(game: Game, mode: Mode, user: Player, conn: Db, daily: bool = False):
 @router.put("/scores")
 def save(body: Result, user: Player, conn: Db):
     if body.game == "timer" and body.score > 10_000:
+        raise HTTPException(422, "Puntuació impossible.")
+    if body.game == "tap" and body.score > 200:
         raise HTTPException(422, "Puntuació impossible.")
     if body.game == "music" and body.mode != "Clàssic":
         raise HTTPException(422, "Mode de joc incorrecte.")

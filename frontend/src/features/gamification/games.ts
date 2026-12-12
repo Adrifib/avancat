@@ -5,6 +5,7 @@ export const games = {
   runner: { name: "Camí del bosc", subtitle: "Salts i reflexos" },
   music: { name: "Memòria musical", subtitle: "Memòria i melodia" },
   timer: { name: "Deu segons", subtitle: "Precisió i temps" },
+  tap: { name: "Toc-toc", subtitle: "Velocitat dels dits" },
 };
 export type Game = keyof typeof games;
 export const gameIds = Object.keys(games) as Game[];

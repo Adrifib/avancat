@@ -55,6 +55,22 @@ export default function Cover({ game, elapsedMs }: { game: Game; elapsedMs?: num
       paintTrail(ctx, newTrail(), true);
     }
     if (game === "music") piano(ctx);
+    if (game === "tap") {
+      ctx.scale(2, 2);
+      ctx.fillStyle = "#2a2058";
+      ctx.fillRect(0, 0, 360, 236);
+      ctx.font = "bold 56px Arial";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      for (const [x, color, label] of [[110, "#6050c4", "1"], [250, "#0b7d6b", "2"]] as const) {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(x, 118, 58, 0, 2 * Math.PI);
+        ctx.fill();
+        ctx.fillStyle = "#fff";
+        ctx.fillText(label, x, 120);
+      }
+    }
     if (game === "timer") {
       paintStage(ctx, elapsedMs ?? 10000, 236, 0, elapsedMs !== undefined);
     }
