@@ -103,3 +103,6 @@
 .profile-layout h2 { font-size: 1.125rem; }
 .profile-layout fieldset { border: 1.5px solid var(--line, #dce5f0); border-radius: 16px; padding: .5rem 1rem .75rem; }
 .profile-layout legend { padding: 0 .35rem; font-weight: 600; }
+
+.profile-relations { display: grid; gap: 1rem; margin: 0; padding: 0; list-style: none; }
+.profile-relations > li { border-top: 1px solid var(--line); padding-top: 1rem; }

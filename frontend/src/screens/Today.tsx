@@ -3,6 +3,7 @@ import {
   ThermometerSun, TrendingDown, TrendingUp,
 } from "lucide-react";
 import { api } from "../api";
+import { ForumEntry } from "../features/forum/ForumScreen";
 import { formatDateTime, formatLongDate, formatNumber, formatSigned, formatTime, plural } from "../format";
 import type { CatalogItem, ConfidenceLevel, Daily, EpisodeType, Forecast, Session, TypeScope, Weather } from "../types";
 import { Button, ErrorState, Loading } from "../ui";
@@ -144,6 +145,8 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
           <span className="streak" data-testid="today-streak"><Flame size={18} aria-hidden="true" />{plural(streak, "dia", "dies")}<span className="sr-only"> seguits amb registre</span></span>
         )}
       </div>
+
+      <ForumEntry />
 
       {loading && !data && <Loading label="Calculant l’estimació…" />}
       {error && <ErrorState message={error} onRetry={reload} />}

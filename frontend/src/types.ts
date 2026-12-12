@@ -96,3 +96,55 @@ export type Forecast = {
   outcomes: Outcome[];
   model: { label_count: number; version: string; revision: string | number };
 };
+
+export type UsernameCode = "format" | "reserved" | "identifier" | "taken";
+export type UsernameCheck = { available: boolean; code: UsernameCode | null; detail: string | null };
+export type AccountRole = "patient" | "professional";
+export type Verification = "pending" | "verified" | "rejected";
+export type Badge = "verified_professional" | null;
+export type Me = {
+  username: string | null;
+  role: AccountRole;
+  verification: Verification | null;
+  badge: Badge;
+  fictitious: boolean;
+  can_post_professional: boolean;
+};
+export type Author = { username: string; badge: Badge; fictitious: boolean };
+export type Channel = {
+  id: "general" | "consells" | "experiencies" | "professionals" | "fora-de-context";
+  name: string;
+  description: string;
+  professional_only: boolean;
+  can_post: boolean;
+  post_count: number;
+  last_post_at: string | null;
+};
+export type Post = {
+  id: string;
+  channel_id: string;
+  body: string;
+  created_at: string;
+  author: Author;
+  mine: boolean;
+  reply_to: string | null;
+};
+export type PostsPage = { posts: Post[]; next_before: string | null };
+export type Permissions = {
+  daily: boolean;
+  episodes: boolean;
+  predictions: boolean;
+  costs: boolean;
+  reports: boolean;
+};
+export type Relation = {
+  id: string;
+  status: "pending" | "active" | "rejected" | "revoked";
+  my_side: AccountRole;
+  counterpart: Author;
+  requested_at: string;
+  accepted_at: string | null;
+  rejected_at: string | null;
+  revoked_at: string | null;
+  permissions: Permissions;
+};
