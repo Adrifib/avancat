@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.net.Uri;
-
 import android.util.Base64;
 import androidx.activity.result.ActivityResult;
 import androidx.core.content.FileProvider;
@@ -18,7 +17,6 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.util.concurrent.TimeUnit;
 
 @CapacitorPlugin(name = "ReportFiles")
 public class ReportFilesPlugin extends Plugin {
@@ -109,15 +107,30 @@ public class ReportFilesPlugin extends Plugin {
         });
     }
 
+    // Només les previsualitzacions temporals. Els documents desats pertanyen a la persona.
+    private void clearPreviews() {
+        File[] files = new File(getContext().getCacheDir(), "report-previews").listFiles();
+        if (files == null) return;
+        for (File file : files) {
+            if (!file.isFile() || !file.getName().endsWith(".pdf")) continue;
+            try {
+                Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", file);
+                getContext().revokeUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (IllegalArgumentException | SecurityException ignored) {
+                // Un canvi de proveïdor no ha d'impedir esborrar la còpia privada.
+            }
+            file.delete();
+        }
+    }
+
+    @Override
+    protected void handleOnResume() {
+        // També neteja fitxers orfes si Android va tancar el procés durant la lectura.
+        getBridge().execute(this::clearPreviews);
+    }
+
     private void open(PluginCall call, byte[] pdf) {
         File directory = new File(getContext().getCacheDir(), "report-previews");
-        File[] previews = directory.listFiles();
-        long cutoff = System.currentTimeMillis() - TimeUnit.HOURS.toMillis(1);
-        if (previews != null) {
-            for (File preview : previews) {
-                if (preview.lastModified() < cutoff) preview.delete();
-            }
-        }
         File file = new File(directory, java.util.UUID.randomUUID() + ".pdf");
         try {
             if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException();

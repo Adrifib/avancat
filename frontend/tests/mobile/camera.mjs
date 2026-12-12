@@ -25,6 +25,16 @@ try {
   await byId("avatar-picker").getByText("Foto de perfil desada.", { exact: true }).waitFor();
   await byId("avatar-picker").locator("img.avatar").waitFor();
   assert.equal(await camera.inputValue(), "");
+  const gallery = byId("avatar-input");
+  await gallery.setInputFiles([]);
+  const [upload] = await Promise.all([
+    page.waitForResponse((response) => response.url().endsWith("/community/me/avatar") && response.request().method() === "PUT"),
+    gallery.setInputFiles(photo),
+  ]);
+  assert.equal(upload.status(), 200);
+  await byId("avatar-picker").getByText("Foto de perfil desada.", { exact: true }).waitFor();
+  assert.equal(await gallery.inputValue(), "");
+  console.log("✓ Galeria, cancel·lació i reintent amb imatge simulada");
   console.log("✓ Selector de càmera, cancel·lació i reintent amb imatge simulada");
 } finally {
   await browser.close();
