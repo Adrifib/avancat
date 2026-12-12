@@ -78,6 +78,45 @@ def schema(conn):
         CREATE INDEX IF NOT EXISTS forum_posts_channel_idx ON forum_posts(channel_id, created_at);
         CREATE INDEX IF NOT EXISTS forum_posts_author_idx ON forum_posts(author_id);
     """)
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS care_messages (
+            id TEXT PRIMARY KEY NOT NULL,
+            relation_id TEXT NOT NULL REFERENCES care_relations(id) ON DELETE CASCADE,
+            sender_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            body TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            read_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS care_messages_relation_idx ON care_messages(relation_id, created_at);
+        CREATE TABLE IF NOT EXISTS medication_requests (
+            id TEXT PRIMARY KEY NOT NULL,
+            relation_id TEXT NOT NULL REFERENCES care_relations(id) ON DELETE CASCADE,
+            kind TEXT NOT NULL CHECK (kind IN ('renewal', 'new', 'change', 'other')),
+            medication TEXT NOT NULL,
+            note TEXT NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('pending', 'accepted', 'rejected', 'needs_visit', 'cancelled')),
+            response TEXT,
+            created_at TEXT NOT NULL,
+            answered_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS medication_requests_relation_idx ON medication_requests(relation_id, created_at);
+        CREATE TABLE IF NOT EXISTS professional_contacts (
+            user_id TEXT PRIMARY KEY NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            contact TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+    """)
+    existing = {row[1] for row in conn.execute("PRAGMA table_info(care_relations)")}
+    for name, declaration in (
+        ("requested_by", "TEXT NOT NULL DEFAULT 'patient' CHECK (requested_by IN ('patient', 'professional'))"),
+        ("patient_contact", "TEXT"),
+    ):
+        if name not in existing:
+            try:
+                conn.execute(f"ALTER TABLE care_relations ADD COLUMN {name} {declaration}")
+            except sqlite3.OperationalError as error:
+                if "duplicate column" not in str(error).lower():
+                    raise
     for position, (channel_id, name, description, professional_only) in enumerate(CHANNELS):
         conn.execute("""
             INSERT INTO forum_channels (id, name, description, professional_only, position) VALUES (?, ?, ?, ?, ?)
@@ -244,6 +283,8 @@ def relation_view(conn, row, viewer_id):
         "rejected_at": row["rejected_at"],
         "revoked_at": row["revoked_at"],
         "permissions": {**NO_PERMISSIONS, **json.loads(row["permissions"])},
+        "requested_by": row["requested_by"],
+        "can_answer": row["status"] == "pending" and row["requested_by"] != ("patient" if patient_side else "professional"),
     }
 
 
@@ -258,7 +299,7 @@ def relation(conn, relation_id):
     return conn.execute("SELECT * FROM care_relations WHERE id = ?", (relation_id,)).fetchone()
 
 
-def request_relation(conn, patient_id, professional_id):
+def request_relation(conn, patient_id, professional_id, requested_by="patient"):
     existing = conn.execute(
         "SELECT * FROM care_relations WHERE patient_id = ? AND professional_id = ?", (patient_id, professional_id),
     ).fetchone()
@@ -268,12 +309,12 @@ def request_relation(conn, patient_id, professional_id):
             return None
         return conn.execute("""
             UPDATE care_relations SET status = 'pending', requested_at = ?, accepted_at = NULL, rejected_at = NULL,
-                revoked_at = NULL, permissions = ? WHERE id = ? RETURNING *
-        """, (stamp, json.dumps(NO_PERMISSIONS), existing["id"])).fetchone()
+                revoked_at = NULL, permissions = ?, requested_by = ?, patient_contact = NULL WHERE id = ? RETURNING *
+        """, (stamp, json.dumps(NO_PERMISSIONS), requested_by, existing["id"])).fetchone()
     return conn.execute("""
-        INSERT INTO care_relations (id, patient_id, professional_id, status, requested_at, permissions)
-        VALUES (?, ?, ?, 'pending', ?, ?) RETURNING *
-    """, (str(uuid4()), patient_id, professional_id, stamp, json.dumps(NO_PERMISSIONS))).fetchone()
+        INSERT INTO care_relations (id, patient_id, professional_id, status, requested_at, permissions, requested_by)
+        VALUES (?, ?, ?, 'pending', ?, ?, ?) RETURNING *
+    """, (str(uuid4()), patient_id, professional_id, stamp, json.dumps(NO_PERMISSIONS), requested_by)).fetchone()
 
 
 def transition(conn, relation_id, status, column):
@@ -288,10 +329,131 @@ def set_permissions(conn, relation_id, permissions):
     ).fetchone()
 
 
+# --- Canales de la relación: chat, peticiones de medicación y contacto ---------------------------
+
+def message_view(row, relation, viewer_id):
+    return {
+        "id": row["id"],
+        "from": "patient" if row["sender_id"] == relation["patient_id"] else "professional",
+        "body": row["body"],
+        "created_at": row["created_at"],
+        "mine": row["sender_id"] == viewer_id,
+        "read_at": row["read_at"],
+    }
+
+
+def messages(conn, relation, viewer_id, after=None):
+    rows = conn.execute("""
+        SELECT * FROM care_messages WHERE relation_id = ? AND (? IS NULL OR created_at > ?)
+        ORDER BY created_at, id LIMIT 200
+    """, (relation["id"], after, after)).fetchall()
+    conn.execute("""
+        UPDATE care_messages SET read_at = ? WHERE relation_id = ? AND sender_id <> ? AND read_at IS NULL
+    """, (now(), relation["id"], viewer_id))
+    return [message_view(row, relation, viewer_id) for row in rows]
+
+
+def add_message(conn, relation, sender_id, body):
+    row = conn.execute("""
+        INSERT INTO care_messages (id, relation_id, sender_id, body, created_at) VALUES (?, ?, ?, ?, ?) RETURNING *
+    """, (str(uuid4()), relation["id"], sender_id, body, now())).fetchone()
+    return message_view(row, relation, sender_id)
+
+
+def unread(conn, relation_id, viewer_id):
+    return conn.execute(
+        "SELECT COUNT(*) FROM care_messages WHERE relation_id = ? AND sender_id <> ? AND read_at IS NULL",
+        (relation_id, viewer_id),
+    ).fetchone()[0]
+
+
+def medication_view(row):
+    return {key: row[key] for key in
+            ("id", "kind", "medication", "note", "status", "response", "created_at", "answered_at")}
+
+
+def medication_requests(conn, relation_id):
+    rows = conn.execute(
+        "SELECT * FROM medication_requests WHERE relation_id = ? ORDER BY created_at DESC", (relation_id,),
+    ).fetchall()
+    return [medication_view(row) for row in rows]
+
+
+def add_medication_request(conn, relation_id, kind, medication, note):
+    return medication_view(conn.execute("""
+        INSERT INTO medication_requests (id, relation_id, kind, medication, note, status, created_at)
+        VALUES (?, ?, ?, ?, ?, 'pending', ?) RETURNING *
+    """, (str(uuid4()), relation_id, kind, medication, note, now())).fetchone())
+
+
+def medication_request(conn, request_id):
+    return conn.execute("SELECT * FROM medication_requests WHERE id = ?", (request_id,)).fetchone()
+
+
+def answer_medication_request(conn, request_id, status, response):
+    return medication_view(conn.execute("""
+        UPDATE medication_requests SET status = ?, response = ?, answered_at = ? WHERE id = ? RETURNING *
+    """, (status, response, now(), request_id)).fetchone())
+
+
+def cancel_medication_request(conn, request_id):
+    return medication_view(conn.execute(
+        "UPDATE medication_requests SET status = 'cancelled', answered_at = ? WHERE id = ? RETURNING *",
+        (now(), request_id),
+    ).fetchone())
+
+
+def patient_contact(row):
+    return json.loads(row["patient_contact"]) if row["patient_contact"] else None
+
+
+def set_patient_contact(conn, relation_id, contact):
+    conn.execute("UPDATE care_relations SET patient_contact = ? WHERE id = ?",
+                 (json.dumps(contact) if contact else None, relation_id))
+
+
+def professional_contact(conn, user_id):
+    row = conn.execute("SELECT contact FROM professional_contacts WHERE user_id = ?", (user_id,)).fetchone()
+    return json.loads(row["contact"]) if row else None
+
+
+def set_professional_contact(conn, user_id, contact):
+    conn.execute("""
+        INSERT INTO professional_contacts (user_id, contact, updated_at) VALUES (?, ?, ?)
+        ON CONFLICT (user_id) DO UPDATE SET contact = excluded.contact, updated_at = excluded.updated_at
+    """, (user_id, json.dumps(contact), now()))
+
+
+def relation_detail(conn, row, viewer_id):
+    """Vista completa de la relación para sus dos partes. El contacto solo con la relación activa."""
+    view = relation_view(conn, row, viewer_id)
+    active = row["status"] == "active"
+    view["unread"] = unread(conn, row["id"], viewer_id)
+    view["open_medication_requests"] = conn.execute(
+        "SELECT COUNT(*) FROM medication_requests WHERE relation_id = ? AND status = 'pending'", (row["id"],),
+    ).fetchone()[0]
+    if view["my_side"] == "patient":
+        view["professional_contact"] = professional_contact(conn, row["professional_id"]) if active else None
+        view["my_contact"] = patient_contact(row)
+    else:
+        view["patient_contact"] = patient_contact(row) if active else None
+    view["reports"] = {"available": False}
+    return view
+
+
 def export_data(conn, user_id):
     own = conn.execute("SELECT * FROM forum_posts WHERE author_id = ? ORDER BY created_at", (user_id,)).fetchall()
     return {
         "me": me(conn, user_id),
         "posts": [{key: row[key] for key in ("id", "channel_id", "body", "reply_to", "created_at")} for row in own],
         "relations": relations(conn, user_id),
+        "care_messages": [dict(row) for row in conn.execute("""
+            SELECT m.relation_id, m.body, m.created_at, CASE WHEN m.sender_id = ? THEN 'me' ELSE 'other' END AS sender
+            FROM care_messages m JOIN care_relations r ON r.id = m.relation_id
+            WHERE r.patient_id = ? OR r.professional_id = ? ORDER BY m.created_at
+        """, (user_id, user_id, user_id))],
+        "medication_requests": [dict(medication_view(row), relation_id=row["relation_id"]) for row in conn.execute("""
+            SELECT q.* FROM medication_requests q JOIN care_relations r ON r.id = q.relation_id
+            WHERE r.patient_id = ? OR r.professional_id = ? ORDER BY q.created_at
+        """, (user_id, user_id))],
     }

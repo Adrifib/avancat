@@ -67,7 +67,7 @@ Todas exigen sesión (401 si no). Las mutaciones siguen la protección de origen
 |---|---|---|
 | `GET /community/me` | — | `Me` |
 | `PUT /community/me` | `{"username": str}` | `Me` · 409 `taken` · 422 |
-| `GET /community/username-check?username=…` | — | `{"available": bool, "code": null \| "format" \| "reserved" \| "identifier" \| "taken", "detail": str \| null}` |
+| `GET /community/username-check?username=…&name=…` (sin sesión también, para el registro) | — | `{"available": bool, "code": null \| "format" \| "reserved" \| "identifier" \| "taken", "detail": str \| null}` |
 | `POST /community/professional-request` | — | `Me` (`role: professional`, `verification: pending` si no estaba ya) |
 
 `POST /auth/register` acepta además `"username": str | null` opcional; si es inválido o está ocupado, no se crea la cuenta
@@ -121,7 +121,7 @@ Errores: 404 canal o publicación inexistente; 403 `{"code": "username_required"
 | Método y ruta | Quién | Cuerpo | Respuesta |
 |---|---|---|---|
 | `GET /care/relations` | cualquiera | — | `Relation[]` donde la cuenta es paciente o profesional |
-| `POST /care/relations` | paciente | `{"professional_username": str}` | **201** `Relation` (`pending`); 404 si no es un profesional verificado; 409 si ya existe activa o pendiente |
+| `POST /care/relations` | paciente con username | `{"professional_username": str}` | **201** `Relation` (`pending`); 403 `username_required` sin username; 404 si no es un profesional verificado; 409 si ya existe activa o pendiente |
 | `PUT /care/relations/{id}` | según acción | `{"action": "accept" \| "reject" \| "revoke"}` | `Relation` |
 | `PUT /care/relations/{id}/permissions` | paciente | `Permissions` | `Relation` |
 

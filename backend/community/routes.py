@@ -5,7 +5,7 @@ import sqlite3
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 
@@ -72,9 +72,18 @@ def put_me(body: UsernameInput, user: User, conn: Db):
     return store.me(conn, user["id"])
 
 
+def optional_user(request: Request, conn: Db):
+    """La comprobación también se usa en el registro, antes de tener sesión."""
+    try:
+        return require_user(request, conn)
+    except HTTPException:
+        return None
+
+
 @router.get("/community/username-check")
-def username_check(user: User, conn: Db, username: Annotated[str, Query(max_length=64)] = ""):
-    code = store.check_username(conn, username, user["id"])
+def username_check(conn: Db, user: Annotated[dict | None, Depends(optional_user)],
+                   username: Annotated[str, Query(max_length=64)] = "", name: Annotated[str, Query(max_length=100)] = ""):
+    code = store.check_username(conn, username, user["id"] if user else None, name or None)
     return {"available": code is None, "code": code, "detail": MESSAGES[code] if code else None}
 
 
@@ -144,12 +153,14 @@ def create_relation(body: RelationInput, user: User, conn: Db):
 
     if store.is_verified_professional(store.role_of(conn, user["id"])):
         raise HTTPException(403, "Només un pacient pot demanar associar-se a un professional.")
+    if store.username_of(conn, user["id"]) is None:
+        return fail(403, "Tria un nom d’usuari públic abans d’associar-te a un professional.", "username_required")
     row = conn.execute(
         "SELECT user_id FROM public_profiles WHERE username_key = ?", (usernames.key(body.professional_username),),
     ).fetchone()
     if row is None or row["user_id"] == user["id"] or not store.is_verified_professional(store.role_of(conn, row["user_id"])):
         raise HTTPException(404, "No hi ha cap professional verificat amb aquest nom d’usuari.")
-    created = store.request_relation(conn, user["id"], row["user_id"])
+    created = store.request_relation(conn, user["id"], row["user_id"], "patient")
     if created is None:
         raise HTTPException(409, "Ja hi ha una sol·licitud pendent o una relació activa amb aquest professional.")
     return store.relation_view(conn, created, user["id"])
@@ -162,15 +173,21 @@ def own_relation(conn, relation_id, user_id):
     return row
 
 
+@router.get("/care/relations/{relation_id}")
+def get_relation(relation_id: str, user: User, conn: Db):
+    return store.relation_detail(conn, own_relation(conn, relation_id, user["id"]), user["id"])
+
+
 @router.put("/care/relations/{relation_id}")
 def update_relation(relation_id: str, body: RelationAction, user: User, conn: Db):
     row = own_relation(conn, relation_id, user["id"])
-    professional = row["professional_id"] == user["id"]
+    side = "professional" if row["professional_id"] == user["id"] else "patient"
     if body.action in ("accept", "reject"):
-        if not professional or row["status"] != "pending":
+        # Respon qui NO ha fet la sol·licitud.
+        if row["status"] != "pending" or row["requested_by"] == side:
             raise HTTPException(409, "Aquesta sol·licitud no es pot respondre ara.")
-        if body.action == "accept" and not store.is_verified_professional(store.role_of(conn, user["id"])):
-            raise HTTPException(403, "Cal ser professional verificat per acceptar.")
+        if body.action == "accept" and not store.is_verified_professional(store.role_of(conn, row["professional_id"])):
+            raise HTTPException(403, "La relació només es pot activar amb un professional verificat.")
         row = store.transition(conn, relation_id, "active" if body.action == "accept" else "rejected",
                                "accepted_at" if body.action == "accept" else "rejected_at")
     else:
@@ -178,6 +195,95 @@ def update_relation(relation_id: str, body: RelationAction, user: User, conn: Db
             raise HTTPException(409, "Aquesta relació ja no està activa.")
         row = store.transition(conn, relation_id, "revoked", "revoked_at")
     return store.relation_view(conn, row, user["id"])
+
+
+def active_relation(conn, relation_id, user_id):
+    row = own_relation(conn, relation_id, user_id)
+    if row["status"] != "active":
+        raise HTTPException(409, "Cal que la relació estigui activa.")
+    return row
+
+
+class MessageInput(Input):
+    body: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+
+
+class MedicationInput(Input):
+    kind: Literal["renewal", "new", "change", "other"]
+    medication: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] = ""
+
+
+class MedicationAnswer(Input):
+    status: Literal["accepted", "rejected", "needs_visit", "cancelled"]
+    response: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] = ""
+
+
+Phone = Annotated[str, StringConstraints(strip_whitespace=True, max_length=30, pattern=r"^\+?[0-9 ]{6,29}$")]
+Email = Annotated[str, StringConstraints(strip_whitespace=True, max_length=120, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")]
+
+
+class PatientContact(Input):
+    phone: Phone | None = None
+    email: Email | None = None
+    preferred: Literal["chat", "phone", "email"] = "chat"
+    notes: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] = ""
+
+
+@router.get("/care/relations/{relation_id}/messages")
+def list_messages(relation_id: str, user: User, conn: Db, after: datetime | None = None):
+    row = active_relation(conn, relation_id, user["id"])
+    cursor = None
+    if after is not None:
+        cursor = (after if after.tzinfo else after.replace(tzinfo=UTC)).astimezone(UTC).isoformat()
+    return store.messages(conn, row, user["id"], cursor)
+
+
+@router.post("/care/relations/{relation_id}/messages", status_code=201)
+def send_message(relation_id: str, body: MessageInput, user: User, conn: Db):
+    row = active_relation(conn, relation_id, user["id"])
+    return store.add_message(conn, row, user["id"], body.body)
+
+
+@router.get("/care/relations/{relation_id}/medication-requests")
+def list_medication(relation_id: str, user: User, conn: Db):
+    row = own_relation(conn, relation_id, user["id"])
+    return store.medication_requests(conn, row["id"])
+
+
+@router.post("/care/relations/{relation_id}/medication-requests", status_code=201)
+def create_medication(relation_id: str, body: MedicationInput, user: User, conn: Db):
+    row = active_relation(conn, relation_id, user["id"])
+    if row["patient_id"] != user["id"]:
+        raise HTTPException(403, "Les peticions de medicació les fa el pacient.")
+    return store.add_medication_request(conn, row["id"], body.kind, body.medication, body.note)
+
+
+@router.put("/care/relations/{relation_id}/medication-requests/{request_id}")
+def answer_medication(relation_id: str, request_id: str, body: MedicationAnswer, user: User, conn: Db):
+    row = active_relation(conn, relation_id, user["id"])
+    request = store.medication_request(conn, request_id)
+    if request is None or request["relation_id"] != row["id"]:
+        raise HTTPException(404, "No s’ha trobat la petició.")
+    if request["status"] != "pending":
+        raise HTTPException(409, "Aquesta petició ja està resolta.")
+    patient = row["patient_id"] == user["id"]
+    if patient != (body.status == "cancelled"):
+        raise HTTPException(403, "El pacient només pot cancel·lar; el professional respon.")
+    if patient:
+        return store.cancel_medication_request(conn, request_id)
+    return store.answer_medication_request(conn, request_id, body.status, body.response)
+
+
+@router.put("/care/relations/{relation_id}/contact")
+def update_contact(relation_id: str, body: PatientContact, user: User, conn: Db):
+    row = own_relation(conn, relation_id, user["id"])
+    if row["patient_id"] != user["id"]:
+        raise HTTPException(403, "Només el pacient decideix quin contacte comparteix.")
+    if row["status"] in ("rejected", "revoked"):
+        raise HTTPException(409, "Aquesta relació ja no està activa.")
+    store.set_patient_contact(conn, row["id"], body.model_dump())
+    return store.relation_detail(conn, store.relation(conn, row["id"]), user["id"])
 
 
 @router.put("/care/relations/{relation_id}/permissions")
