@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import Request
 
+from .catalog import DEFAULT_DISEASE
 from .models import DEFAULT_TIMEZONE
 
 
@@ -58,6 +59,19 @@ def schema(conn):
         CREATE INDEX IF NOT EXISTS episodes_user_start_idx ON episodes(user_id, start_at);
     """)
     migrate_episodes(conn)
+    migrate_profiles(conn)
+
+
+def migrate_profiles(conn):
+    """Els perfils d'abans del camp ``disease`` són d'esclerosi múltiple. Idempotent.
+
+    Només toca els que han completat l'enquesta; la resta l'ha de triar encara.
+    """
+    conn.execute("""
+        UPDATE users SET profile = json_set(profile, '$.disease', ?)
+        WHERE json_extract(profile, '$.disease') IS NULL
+          AND json_extract(profile, '$.complete') = 1
+    """, (DEFAULT_DISEASE,))
 
 
 # Procedencia de episodios, añadida de forma aditiva. Las filas anteriores conservan null.
