@@ -116,12 +116,15 @@ def run_evaluation(seed: int = SEED, n_profiles: int = N_PROFILES, n_days: int =
     weights = fit_population(X, y)
     base_rate = sum(y) / len(y)
     probabilities, served, labels, windows = [], [], [], 0
+    cold_served, cold_labels = [], []  # estimación base servida sin datos suficientes (sin ventana)
     for sp, samples in test:
         offset = logit_offset(sp.profile)
         shifted = prior_weights(sp.profile, weights)
         for sample in samples:
             windows += 1
             if not sample.meta["sufficient"]:
+                cold_served.append(sigmoid(calibrated_logit(shifted, vector(sample.features), 0)[0]))
+                cold_labels.append(sample.label)
                 continue
             x = vector(sample.features)
             probabilities.append(sigmoid(dot(weights, x) + offset))
@@ -147,6 +150,21 @@ def run_evaluation(seed: int = SEED, n_profiles: int = N_PROFILES, n_days: int =
         "auroc": _r(auroc(probabilities, labels)),
         "auroc_preliminary": _r(auroc(served, labels)),
         "coverage": _r(len(labels) / windows) if windows else None,
+        # Todas las ventanas de evaluación tal como se sirven sin etiquetas propias: las suficientes
+        # (prior encogido y acotado) y las insuficientes (estimación base, que no abre ventana).
+        "served_all": {
+            "windows": len(served) + len(cold_served),
+            "brier": _r(brier(served + cold_served, labels + cold_labels)),
+            "brier_frequency": _r(brier([base_rate] * (len(labels) + len(cold_labels)), labels + cold_labels)),
+            "auroc": _r(auroc(served + cold_served, labels + cold_labels)),
+        },
+        "cold": {
+            "windows": len(cold_labels),
+            "observed_rate": _r(sum(cold_labels) / len(cold_labels)) if cold_labels else None,
+            "brier": _r(brier(cold_served, cold_labels)),
+            "brier_frequency": _r(brier([base_rate] * len(cold_labels), cold_labels)),
+            "auroc": _r(auroc(cold_served, cold_labels)),
+        },
         "adaptation": adaptation_test(weights, seed),
         "population_weights": {name: _r(weights[i]) for i, name in enumerate(("intercept",) + FEATURES)},
     }
@@ -165,6 +183,11 @@ def format_report(result: dict) -> str:
         (f"Taxa observada {result['observed_rate_test']} · probabilitat mitjana {result['mean_predicted_test']}"),
         (f"Sense etiquetes pròpies (prior encongit i acotat): Brier {result['brier_preliminary']} · "
          f"AUROC {result['auroc_preliminary']}"),
+        (f"Estimació base sense dades suficients ({result['cold']['windows']} finestres, sense finestra "
+         f"entrenable): Brier {result['cold']['brier']} · Brier freqüència {result['cold']['brier_frequency']} · "
+         f"AUROC {result['cold']['auroc']}"),
+        (f"Totes les finestres servides ({result['served_all']['windows']}): Brier {result['served_all']['brier']} · "
+         f"Brier freqüència {result['served_all']['brier_frequency']} · AUROC {result['served_all']['auroc']}"),
         "Adaptació personal (dos perfils sintètics, avaluació en dies posteriors):",
     ]
     for item in result["adaptation"]:

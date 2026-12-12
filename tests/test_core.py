@@ -3,6 +3,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -230,14 +231,15 @@ class CoreTests(unittest.TestCase):
     def test_revoking_weather_drops_cached_coordinates(self):
         self.register()
         self.consent(weather=True)
-        with sqlite3.connect(self.path) as conn:
-            user_id = conn.execute("SELECT id FROM users").fetchone()[0]
-            conn.execute(
-                "INSERT INTO forecast_weather_cache (user_id, latitude, longitude, fetched_at, payload) "
-                "VALUES (?, 41.4, 2.2, ?, '{}')", (user_id, datetime.now(UTC).isoformat()),
-            )
+        with closing(sqlite3.connect(self.path)) as conn:
+            with conn:
+                user_id = conn.execute("SELECT id FROM users").fetchone()[0]
+                conn.execute(
+                    "INSERT INTO forecast_weather_cache (user_id, latitude, longitude, fetched_at, payload) "
+                    "VALUES (?, 41.4, 2.2, ?, '{}')", (user_id, datetime.now(UTC).isoformat()),
+                )
         self.consent(weather=False)
-        with sqlite3.connect(self.path) as conn:
+        with closing(sqlite3.connect(self.path)) as conn:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM forecast_weather_cache").fetchone()[0], 0)
 
 
