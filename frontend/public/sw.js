@@ -43,11 +43,29 @@ self.addEventListener("fetch", (event) => {
   }
 });
 
-// Daily-log reminders (docs/reminders.md). The text is fixed: nothing about the person travels in the push.
+// Notices (docs/notificacions.md). The push only says which one it is. The texts are fixed and stay generic on the
+// lock screen: no names, no message content, nothing about health.
+const NOTICES = {
+  checkin: { body: "Tens un moment per al registre d’avui?", tag: "dema-registre" },
+  message: { body: "Tens un missatge nou.", tag: "dema-missatge" },
+  test: { body: "Prova correcta: els avisos arriben a aquest dispositiu.", tag: "dema-prova" },
+};
+
+function noticeOf(event) {
+  try {
+    const type = event.data?.json()?.type;
+    return Object.hasOwn(NOTICES, type) ? NOTICES[type] : NOTICES.checkin;
+  } catch {
+    return NOTICES.checkin;
+  }
+}
+
+// Every push must show something: browsers cancel the subscription of a page that stays silent.
 self.addEventListener("push", (event) => {
+  const { body, tag } = noticeOf(event);
   event.waitUntil(self.registration.showNotification("Demà, millor", {
-    body: "Tens un moment per al registre d’avui?",
-    tag: "dema-registre",
+    body,
+    tag,
     renotify: true,
     lang: "ca",
     icon: "/icon-192.png",

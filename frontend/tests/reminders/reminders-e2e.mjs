@@ -144,6 +144,55 @@ async function run() {
     assert.deepEqual(await shown.jsonValue(), {
       title: "Demà, millor", body: "Tens un moment per al registre d’avui?", tag: "dema-registre", data: null,
     });
+    // A message notice is as generic as the reminder; an unknown one falls back to it.
+    for (const [data, tag, body] of [
+      [JSON.stringify({ type: "message", from: "NO-HA-DE-SORTIR" }), "dema-missatge", "Tens un missatge nou."],
+      [JSON.stringify({ type: "test" }), "dema-prova", "Prova correcta: els avisos arriben a aquest dispositiu."],
+      ["no és JSON", "dema-registre", "Tens un moment per al registre d’avui?"],
+    ]) {
+      await worker(context).evaluate(async () => { for (const item of await self.registration.getNotifications()) item.close(); });
+      await devtools.send("ServiceWorker.deliverPushMessage", { origin, registrationId: await registration, data });
+      const text = await page.evaluate(async (wanted) => {
+        const registration = await navigator.serviceWorker.ready;
+        for (let tries = 0; tries < 50; tries += 1) {
+          const found = await registration.getNotifications();
+          if (found.length === 1 && found[0].tag === wanted) return found[0].body;
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        return null;
+      }, tag);
+      assert.equal(text, body);
+    }
+  });
+
+  await step("Triar quins avisos es reben es conserva", async () => {
+    const messages = page.getByTestId("reminders-messages");
+    assert.equal(await messages.isChecked(), true);
+    await messages.click();
+    await page.getByTestId("reminders-notice").filter({ hasText: "Preferències desades" }).waitFor();
+    assert.deepEqual([(await status(context)).checkin, (await status(context)).messages], [true, false]);
+    await page.reload();
+    await page.getByTestId("nav-perfil").click();
+    await state(page, "on");
+    assert.equal(await messages.isChecked(), false);
+    await messages.click();
+    await page.getByTestId("reminders-notice").filter({ hasText: "Preferències desades" }).waitFor();
+    assert.equal((await status(context)).messages, true);
+  });
+
+  await step("La prova explica què ha respost el servei d’avisos", async () => {
+    for (const [test, testId, text] of [
+      [{ state: "sent", reason: null }, "reminders-notice", "Prova enviada"],
+      [{ state: "failed", reason: "http_403" }, "reminders-error", "configuració del servidor"],
+      [{ state: "failed", reason: "timeout" }, "reminders-error", "no ha enviat la prova"],
+    ]) {
+      const base = await status(context);
+      await page.route("**/api/v1/reminders/test", (route) => route.fulfill({ status: 202, json: { ...base, test } }));
+      await page.getByTestId("reminders-test").click();
+      await page.getByTestId(testId).filter({ hasText: text }).waitFor();
+      await page.unroute("**/api/v1/reminders/test");
+    }
+    await layout(page, "mobil-prova");
   });
 
   await step("Tocar l’avís obre Avui a la finestra que ja hi havia, sense perdre el diari", async () => {
@@ -241,8 +290,15 @@ async function run() {
     const old = await open({ scripts: [() => { delete window.PushManager; }] });
     await state(old.page, "unsupported");
     assert.equal(await old.page.getByTestId("reminders-toggle").count(), 0);
+    await old.page.getByTestId("reminders-help").filter({ hasText: "Chrome, Edge, Firefox o Safari" }).waitFor();
     await layout(old.page, "mobil-sense-suport");
     await old.context.close();
+
+    // The Android app: Capacitor finds its bridge, and its WebView has no push service.
+    const app = await open({ scripts: [() => { window.androidBridge = { postMessage() {} }; }] });
+    await state(app.page, "unsupported");
+    await app.page.getByTestId("reminders-help").filter({ hasText: "L’app d’Android encara no pot rebre avisos" }).waitFor();
+    await app.context.close();
   });
 
   await step("Escriptori", async () => {
