@@ -266,10 +266,11 @@ def resolve_weather(conn, user, as_of, allow_network: bool = True) -> dict:
     if consents.get("weather") is not True or coords is None:
         forget_weather(conn, user["id"])
         return missing_weather()
-    if user.get("demo") or mode == "synthetic":
-        return synthetic_weather(as_of, str(user.get("id") or "default"))
+    # El modo ``off`` manda también sobre las cuentas demo.
     if mode in ("off", "missing", "none"):
         return missing_weather()
+    if user.get("demo") or mode == "synthetic":
+        return synthetic_weather(as_of, str(user.get("id") or "default"))
     return _open_meteo(conn, user["id"], coords, as_of, allow_network)
 
 

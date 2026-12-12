@@ -82,6 +82,7 @@ Cada bloque `weather` declara `source`, `provider`, `issued_at`, `valid_from` y 
 | `cache` | Respuesta de Open-Meteo reutilizada (válida 1 h; si falla la red, hasta 12 h). |
 | `synthetic` | Clima ficticio determinista (cuentas demo o `DEMA_WEATHER_MODE=synthetic`); sin red. |
 | `missing` | Sin clima: todos los campos numéricos son `null` y `provider` es `null`. |
+| `live` | Reservado: figura en `SOURCES` y en el tipo `Weather` del frontend, pero ningún camino lo emite hoy (la previsión recién obtenida se declara `forecast`). |
 
 - Solo se consulta con **consentimiento climático** (`consents.weather`, independiente del de
   salud) y ubicación aproximada. Se envían únicamente coordenadas redondeadas a un decimal (~11 km)
@@ -89,7 +90,8 @@ Cada bloque `weather` declara `source`, `provider`, `issued_at`, `valid_from` y 
 - Sin consentimiento climático, o con salud activa pero **sin ubicación**, el resultado es
   `missing`. Esta comprobación se hace **antes de elegir la fuente**, así que también se aplica a
   las cuentas demo y a `DEMA_WEATHER_MODE=synthetic`: la fuente `synthetic` solo aparece con
-  consentimiento climático y ubicación. `DEMA_WEATHER_MODE=off` también fuerza `missing`.
+  consentimiento climático y ubicación. `DEMA_WEATHER_MODE=off` (también `missing` o `none`) se
+  evalúa **antes** de la rama sintética y fuerza `missing` en todas las cuentas, demo incluidas.
 - Revocar el consentimiento climático borra la ubicación y la caché.
 - `GET /api/v1/weather` exige consentimiento de **salud** (`require_health`): tras revocarlo
   devuelve `403`, igual que `/predictions`. `issue` y `day_weather` no hacen llamadas de red.

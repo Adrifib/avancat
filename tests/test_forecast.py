@@ -365,6 +365,9 @@ class WeatherTests(ForecastCase):
                 self.assertEqual(forecast.resolve_weather(self.conn, local, T0)["source"], "synthetic")
             with mock.patch.dict(os.environ, {"DEMA_WEATHER_MODE": "off"}):
                 self.assertEqual(forecast.resolve_weather(self.conn, local, T0)["source"], "missing")
+                # ``off`` también gana a la rama sintética de las cuentas demo.
+                self.assertEqual(forecast.resolve_weather(self.conn, demo, T0)["source"], "missing")
+            self.assertEqual(forecast.resolve_weather(self.conn, demo, T0)["source"], "synthetic")
 
     def test_day_weather_reads_saved_predictions_only(self):
         self.assertIsNone(forecast.day_weather(self.conn, self.user))
