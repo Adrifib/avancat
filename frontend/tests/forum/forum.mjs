@@ -198,6 +198,8 @@ async function run(browser, origin) {
   });
 
   await step("Rebutjar un nom ocupat i un de reservat sense perdre el formulari", async () => {
+    // Perfil és al menú lateral; la barra inferior no el mostra.
+    await page.getByTestId("nav-menu").click();
     await page.getByTestId("nav-perfil").click();
     await page.getByTestId("profile-logout").click();
     await page.getByTestId("welcome-demo").waitFor();

@@ -50,6 +50,29 @@ async function run() {
     assert(width <= viewport.width, `${destination}: amplada ${width} px a ${viewport.width} px`);
   }
 
+  // Barra inferior: només Avui, Progrés, Costos i Comunitat. La resta, al menú lateral (nav-menu).
+  const TABS = ["nav-avui", "nav-progress", "nav-costs", "nav-comunitat"];
+  const MENU = ["nav-diari", "nav-informes", "nav-contacte", "nav-perfil"];
+  const topbar = () => page.locator("header").filter({ has: target("nav-menu") });
+
+  async function go(id) {
+    if (MENU.includes(id)) {
+      await target("nav-menu").click();
+      await target(id).click();
+      await target(id).waitFor({ state: "hidden" });
+    } else {
+      await target(id).click();
+    }
+  }
+
+  async function topbarShowsStreak(destination) {
+    const { streak } = await successful(await api("/daily"));
+    const bar = topbar();
+    await bar.locator(".brand").waitFor();
+    await bar.filter({ hasText: new RegExp(`(^|\\D)${streak.current}(\\D|$)`) }).waitFor();
+    assert.equal(await bar.count(), 1, `${destination}: ha d’haver una sola barra superior`);
+  }
+
   async function fillFatigue(value) {
     const levels = ["Cap", "Lleu", "Moderat", "Intens"];
     await target("tile-fatigue").click();
@@ -78,7 +101,8 @@ async function run() {
     const toggle = page.getByRole("button", { name: "Mode accessible" });
     const size = () => page.locator("#forecast-title").evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
     const sameRow = () => page.evaluate(() => {
-      const brand = document.querySelector(".today-top .brand").getBoundingClientRect();
+      const bar = document.querySelector("[data-testid=nav-menu]").closest("header");
+      const brand = bar.querySelector(".brand").getBoundingClientRect();
       const button = document.querySelector("[data-testid=reading-toggle]").getBoundingClientRect();
       return Math.abs(brand.top + brand.height / 2 - (button.top + button.height / 2)) < 8 && button.right <= window.innerWidth;
     });
@@ -128,6 +152,30 @@ async function run() {
     await noOverflow("Avui amb tipus");
   });
 
+  await step("Barra inferior de quatre pestanyes, menú lateral i barra superior comuna", async () => {
+    const tabs = await page.locator(".tabbar [data-testid^=nav-]").evaluateAll((nodes) => nodes.map((node) => node.dataset.testid));
+    assert.deepEqual(tabs, TABS, "La barra inferior ha de tenir només Avui, Progrés, Costos i Comunitat, en aquest ordre");
+    await target("assistant-open").waitFor();
+    for (const id of MENU) await target(id).waitFor({ state: "hidden" });
+    await target("nav-menu").click();
+    const tops = [];
+    for (const id of MENU) {
+      await target(id).waitFor();
+      tops.push((await target(id).boundingBox()).y);
+    }
+    assert.deepEqual(tops, [...tops].sort((a, b) => a - b), "Menú: Diari, Informes, Contacte i Perfil, en aquest ordre");
+    await noOverflow("Menú lateral");
+    await page.keyboard.press("Escape");
+    for (const id of MENU) await target(id).waitFor({ state: "hidden" });
+    for (const id of [...TABS, ...MENU]) {
+      await go(id);
+      await topbarShowsStreak(id);
+      if (id !== "nav-avui") assert.equal(await target("assistant-open").count(), 0, `${id}: l’assistent només és a Avui`);
+      await noOverflow(id);
+    }
+    await go("nav-avui");
+  });
+
 
   await step("Desar el registre d’Avui per categories i comprovar que un zero es conserva", async () => {
     const visibleFields = await target("checkin-core").locator(".tile:visible").count();
@@ -138,9 +186,10 @@ async function run() {
   });
 
   await step("Editar el registre des de Diari", async () => {
-    await target("nav-diari").click();
+    await go("nav-diari");
     const entry = target(`diary-entry-${session.today}`);
     await entry.waitFor();
+    assert.equal(await target("reports").count(), 0, "Els informes ja no són a Diari");
     await noOverflow("Diari");
     const edit = entry.getByRole("button", { name: /Edita/ });
     if (await edit.count()) await edit.click();
@@ -153,7 +202,7 @@ async function run() {
   });
 
   await step("Confirmar una finestra de predicció ja tancada", async () => {
-    await target("nav-diari").click();
+    await go("nav-diari");
     const forecast = await successful(await api("/predictions"));
     const expired = forecast.pending.find(({ end_at }) => Date.parse(end_at) <= Date.now());
     assert(expired, "La demo ha de proporcionar una finestra pendent i vençuda");
@@ -222,9 +271,17 @@ async function run() {
     assert.equal(after.net_cents, before.net_cents - 10_000);
   });
 
+  await step("Contacte: l’equip sanitari i els permisos ja no són a Perfil", async () => {
+    await go("nav-contacte");
+    await target("care-relation-serra_neurologia").waitFor();
+    await noOverflow("Contacte");
+    await go("nav-perfil");
+    await target("profile-export").waitFor();
+    assert.equal(await target("care-relation-serra_neurologia").count(), 0, "Perfil no ha de mostrar els vincles");
+  });
+
   await step("Desar zona i ciutat, veure la ratxa i descarregar el JSON", async () => {
-    await target("nav-perfil").click();
-    await target("profile-streak").getByText("Actual", { exact: true }).waitFor();
+    await topbarShowsStreak("Perfil");
     await noOverflow("Perfil");
     const timezone = page.getByLabel("Zona horària (IANA)", { exact: true });
     await timezone.fill("Europe/Paris");
@@ -251,10 +308,15 @@ async function run() {
     assert.equal(updated.consents.health, false);
     assert.equal(updated.consents.weather, session.consents.weather);
     assert.equal(updated.consents.research, session.consents.research);
-    await target("nav-perfil").waitFor();
     await target("profile-export").waitFor();
-    await Promise.all(["nav-avui", "nav-diari", "nav-costs", "profile-streak"]
-      .map((id) => target(id).waitFor({ state: "hidden" })));
+    await Promise.all(["nav-avui", "nav-costs"].map((id) => target(id).waitFor({ state: "hidden" })));
+    // Sense consentiment, el menú continua donant accés a Perfil però no a Diari.
+    await target("nav-menu").click();
+    await target("nav-perfil").waitFor();
+    await target("nav-diari").waitFor({ state: "hidden" });
+    await target("nav-perfil").click();
+    await target("nav-perfil").waitFor({ state: "hidden" });
+    await target("profile-export").waitFor();
     assert.equal((await api("/daily")).status(), 403);
     assert.equal((await api("/weather")).status(), 403);
     await noOverflow("Perfil amb salut revocada");

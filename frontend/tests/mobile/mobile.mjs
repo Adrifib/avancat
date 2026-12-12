@@ -18,6 +18,9 @@ const PHONES = [
   { name: "640x320 apaïsat", width: 640, height: 320 },
 ];
 const KEYBOARD = 260;
+// Barra inferior fixa; la resta de destinacions s'obren des del menú lateral (nav-menu).
+const TABS = ["nav-avui", "nav-progress", "nav-costs", "nav-comunitat"];
+const MENU = ["nav-diari", "nav-informes", "nav-contacte", "nav-perfil"];
 let failures = 0;
 
 async function step(name, perform) {
@@ -47,7 +50,7 @@ async function open(browser, origin, viewport, { old = false } = {}) {
   page.setDefaultTimeout(6_000);
   await page.goto(origin);
   await page.getByTestId("welcome-demo").click();
-  await page.getByTestId("nav-perfil").waitFor();
+  await page.getByTestId("nav-menu").waitFor();
   await page.getByTestId("crisis-open").waitFor();
   return { context, page };
 }
@@ -91,6 +94,10 @@ async function screens(browser, origin) {
     const { context, page } = await open(browser, origin, phone, { old });
     const t = (id) => page.getByTestId(id);
     await step(`${label}: les pestanyes caben a l'ample`, async () => {
+      const ids = await page.locator(".tabbar [data-testid^=nav-]").evaluateAll((nodes) => nodes.map((node) => node.dataset.testid));
+      assert.deepEqual(ids, TABS, "Barra inferior: només Avui, Progrés, Costos i Comunitat");
+      const menu = await t("nav-menu").boundingBox();
+      assert(menu && menu.y >= 0 && menu.x >= 0 && menu.x + menu.width <= phone.width, `El botó de menú no es veu: ${JSON.stringify(menu)}`);
       const tabs = await page.locator(".tabbar .tab").evaluateAll((nodes) => nodes.map((node) => {
         const text = node.lastElementChild.getBoundingClientRect();
         return { left: text.left, right: text.right, bottom: node.getBoundingClientRect().bottom };
@@ -100,6 +107,21 @@ async function screens(browser, origin) {
         if (index) assert(tab.left >= tabs[index - 1].right, `Les etiquetes ${index - 1} i ${index} se solapen`);
       });
       await shot(page, `${label}-avui`);
+    });
+    await step(`${label}: el menú lateral cap a la pantalla i es tanca`, async () => {
+      await t("nav-menu").click();
+      for (const id of MENU) {
+        await t(id).scrollIntoViewIfNeeded();
+        const box = await t(id).boundingBox();
+        assert(box && box.x >= 0 && box.x + box.width <= phone.width && box.y >= 0 && box.y + box.height <= phone.height,
+          `${id} fora de la pantalla: ${JSON.stringify(box)}`);
+      }
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      assert(overflow <= 0, `El menú desborda a l'ample (${overflow} px)`);
+      await shot(page, `${label}-menu`);
+      await page.keyboard.press("Escape");
+      for (const id of MENU) await t(id).waitFor({ state: "hidden" });
+      await page.waitForTimeout(150); // el tancament retira l'entrada de l'historial
     });
     await step(`${label}: la finestra de brot es pot recórrer, tancar i desar`, async () => {
       await t("crisis-open").click();
@@ -162,24 +184,54 @@ async function screens(browser, origin) {
 async function back(browser, origin) {
   const { context, page } = await open(browser, origin, { width: 390, height: 780 });
   const t = (id) => page.getByTestId(id);
+  const goBack = () => page.evaluate(() => { history.back(); }).then(() => page.waitForTimeout(250));
+  const depth = () => page.evaluate(() => history.state?.demaDepth ?? 0);
+  const menuClosed = async () => {
+    for (const id of MENU) await t(id).waitFor({ state: "hidden" });
+    await page.waitForTimeout(150);
+  };
+  /** Les destinacions del menú lateral s'hi marquen amb aria-current; tancar-lo no deixa passos a l'historial. */
   const current = async (id) => {
     await page.waitForTimeout(150);
     assert(page.url().startsWith(origin), `Ha sortit de l'app: ${page.url()}`);
+    if (!MENU.includes(id)) {
+      assert.equal(await t(id).getAttribute("aria-current"), "page", `S'esperava ${id}`);
+      return;
+    }
+    const before = await depth();
+    await t("nav-menu").click();
     assert.equal(await t(id).getAttribute("aria-current"), "page", `S'esperava ${id}`);
+    await page.keyboard.press("Escape");
+    await menuClosed();
+    assert.equal(await depth(), before, "Tancar el menú ha de retirar la seva entrada de l'historial");
   };
-  const goBack = () => page.evaluate(() => { history.back(); }).then(() => page.waitForTimeout(250));
-  const depth = () => page.evaluate(() => history.state?.demaDepth ?? 0);
+  const go = async (id) => {
+    if (MENU.includes(id)) await t("nav-menu").click();
+    await t(id).click();
+    if (MENU.includes(id)) await menuClosed();
+  };
 
-  await step("Enrere des de cada pestanya torna a Avui", async () => {
-    for (const id of ["nav-diari", "nav-comunitat", "nav-costs", "nav-progress", "nav-perfil"]) {
-      await t(id).click();
+  await step("Enrere des de cada destinació (pestanyes i menú) torna a Avui", async () => {
+    for (const id of ["nav-diari", "nav-comunitat", "nav-costs", "nav-progress", "nav-informes", "nav-contacte", "nav-perfil"]) {
+      await go(id);
       await current(id);
       await goBack();
       await current("nav-avui");
     }
   });
+  await step("Enrere amb el menú lateral obert només el tanca", async () => {
+    await go("nav-costs");
+    await t("nav-menu").click();
+    await t("nav-perfil").waitFor();
+    await goBack();
+    await menuClosed();
+    await current("nav-costs");
+    await goBack();
+    await current("nav-avui");
+    assert.equal(await depth(), 0);
+  });
   await step("Enrere després de passar per unes quantes pestanyes torna a Avui d'un sol cop", async () => {
-    for (const id of ["nav-diari", "nav-costs", "nav-perfil"]) await t(id).click();
+    for (const id of ["nav-diari", "nav-costs", "nav-informes", "nav-perfil"]) await go(id);
     await goBack();
     await current("nav-avui");
     assert.equal(await depth(), 0);
@@ -204,7 +256,14 @@ async function back(browser, origin) {
       await page.waitForTimeout(150);
       assert.equal(await depth(), 0);
     }
-    await t("nav-diari").click();
+    for (let round = 0; round < 3; round += 1) {
+      await t("nav-menu").click();
+      await t("nav-perfil").waitFor();
+      await page.keyboard.press("Escape");
+      await menuClosed();
+      assert.equal(await depth(), 0, "Obrir i tancar el menú no deixa passos");
+    }
+    await go("nav-diari");
     await t("nav-avui").click();
     await page.waitForTimeout(150);
     assert.equal(await depth(), 0);
@@ -229,13 +288,14 @@ async function back(browser, origin) {
     await goBack();
     await current("nav-avui");
   });
-  await step("El xat obert des de Perfil torna a Perfil", async () => {
-    await t("nav-perfil").click();
+  await step("El xat obert des de Contacte torna a Contacte", async () => {
+    await go("nav-contacte");
     await t("care-relation-serra_neurologia").getByRole("button", { name: /xat/i }).first().click();
     await page.getByTestId("care-sheet").waitFor();
     await goBack();
     await page.getByTestId("care-sheet").waitFor({ state: "detached" });
-    await current("nav-perfil");
+    await t("care-relation-serra_neurologia").waitFor();
+    await current("nav-contacte");
   });
   await context.close();
 }
