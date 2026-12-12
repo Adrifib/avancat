@@ -1,9 +1,10 @@
-import { BookHeart, House, MessagesSquare, Mic, UserRound, WalletCards } from "lucide-react";
+import { BookHeart, Flag, House, MessagesSquare, Mic, UserRound, WalletCards } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, UNAUTHORIZED_EVENT, api, errorMessage } from "./api";
 import Costs from "./features/costs/Costs";
 import { ForumScreen } from "./features/forum/ForumScreen";
+import Progress from "./features/gamification/Progress";
 import Profile from "./features/profile/Profile";
 import Checkin from "./screens/Checkin";
 import Diary from "./screens/Diary";
@@ -17,7 +18,7 @@ import { Button, ErrorState, Loading } from "./ui";
 import { useDialog } from "./ui/useDialog";
 import { useLoad } from "./ui/useLoad";
 
-type Tab = "avui" | "diari" | "comunitat" | "costs" | "perfil";
+type Tab = "avui" | "diari" | "comunitat" | "costs" | "progress" | "perfil";
 type Overlay = { kind: "checkin"; date: string; entry: Daily | null } | { kind: "episodes" } | null;
 
 const TABS: { id: Tab; label: string; icon: LucideIcon; testId: string }[] = [
@@ -25,6 +26,7 @@ const TABS: { id: Tab; label: string; icon: LucideIcon; testId: string }[] = [
   { id: "diari", label: "Diari", icon: BookHeart, testId: "nav-diari" },
   { id: "comunitat", label: "Comunitat", icon: MessagesSquare, testId: "nav-comunitat" },
   { id: "costs", label: "Cost ocult", icon: WalletCards, testId: "nav-costs" },
+  { id: "progress", label: "Progrés", icon: Flag, testId: "nav-progress" },
   { id: "perfil", label: "Perfil", icon: UserRound, testId: "nav-perfil" },
 ];
 
@@ -74,7 +76,7 @@ function Private({ session, onSession }: { session: Session; onSession: (session
         {!health && (
           <p className="banner" role="status">Has retirat el permís de salut. El diari, la predicció i el cost ocult estan bloquejats; pots reactivar-lo a Perfil.</p>
         )}
-        {error && <ErrorState message={error} onRetry={loadBasics} />}
+        {error && active !== "progress" && <ErrorState message={error} onRetry={loadBasics} />}
         {active === "avui" && (
           <Today session={session} catalog={catalog} streak={streak} entryToday={todayEntry}
             onSaved={saveToday} formKey={voiceSaves} voiceAvailable={voiceAvailable} listening={voiceOpen}
@@ -86,6 +88,9 @@ function Private({ session, onSession }: { session: Session; onSession: (session
         )}
         {active === "comunitat" && <ForumScreen />}
         {active === "costs" && <Costs />}
+        {active === "progress" && (
+          <Progress today={session.today} onJournal={() => setTab("avui")} key={`${session.today}:${version}:${todayEntry?.updated_at ?? ""}`} />
+        )}
         {active === "perfil" && <Profile session={session} onSessionChange={onSession} />}
       </main>
 
@@ -118,7 +123,7 @@ function Private({ session, onSession }: { session: Session; onSession: (session
           onSaved={(entry) => { setVoiceSaves((value) => value + 1); saveToday(entry); }} onClose={() => setVoiceOpen(false)} />
       )}
 
-      <nav className="tabbar" aria-label="Seccions">
+      <nav className={health ? "tabbar tabbar-with-progress" : "tabbar"} aria-label="Seccions">
         {tabs.map((item) => (
           <button key={item.id} type="button" data-testid={item.testId} aria-current={active === item.id ? "page" : undefined}
             className={active === item.id ? "tab tab-on" : "tab"} onClick={() => { setOverlay(null); setVoiceOpen(false); setTab(item.id); }}>

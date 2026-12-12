@@ -1,0 +1,126 @@
+.pong.card {
+  padding: 0;
+  overflow: hidden;
+  scroll-margin: 12px 0 116px;
+}
+.pong header, .pong h2, .pong-feedback {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .45rem;
+  margin: 0;
+}
+.pong header { padding: .65rem .75rem .65rem 1rem; }
+.pong h2 { font-size: clamp(1rem, 5vw, 1.25rem); }
+.pong h2 svg { flex: none; }
+.pong-icon {
+  display: grid;
+  place-items: center;
+  background: var(--bg-2);
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 50%;
+  border: 0;
+}
+.pong button { cursor: pointer; }
+.pong-court { position: relative; background: #231747; }
+.pong canvas { display: block; width: 100%; }
+.pong-court .pong-icon, .pong-score, .pong-caption {
+  position: absolute;
+  color: white;
+  background: #171333e8;
+}
+.pong-court .pong-icon {
+  top: 8px;
+  right: 8px;
+  border: 1px solid #ffffff80;
+}
+.pong-court .pong-icon:focus-visible { outline-color: white; }
+.pong-score {
+  top: 10px;
+  left: 10px;
+  border-radius: 12px;
+  padding: .35rem .65rem;
+  font-variant-numeric: tabular-nums;
+  font-size: .9rem;
+  font-weight: 800;
+}
+.pong-hit {
+  position: absolute;
+  bottom: 47%;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #19143eef;
+  border: 1px solid #ffecb4;
+  border-radius: 12px;
+  color: #ffecb4;
+  padding: .25rem .7rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.pong-caption {
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  gap: .25rem;
+  padding: .85rem;
+  border: 1px solid #bca3d9;
+  width: max-content;
+  max-width: 94%;
+  border-radius: 16px;
+  font-size: .9rem;
+  text-align: center;
+}
+.pong-caption strong { font-size: 1.35rem; color: #ffe295; }
+.pong-menu, .pong-play { padding: 1rem; }
+.pong-menu p {
+  margin-bottom: .85rem;
+  color: var(--muted);
+  font-size: .93rem;
+}
+.pong-pair { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
+.pong-menu .pong-pair { margin-bottom: .85rem; }
+.pong-menu .pong-pair button {
+  background: var(--bg-2);
+  border: 2px solid transparent;
+  border-radius: 14px;
+  padding: .38rem;
+  font-weight: 700;
+}
+.pong-menu small {
+  display: block;
+  font-weight: 600;
+  font-size: .75rem;
+}
+.pong-menu .pong-pair button[aria-pressed=true] {
+  background: var(--primary-pastel);
+  border-color: var(--primary);
+}
+.pong-feedback { margin-bottom: .85rem; }
+.pong-feedback span { font-size: .86rem; }
+.pong-play .pong-pair button { padding: .5rem .25rem; min-height: 66px; }
+.pong-pad {
+  --pad: #a4f5ee;
+  --edge: #268581;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .35rem;
+  background: var(--pad);
+  border: 2px solid transparent;
+  color: #20193f;
+  border-radius: 15px;
+  box-shadow: 0 4px var(--edge);
+  font-weight: 800;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.pong-pad:last-child { --pad: #ffc0db; --edge: #ac4274; }
+.pong-pad[data-active=true] {
+  border-color: var(--edge);
+  box-shadow: 0 4px var(--edge), inset 0 0 0 3px white;
+}
+.pong-pad:active { transform: translateY(3px); box-shadow: 0 1px var(--edge); }

@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from backend import assistant, community, core, costs, forecast
+from backend import assistant, community, core, costs, forecast, games
 from backend.assistant import transcribe
 
 
@@ -67,6 +67,7 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
             conn.execute("PRAGMA journal_mode = WAL")
             conn.execute("PRAGMA foreign_keys = ON")
             core.schema(conn)
+            games.schema(conn)
             costs.schema(conn)
             forecast.schema(conn)
             assistant.schema(conn)
@@ -121,6 +122,7 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
         return response
 
     app.include_router(core.router, prefix="/api/v1")
+    app.include_router(games.router, prefix="/api/v1")
     app.include_router(costs.router, prefix="/api/v1")
     app.include_router(forecast.router, prefix="/api/v1")
     app.include_router(assistant.router, prefix="/api/v1")
