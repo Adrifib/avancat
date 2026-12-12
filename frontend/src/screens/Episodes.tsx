@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, errorMessage, write } from "../api";
 import { formatDateTime, fromLocalInput, localDateTimeInput } from "../format";
-import type { CatalogItem, Episode, EpisodeInput } from "../types";
+import type { CatalogItem, Episode, EpisodeInput, EpisodeTypeSource, ReportedEpisodeType, SymptomChange } from "../types";
 import { Button, Dialog, Empty, ErrorState, Field, Loading } from "../ui";
 import { useLoad } from "../ui/useLoad";
 
@@ -11,10 +11,39 @@ const blank = (): EpisodeInput => ({
   infection: null, classification: "self_reported", notes: "",
 });
 
+const SYMPTOM_CHANGES: Record<SymptomChange, string> = {
+  new: "Símptomes nous",
+  usual_worse: "Símptomes habituals més intensos",
+  unknown: "No ho sé",
+};
+const REPORTED_TYPES: Record<ReportedEpisodeType, string> = {
+  relapse: "Brot (recaiguda)",
+  pseudo: "Pseudobrot",
+  fatigue: "Fluctuació de fatiga",
+  other: "Altres",
+};
+const TYPE_SOURCES: Record<EpisodeTypeSource, string> = {
+  suspected: "Sospita pròpia",
+  self_reported: "Descripció pròpia",
+  clinician_reported: "Valoració d’un professional que he rebut",
+};
+
+async function supportsEpisodeReports(signal: AbortSignal) {
+  // The forecast and episode endpoints can be upgraded independently.
+  const response = await fetch("/api/openapi.json", { signal, cache: "no-store" });
+  if (!response.ok) return false;
+  const schema = await response.json() as {
+    components?: { schemas?: { EpisodeInput?: { properties?: Record<string, unknown> } } };
+  };
+  const fields = schema.components?.schemas?.EpisodeInput?.properties ?? {};
+  return ["reported_type", "type_source", "symptom_change"].every(field => field in fields);
+}
+
 export default function Episodes({ catalog, timezone, onClose }: {
   catalog: CatalogItem[]; timezone: string; onClose: () => void;
 }) {
   const { data, error, loading, reload } = useLoad(signal => api<Episode[]>("/episodes", { signal }));
+  const { data: reportsAvailable } = useLoad(supportsEpisodeReports);
   const [editing, setEditing] = useState<{ id: string | null; value: EpisodeInput } | null>(null);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -74,14 +103,21 @@ export default function Episodes({ catalog, timezone, onClose }: {
     setNotice("");
     setFormError(null);
     if (episode) {
-      const { id, start_at, end_at, symptoms, intensity, impact, infection, classification, notes } = episode;
-      setEditing({ id, value: { start_at, end_at, symptoms, intensity, impact, infection, classification, notes } });
+      const {
+        id, start_at, end_at, symptoms, intensity, impact, infection, classification, notes,
+        symptom_change, reported_type, type_source,
+      } = episode;
+      setEditing({
+        id,
+        value: { start_at, end_at, symptoms, intensity, impact, infection, classification, notes, symptom_change, reported_type, type_source },
+      });
     } else {
       setEditing({ id: null, value: blank() });
     }
   }
 
   const value = editing?.value;
+  const showReports = reportsAvailable || value?.type_source !== undefined;
   const set = (patch: Partial<EpisodeInput>) => editing && setEditing({ ...editing, value: { ...editing.value, ...patch } });
   const toInput = (timestamp: string | null) => timestamp ? localDateTimeInput(new Date(timestamp), timezone) : "";
 
@@ -128,6 +164,39 @@ export default function Episodes({ catalog, timezone, onClose }: {
                   <option value="">No ho sé</option><option value="true">Sí</option><option value="false">No</option>
                 </select>
               </Field>
+              {showReports && (
+                <>
+                  <Field label="Canvi dels símptomes" htmlFor="episode-symptom-change">
+                    <select id="episode-symptom-change" value={value.symptom_change ?? ""}
+                      onChange={event => set({ symptom_change: (event.target.value as SymptomChange) || null })}>
+                      <option value="">Sense resposta</option>
+                      {Object.entries(SYMPTOM_CHANGES).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                    </select>
+                  </Field>
+                  <fieldset className="choice stack">
+                    <legend>Tipus d’episodi declarat (opcional)</legend>
+                    <Field label="Tipus declarat" htmlFor="episode-reported-type">
+                      <select id="episode-reported-type" value={value.reported_type ?? ""}
+                        onChange={event => {
+                          const reportedType = (event.target.value as ReportedEpisodeType) || null;
+                          set(reportedType ? { reported_type: reportedType } : { reported_type: null, type_source: null });
+                        }}>
+                        <option value="">Sense tipus declarat</option>
+                        {Object.entries(REPORTED_TYPES).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                      </select>
+                    </Field>
+                    <Field label="Origen del tipus declarat" htmlFor="episode-type-source"
+                      hint="Tria si és una sospita, una descripció teva o una valoració que t’ha comunicat un professional.">
+                      <select id="episode-type-source" aria-describedby="episode-type-source-hint"
+                        disabled={!value.reported_type} required={!!value.reported_type} value={value.type_source ?? ""}
+                        onChange={event => set({ type_source: (event.target.value as EpisodeTypeSource) || null })}>
+                        <option value="">Tria l’origen</option>
+                        {Object.entries(TYPE_SOURCES).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                      </select>
+                    </Field>
+                  </fieldset>
+                </>
+              )}
               <Field label="Tipus de registre" htmlFor="episode-classification">
                 <select id="episode-classification" value={value.classification} onChange={(event) => set({ classification: event.target.value })}>
                   <option value="self_reported">Autodeclarat</option><option value="pending_review">Pendent de valorar amb l’equip sanitari</option>
@@ -161,6 +230,13 @@ export default function Episodes({ catalog, timezone, onClose }: {
                     </div>
                     <p className="muted">Intensitat {episode.intensity} · impacte {episode.impact}{episode.end_at ? ` · fins ${formatDateTime(episode.end_at, timezone)}` : ""}</p>
                     {episode.symptoms.length > 0 && <p>{episode.symptoms.map(label).join(", ")}</p>}
+                    {episode.symptom_change && <p>{SYMPTOM_CHANGES[episode.symptom_change]}</p>}
+                    {episode.reported_type && episode.type_source && (
+                      <p data-testid={`episode-type-${episode.id}`}>
+                        {REPORTED_TYPES[episode.reported_type]} · {TYPE_SOURCES[episode.type_source]}
+                      </p>
+                    )}
+                    {episode.recorded_at && <p className="muted">Desat el {formatDateTime(episode.recorded_at, timezone)}</p>}
                     {episode.notes && <p className="muted">{episode.notes}</p>}
                     {confirmDelete === episode.id && (
                       <div className="stack" role="group" aria-label="Confirma la supressió de l’episodi">

@@ -48,14 +48,33 @@ export type Daily = {
   updated_at: string;
 };
 export type Journal = { entries: Daily[]; streak: { current: number; best: number } };
+export type EpisodeKind = "relapse" | "pseudo" | "fatigue";
+export type ReportedEpisodeType = EpisodeKind | "other";
+export type EpisodeTypeSource = "suspected" | "self_reported" | "clinician_reported";
+export type SymptomChange = "new" | "usual_worse" | "unknown";
 export type EpisodeInput = {
   start_at: string; end_at: string | null; symptoms: string[]; intensity: number;
   impact: number; infection: boolean | null; classification: string; notes: string;
+  symptom_change?: SymptomChange | null;
+  reported_type?: ReportedEpisodeType | null;
+  type_source?: EpisodeTypeSource | null;
 };
-export type Episode = EpisodeInput & { id: string };
+export type Episode = EpisodeInput & {
+  id: string;
+  recorded_at?: string | null;
+  updated_at?: string | null;
+};
 export type Window = { id: string; start_at: string; end_at: string; episode_suggested?: boolean };
 export type Outcome = Window & { worsening: boolean | null; updated_at: string };
 export type Factor = { id: string; label: string; contribution: number };
+export type EpisodeTypeEstimate = {
+  id: EpisodeKind;
+  label: string;
+  share: number | null;
+  probability: number | null;
+  confidence_level: "low" | "medium" | "high";
+  diary_episodes: number;
+};
 export type Prediction = {
   id: string | null;
   target_window: Window | null;
@@ -68,6 +87,8 @@ export type Prediction = {
   missing_inputs: string[];
   disclaimer: string;
   weather: Weather | null;
+  type_scope?: "synthetic_demo" | "unavailable";
+  episode_types?: EpisodeTypeEstimate[];
 };
 export type Forecast = {
   current: Prediction;

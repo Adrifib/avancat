@@ -4,12 +4,15 @@
 // Run npm --prefix frontend run test:e2e.
 // DEMA_E2E_URL defaults to http://127.0.0.1:8000 (backend serving the build).
 // CHROMIUM_PATH optionally points to a Chromium executable; otherwise use Chrome.
+// DEMA_REQUIRE_PREDICTOR=1 also requires the new predictor and episode-reporting contract.
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
 
 const origin = new URL(process.env.DEMA_E2E_URL || "http://127.0.0.1:8000").origin;
 const viewport = { width: 390, height: 844 };
+const episodeKinds = ["relapse", "pseudo", "fatigue"];
 let browser;
 let stepName = "Obrir Chromium";
 
@@ -23,7 +26,7 @@ async function run() {
   browser = await chromium.launch(process.env.CHROMIUM_PATH
     ? { executablePath: process.env.CHROMIUM_PATH }
     : { channel: "chrome" });
-  const context = await browser.newContext({ viewport, locale: "ca-ES", acceptDownloads: true });
+  const context = await browser.newContext({ viewport, locale: "ca-ES", timezoneId: "UTC", acceptDownloads: true });
   const page = await context.newPage();
   page.setDefaultTimeout(10_000);
   const target = (id) => page.getByTestId(id);
@@ -55,17 +58,66 @@ async function run() {
     await field.selectOption(String(value));
   }
 
+  function assertPercentage(value) {
+    assert(Number.isInteger(value) && value >= 0 && value <= 100, `Percentatge fora del contracte: ${value}`);
+  }
+
+  async function checkTypes(prediction, scope) {
+    assert.equal(prediction.type_scope, scope);
+    assert.deepEqual(prediction.episode_types.map(row => row.id), episodeKinds);
+    await target("prediction-types").waitFor();
+    if (scope === "synthetic_demo") {
+      assert.equal(prediction.episode_types.reduce((sum, row) => sum + row.share, 0), 100);
+      const joint = prediction.episode_types.reduce((sum, row) => sum + row.probability, 0);
+      assert(Math.abs(joint - prediction.score) <= 1);
+    } else {
+      await target("prediction-types").getByText("Sense estimació validada del tipus d’episodi.").waitFor();
+    }
+    for (const row of prediction.episode_types) {
+      const rendered = target(`prediction-type-${row.id}`);
+      await rendered.waitFor();
+      if (scope === "synthetic_demo") {
+        assertPercentage(row.share);
+        assertPercentage(row.probability);
+        const values = await rendered.locator("dd").allTextContents();
+        assert.deepEqual(values, [`${row.probability} % · simulació`, `${row.share} % · simulació`]);
+      } else {
+        assert.equal(row.share, null);
+        assert.equal(row.probability, null);
+        await rendered.getByText("No estimable", { exact: true }).waitFor();
+        assert.doesNotMatch(await rendered.innerText(), /%/);
+      }
+    }
+  }
+
   let session;
+  let hasNewPredictor = false;
   await step("Entrar en una demo nova i veure la predicció a Avui", async () => {
     await page.goto(origin);
     await target("welcome-demo").waitFor();
     assert.equal((await api("/auth/session")).status(), 401);
+    const predictionRequest = page.waitForResponse(response => response.request().method() === "GET" && response.url() === apiUrl("/predictions"));
     session = await mutation("POST", "/auth/demo", () => target("welcome-demo").click());
     assert.equal(session.user.demo, true);
     await target("prediction-card").waitFor();
     await target("prediction-disclaimer").filter({
       hasText: "Estimació experimental — model simulat, no validat clínicament",
     }).waitFor();
+    const { current } = await successful(await predictionRequest);
+    const time = timeZone => new Intl.DateTimeFormat("ca-ES", { hour: "numeric", minute: "2-digit", timeZone })
+      .format(new Date(current.generated_at));
+    const madrid = time(session.profile.timezone);
+    assert.equal(session.profile.timezone, "Europe/Madrid");
+    assert.notEqual(madrid, time("UTC"));
+    await target("prediction-issued").filter({ hasText: new RegExp(`(?:^|\\s)${madrid}$`) }).waitFor();
+    hasNewPredictor = current.type_scope !== undefined;
+    if (process.env.DEMA_REQUIRE_PREDICTOR === "1") {
+      assert(hasNewPredictor, "El servidor ha d’exposar el contracte del predictor nou.");
+    }
+    if (hasNewPredictor) {
+      assertPercentage(current.score);
+      await checkTypes(current, "synthetic_demo");
+    }
     await noOverflow("Avui");
   });
 
@@ -167,6 +219,106 @@ async function run() {
     await target("profile-logout").click();
     await target("welcome-demo").waitFor();
     assert.equal((await api("/auth/session")).status(), 401);
+  });
+
+  if (!hasNewPredictor) {
+    console.log("El servidor utilitza el contracte anterior; per exigir el predictor nou, activa DEMA_REQUIRE_PREDICTOR=1.");
+    return;
+  }
+
+  await step("Veure una estimació de referència amb un compte nou i sense tipus estimable", async () => {
+    await button("Crea un compte fictici").click();
+    await page.getByLabel("Nom o àlies", { exact: true }).fill("Prova sintètica");
+    await page.getByLabel("Identificador", { exact: true }).fill(`DEMO-COLD${randomUUID().slice(0, 8).toUpperCase()}`);
+    await page.getByLabel("Contrasenya", { exact: true }).fill("Prova-sintetica-2026");
+    await mutation("POST", "/auth/register", () => button("Crea el compte").click());
+    await page.getByRole("checkbox", { name: /Dades de salut/ }).check();
+    await mutation("PUT", "/consents", () => button("Continua").click());
+    const firstEstimate = page.waitForResponse(response =>
+      response.request().method() === "GET" && response.url() === apiUrl("/predictions"));
+    await mutation("PUT", "/profile", () => button("Salta les preguntes").click());
+    const forecast = await successful(await firstEstimate);
+    assertPercentage(forecast.current.score);
+    assert.equal(forecast.current.target_window, null);
+    assert.equal(forecast.current.data_sufficiency.level, "insufficient");
+    assert.equal(forecast.current.data_sufficiency.coverage, 0);
+    assert.deepEqual(forecast.pending, []);
+    assert.deepEqual((await successful(await api("/daily"))).entries, []);
+    await target("prediction-score").filter({ hasText: `${forecast.current.score} %` }).waitFor();
+    await target("prediction-evidence").filter({ hasText: /Baixa/ }).waitFor();
+    await checkTypes(forecast.current, "unavailable");
+    await noOverflow("Compte nou");
+  });
+
+  await step("Desar i corregir un episodi amb origen declarat i hora del perfil", async () => {
+    const schema = await successful(await page.request.get(`${origin}/api/openapi.json`));
+    const fields = schema.components?.schemas?.EpisodeInput?.properties ?? {};
+    for (const field of ["symptom_change", "reported_type", "type_source"]) {
+      assert(field in fields, `L’API d’episodis ha d’admetre ${field}.`);
+    }
+    await target("episodes-open").click();
+    const dialog = page.getByRole("dialog", { name: "Episodis" });
+    await dialog.getByRole("button", { name: "Registra un episodi", exact: true }).click();
+    const start = dialog.getByLabel("Inici", { exact: true });
+    const end = dialog.getByLabel("Final (opcional)", { exact: true });
+    const change = dialog.getByLabel("Canvi dels símptomes", { exact: true });
+    const type = dialog.getByLabel("Tipus declarat", { exact: true });
+    const source = dialog.getByLabel("Origen del tipus declarat", { exact: true });
+    const symptom = dialog.getByRole("button", { name: "Problemes de visió", exact: true });
+    await start.fill("2026-01-15T05:10");
+    await end.fill("2026-01-15T07:15");
+    await symptom.click();
+    await change.selectOption("new");
+    assert(await source.isDisabled());
+    await type.selectOption("relapse");
+    assert(await source.evaluate(field => field.validity.valueMissing));
+    await source.selectOption("suspected");
+    const first = await mutation("POST", "/episodes", () => button("Desa l’episodi").click());
+    assert.equal(first.symptom_change, "new");
+    assert.equal(first.reported_type, "relapse");
+    assert.equal(first.type_source, "suspected");
+    assert.equal(first.infection, null);
+    assert.deepEqual(first.symptoms, ["vision"]);
+    assert.equal(Date.parse(first.start_at), Date.parse("2026-01-15T04:10:00Z"));
+    assert.equal(Date.parse(first.end_at), Date.parse("2026-01-15T06:15:00Z"));
+    assert.match(first.recorded_at, /(?:Z|\+00:00)$/);
+    assert.equal(first.updated_at, first.recorded_at);
+    await target(`episode-type-${first.id}`).filter({ hasText: /Sospita pròpia/ }).waitFor();
+    await checkTypes((await successful(await api("/predictions"))).current, "unavailable");
+
+    await dialog.getByRole("button", { name: "Edita", exact: true }).click();
+    assert.equal(await start.inputValue(), "2026-01-15T05:10");
+    assert.equal(await end.inputValue(), "2026-01-15T07:15");
+    assert.equal(await symptom.getAttribute("aria-pressed"), "true");
+    await change.selectOption("usual_worse");
+    await type.selectOption("fatigue");
+    await source.selectOption("clinician_reported");
+    await dialog.getByLabel("Febre o infecció", { exact: true }).selectOption("false");
+    const edited = await mutation("PUT", `/episodes/${first.id}`, () => button("Desa l’episodi").click());
+    assert.equal(edited.reported_type, "fatigue");
+    assert.equal(edited.type_source, "clinician_reported");
+    assert.equal(edited.symptom_change, "usual_worse");
+    assert.equal(edited.infection, false);
+    assert.equal(edited.recorded_at, first.recorded_at);
+    assert(Date.parse(edited.updated_at) >= Date.parse(first.updated_at));
+    assert.equal(edited.start_at, first.start_at);
+    assert.equal(edited.end_at, first.end_at);
+    const exported = await successful(await api("/export"));
+    const episode = exported.episodes.find(({ id }) => id === first.id);
+    for (const field of ["start_at", "end_at", "recorded_at", "updated_at", "reported_type", "type_source", "symptom_change"]) {
+      assert.equal(episode[field], edited[field]);
+    }
+    await target(`episode-type-${first.id}`).filter({ hasText: /Valoració d’un professional/ }).waitFor();
+
+    await dialog.getByRole("button", { name: "Edita", exact: true }).click();
+    await type.selectOption("");
+    assert(await source.isDisabled());
+    const cleared = await mutation("PUT", `/episodes/${first.id}`, () => button("Desa l’episodi").click());
+    assert.equal(cleared.reported_type, null);
+    assert.equal(cleared.type_source, null);
+    assert.equal(cleared.recorded_at, first.recorded_at);
+    await target(`episode-type-${first.id}`).waitFor({ state: "hidden" });
+    await noOverflow("Episodis");
   });
 }
 

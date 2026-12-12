@@ -1,6 +1,6 @@
 import { api } from "../api";
 import { formatDate, formatDateTime, formatNumber, formatSigned } from "../format";
-import type { Forecast, Weather } from "../types";
+import type { EpisodeKind, Forecast, Prediction, Weather } from "../types";
 import { Button, Card, ErrorState, Loading } from "../ui";
 import { useLoad } from "../ui/useLoad";
 
@@ -11,7 +11,53 @@ const SOURCES: Record<Weather["source"], string> = {
   synthetic: "Dades sintètiques de demostració",
   missing: "Sense dades meteorològiques",
 };
-const LEVELS = { insufficient: "Dades insuficients", preliminary: "Estimació preliminar", personal: "Ajustada a tu" };
+const LEVELS = {
+  insufficient: "Baixa · estimació de referència",
+  preliminary: "Preliminar",
+  personal: "Amb ajust personal",
+};
+const TYPES: Record<EpisodeKind, string> = {
+  relapse: "Brot (recaiguda)",
+  pseudo: "Pseudobrot",
+  fatigue: "Fluctuació de fatiga",
+};
+
+function EpisodeTypeBreakdown({ prediction }: { prediction: Prediction }) {
+  // Only an explicit synthetic-demo response may display type probabilities.
+  const simulated = prediction.type_scope === "synthetic_demo";
+  const estimates = new Map(prediction.episode_types?.map(estimate => [estimate.id, estimate]));
+
+  return (
+    <Card title="Tipus d’episodi" testId="prediction-types">
+      {simulated
+        ? <p className="note">Desglossament de demostració fet amb etiquetes simulades.</p>
+        : <p className="note">Sense estimació validada del tipus d’episodi.</p>}
+      <ul className="episode-type-list">
+        {(Object.keys(TYPES) as EpisodeKind[]).map(id => {
+          const estimate = estimates.get(id);
+          const hasValues = simulated && estimate?.probability != null && estimate.share != null;
+          return (
+            <li key={id} data-testid={`prediction-type-${id}`}>
+              <h3>{TYPES[id]}</h3>
+              {hasValues ? (
+                <dl>
+                  <div>
+                    <dt>Probabilitat a 24 h</dt>
+                    <dd>{formatNumber(estimate.probability, "%", 0)} · simulació</dd>
+                  </div>
+                  <div>
+                    <dt>Proporció si hi ha empitjorament</dt>
+                    <dd>{formatNumber(estimate.share, "%", 0)} · simulació</dd>
+                  </div>
+                </dl>
+              ) : <p className="muted">No estimable</p>}
+            </li>
+          );
+        })}
+      </ul>
+    </Card>
+  );
+}
 
 function WeatherBlock({ weather, timezone }: { weather: Weather | null; timezone: string }) {
   if (!weather || weather.source === "missing") {
@@ -46,7 +92,7 @@ export default function Today({ today, timezone, onCheckin, onEpisodes, onDiary,
   version: number;
 }) {
   const { data, error, loading, reload } = useLoad(signal => api<Forecast>("/predictions", { signal }), [version, today]);
-  const prediction = data?.current;
+  const prediction = error ? null : data?.current;
 
   return (
     <div className="screen">
@@ -54,13 +100,6 @@ export default function Today({ today, timezone, onCheckin, onEpisodes, onDiary,
         <h1>Avui</h1>
         <p className="muted">{formatDate(today)}</p>
       </header>
-
-      <Card className="cta">
-        <div className="row">
-          <Button data-testid="checkin-open" onClick={onCheckin}>Registre d’avui</Button>
-          <Button variant="secondary" onClick={onEpisodes}>Episodis</Button>
-        </div>
-      </Card>
 
       {loading && !data && <Loading label="Calculant l’estimació…" />}
       {error && <ErrorState message={error} onRetry={reload} />}
@@ -71,22 +110,29 @@ export default function Today({ today, timezone, onCheckin, onEpisodes, onDiary,
             <p className="missing-score">Sense estimació</p>
           ) : (
             <div className="score">
-              <span className="score-label">Estimació d’empitjorament autodeclarat</span>
-              <span className="score-value">{prediction.score}<small>/100</small></span>
-              <div className="meter" role="meter" aria-label="Puntuació de l’estimació" aria-valuenow={prediction.score}
+              <span className="score-label">Probabilitat experimental d’empitjorament autodeclarat</span>
+              <span className="score-value" data-testid="prediction-score">{prediction.score}<small> %</small></span>
+              <div className="meter" role="meter" aria-label="Probabilitat experimental" aria-valuenow={prediction.score}
                 aria-valuemin={0} aria-valuemax={100}>
                 <span style={{ width: `${prediction.score}%` }} />
               </div>
             </div>
           )}
           <dl className="facts">
-            <div><dt>Finestra</dt><dd>{prediction.target_window ? `${formatDateTime(prediction.target_window.start_at, timezone)} – ${formatDateTime(prediction.target_window.end_at, timezone)}` : "—"}</dd></div>
-            <div><dt>Emesa</dt><dd>{formatDateTime(prediction.generated_at, timezone)}</dd></div>
-            <div><dt>Dades</dt><dd>{LEVELS[prediction.data_sufficiency.level]} · {Math.round(prediction.data_sufficiency.coverage * 100)}% de cobertura · {prediction.data_sufficiency.label_count} confirmacions</dd></div>
+            <div data-testid="prediction-confidence">
+              <dt>Suficiència de les dades</dt>
+              <dd data-testid="prediction-evidence">{LEVELS[prediction.data_sufficiency.level]}</dd>
+              <dd>{formatNumber(prediction.data_sufficiency.coverage * 100, "%", 0)} dels darrers set dies amb registre</dd>
+            </div>
+            <div>
+              <dt>Finestra de seguiment</dt>
+              <dd>{prediction.target_window ? `${formatDateTime(prediction.target_window.start_at, timezone)} – ${formatDateTime(prediction.target_window.end_at, timezone)}` : "Encara sense finestra de seguiment"}</dd>
+            </div>
+            <div><dt>Emesa</dt><dd data-testid="prediction-issued">{formatDateTime(prediction.generated_at, timezone)}</dd></div>
           </dl>
           {prediction.factors.length > 0 && (
-            <>
-              <h3>Factors del model</h3>
+            <details className="details-toggle">
+              <summary>Factors del model</summary>
               <ul className="factors">
                 {prediction.factors.slice(0, 3).map((factor) => (
                   <li key={factor.id}>
@@ -97,7 +143,7 @@ export default function Today({ today, timezone, onCheckin, onEpisodes, onDiary,
                   </li>
                 ))}
               </ul>
-            </>
+            </details>
           )}
           {prediction.missing_inputs.length > 0 && (
             <details className="details-toggle">
@@ -107,9 +153,16 @@ export default function Today({ today, timezone, onCheckin, onEpisodes, onDiary,
           )}
         </Card>
       )}
+      <Card className="cta">
+        <div className="row">
+          <Button data-testid="checkin-open" onClick={onCheckin}>Registre d’avui</Button>
+          <Button variant="secondary" data-testid="episodes-open" onClick={onEpisodes}>Episodis</Button>
+        </div>
+      </Card>
+      {prediction && <EpisodeTypeBreakdown prediction={prediction} />}
       {prediction && <Card title="Meteorologia"><WeatherBlock weather={prediction.weather} timezone={timezone} /></Card>}
 
-      {data && data.pending.length > 0 && (
+      {prediction && data && data.pending.length > 0 && (
         <Card className="cta">
           <p>Tens {data.pending.length === 1 ? "una finestra tancada" : `${data.pending.length} finestres tancades`} per confirmar. Així el model aprèn de tu.</p>
           <Button variant="secondary" onClick={onDiary}>Confirma-ho a Diari</Button>

@@ -128,6 +128,20 @@ dd { margin: 0; font-weight: 600; }
 .factors { list-style: none; padding: 0; margin: 0; display: grid; gap: .35rem; }
 .factors li { display: flex; justify-content: space-between; gap: .55rem; }
 .factors strong { color: #ffe2a3; white-space: nowrap; }
+.episode-type-list { display: grid; gap: .55rem; margin: .65rem 0 0; padding: 0; list-style: none; }
+.episode-type-list li { padding: .6rem .7rem; border: 1px solid var(--line); border-radius: 10px; }
+.episode-type-list h3 { margin: 0 0 .25rem; }
+.episode-type-list p { margin: 0; }
+.episode-type-list dl { display: grid; gap: .4rem; margin: 0; }
+.episode-type-list dl > div {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: .15rem .5rem;
+}
+.episode-type-list dd { text-align: end; }
+
+@media (max-width: 24rem) {
+  .episode-type-list dl > div { grid-template-columns: minmax(0, 1fr); }
+  .episode-type-list dd { text-align: start; }
+}
 
 .trend { margin: 0; }
 .bars { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .3rem; margin: 0; padding: 0; list-style: none; }
