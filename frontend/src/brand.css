@@ -1,7 +1,13 @@
 .brand-mark,
-.pro-mark {
+.pro-header .pro-mark {
   flex-shrink: 0;
   overflow: hidden;
+  background: #1d3f64;
+}
+
+/* The patient toolbar may still supply a clinical SVG during the transition. */
+.brand-mark:not(:has(> img)),
+.pro-header .pro-mark:not(:has(> img)) {
   background: #1d3f64 url("/logo.png") center / contain no-repeat;
 }
 
