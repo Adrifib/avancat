@@ -1,0 +1,358 @@
+import { Mail, Phone, Pill, Send, ShieldCheck, UserPlus } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { FormEvent } from "react";
+import { api, errorMessage, write } from "../api";
+import { formatDateTime } from "../format";
+import { Button, Empty, ErrorState, Loading } from "../ui";
+import { useLoad } from "../ui/useLoad";
+import type { MedicationRequest, Message, ProContact, ProMe, RelationDetail } from "./types";
+
+const STATUS: Record<RelationDetail["status"], string> = {
+  active: "Activa", pending: "Pendent", rejected: "Rebutjada", revoked: "Revocada",
+};
+const KINDS: Record<MedicationRequest["kind"], string> = {
+  renewal: "Renovació", new: "Nova", change: "Canvi", other: "Altres",
+};
+const REQUEST_STATUS: Record<MedicationRequest["status"], string> = {
+  pending: "Pendent", accepted: "Acceptada", rejected: "Rebutjada", needs_visit: "Cal una visita", cancelled: "Cancel·lada pel pacient",
+};
+const PREFERRED = { chat: "Xat", phone: "Telèfon", email: "Correu" };
+const PERMISSIONS = { daily: "Diari", episodes: "Episodis", predictions: "Predicció", costs: "Costos", reports: "Informes" };
+
+function Who({ relation }: { relation: RelationDetail }) {
+  return (
+    <span className="pro-identity">
+      <strong>{relation.counterpart.username}</strong>
+      {relation.counterpart.fictitious && <span className="pro-fictitious">fictici</span>}
+    </span>
+  );
+}
+
+function Invite({ onDone }: { onDone: () => void }) {
+  const [username, setUsername] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setMessage(null);
+    try {
+      const relation = await write<RelationDetail>("/pro/patients", { patient_username: username.trim() }, "POST");
+      setMessage({ ok: true, text: `Sol·licitud enviada a ${relation.counterpart.username}. Ho ha d’acceptar a la seva app.` });
+      setUsername("");
+      onDone();
+    } catch (failure) {
+      setMessage({ ok: false, text: errorMessage(failure) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="pro-invite" onSubmit={submit} data-testid="pro-invite">
+      <label className="field">Associar un pacient pel seu nom d’usuari
+        <input value={username} onChange={(event) => setUsername(event.target.value)} placeholder="p. ex. marina_demo" required />
+      </label>
+      <Button type="submit" variant="secondary" disabled={busy || !username.trim()}><UserPlus size={18} aria-hidden="true" />Envia la sol·licitud</Button>
+      <p role="status" aria-live="polite" className={message?.ok === false ? "pro-error" : "note"}>{message?.text ?? ""}</p>
+    </form>
+  );
+}
+
+function Chat({ relation }: { relation: RelationDetail }) {
+  const [messages, setMessages] = useState<Message[] | null>(null);
+  const [body, setBody] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const end = useRef<HTMLLIElement>(null);
+
+  const refresh = useCallback(async () => {
+    try {
+      setMessages(await api<Message[]>(`/care/relations/${relation.id}/messages`));
+      setError(null);
+    } catch (failure) {
+      setError(errorMessage(failure));
+    }
+  }, [relation.id]);
+
+  useEffect(() => {
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 15_000);
+    return () => window.clearInterval(timer);
+  }, [refresh]);
+  useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }); }, [messages?.length]);
+
+  async function send(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const sent = await write<Message>(`/care/relations/${relation.id}/messages`, { body }, "POST");
+      setMessages([...(messages ?? []), sent]);
+      setBody("");
+    } catch (failure) {
+      setError(errorMessage(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="card stack" aria-labelledby="chat-title" data-testid="pro-chat">
+      <h3 id="chat-title">Xat directe</h3>
+      {messages === null && !error && <Loading />}
+      {messages && messages.length === 0 && <Empty>Encara no hi ha missatges.</Empty>}
+      {messages && messages.length > 0 && (
+        <ol className="pro-messages" aria-live="polite">
+          {messages.map((message) => (
+            <li key={message.id} className={message.mine ? "pro-message pro-message-mine" : "pro-message"}>
+              <span className="sr-only">{message.mine ? "Tu" : relation.counterpart.username}: </span>
+              <p>{message.body}</p>
+              <time className="note" dateTime={message.created_at}>{formatDateTime(message.created_at)}</time>
+            </li>
+          ))}
+          <li ref={end} aria-hidden="true" />
+        </ol>
+      )}
+      {error && <ErrorState message={error} onRetry={refresh} />}
+      <form className="pro-chat-form" onSubmit={send}>
+        <label className="sr-only" htmlFor="chat-body">Missatge per a {relation.counterpart.username}</label>
+        <textarea id="chat-body" rows={2} maxLength={2000} value={body} onChange={(event) => setBody(event.target.value)}
+          placeholder="Escriu un missatge" data-testid="pro-chat-body" />
+        <Button type="submit" disabled={busy || !body.trim()} data-testid="pro-chat-send"><Send size={18} aria-hidden="true" />Envia</Button>
+      </form>
+    </section>
+  );
+}
+
+function Requests({ relation, onChange }: { relation: RelationDetail; onChange: () => void }) {
+  const { data, error, loading, reload } = useLoad(() => api<MedicationRequest[]>(`/care/relations/${relation.id}/medication-requests`), [relation.id]);
+  const [drafts, setDrafts] = useState<Record<string, { status: string; response: string }>>({});
+  const [failure, setFailure] = useState<string | null>(null);
+
+  async function answer(request: MedicationRequest) {
+    const draft = drafts[request.id];
+    if (!draft?.status) return;
+    try {
+      await write(`/care/relations/${relation.id}/medication-requests/${request.id}`, { status: draft.status, response: draft.response ?? "" });
+      setFailure(null);
+      await reload();
+      onChange();
+    } catch (problem) {
+      setFailure(errorMessage(problem));
+    }
+  }
+
+  return (
+    <section className="card stack" aria-labelledby="requests-title" data-testid="pro-requests">
+      <h3 id="requests-title"><Pill size={18} aria-hidden="true" /> Peticions de medicació</h3>
+      <p className="note">Són sol·licituds administratives del pacient. L’app no recomana ni prescriu medicació.</p>
+      {loading && !data && <Loading />}
+      {error && <ErrorState message={error} onRetry={reload} />}
+      {failure && <ErrorState message={failure} />}
+      {data && data.length === 0 && <Empty>No hi ha peticions.</Empty>}
+      {data && data.length > 0 && (
+        <ul className="pro-list">
+          {data.map((request) => (
+            <li key={request.id} className="pro-request" data-testid={`pro-request-${request.id}`}>
+              <p><strong>{request.medication}</strong> · {KINDS[request.kind]} · <span className="note">{formatDateTime(request.created_at)}</span></p>
+              {request.note && <p className="note">«{request.note}»</p>}
+              <p>Estat: <strong>{REQUEST_STATUS[request.status]}</strong>{request.response ? ` · ${request.response}` : ""}</p>
+              {request.status === "pending" && (
+                <div className="pro-answer">
+                  <label className="field">Resposta
+                    <select value={drafts[request.id]?.status ?? ""} aria-label={`Resposta a ${request.medication}`}
+                      onChange={(event) => setDrafts({ ...drafts, [request.id]: { response: drafts[request.id]?.response ?? "", status: event.target.value } })}>
+                      <option value="">Tria…</option>
+                      <option value="accepted">Acceptada</option>
+                      <option value="needs_visit">Cal una visita</option>
+                      <option value="rejected">Rebutjada</option>
+                    </select>
+                  </label>
+                  <label className="field">Comentari (opcional)
+                    <input maxLength={1000} value={drafts[request.id]?.response ?? ""}
+                      onChange={(event) => setDrafts({ ...drafts, [request.id]: { status: drafts[request.id]?.status ?? "", response: event.target.value } })} />
+                  </label>
+                  <Button variant="secondary" disabled={!drafts[request.id]?.status} onClick={() => void answer(request)}>Respon</Button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function Detail({ id, onChange }: { id: string; onChange: () => void }) {
+  const { data: relation, error, loading, reload } = useLoad(() => api<RelationDetail>(`/pro/patients/${id}`), [id]);
+  const [confirm, setConfirm] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { title.current?.focus(); }, [id]);
+
+  async function act(action: "accept" | "reject" | "revoke") {
+    try {
+      await write(`/care/relations/${id}`, { action });
+      setConfirm(false);
+      setFailure(null);
+      await reload();
+      onChange();
+    } catch (problem) {
+      setFailure(errorMessage(problem));
+    }
+  }
+
+  if (loading && !relation) return <Loading />;
+  if (error || !relation) return <ErrorState message={error ?? "No s’ha trobat el pacient."} onRetry={reload} />;
+  const contact = relation.patient_contact;
+  return (
+    <div className="stack" data-testid="pro-detail">
+      <header className="pro-detail-head">
+        <h2 ref={title} tabIndex={-1}><Who relation={relation} /></h2>
+        <span className={`pro-status pro-status-${relation.status}`}>{STATUS[relation.status]}</span>
+      </header>
+      {failure && <ErrorState message={failure} />}
+      {relation.status === "pending" && (
+        <section className="card stack">
+          {relation.can_answer ? (
+            <>
+              <p>Aquest pacient et demana que el segueixis. En acceptar s’obren el xat, les peticions i el contacte. No es comparteix cap dada clínica.</p>
+              <div className="row">
+                <Button onClick={() => void act("accept")} data-testid="pro-accept">Accepta</Button>
+                <Button variant="ghost" onClick={() => void act("reject")}>Rebutja</Button>
+              </div>
+            </>
+          ) : <p>Esperant que el pacient accepti la sol·licitud a la seva app.</p>}
+        </section>
+      )}
+      {relation.status === "active" && (
+        <div className="pro-detail-grid">
+          <Chat relation={relation} />
+          <div className="stack">
+            <section className="card stack" aria-labelledby="contact-title" data-testid="pro-contact">
+              <h3 id="contact-title">Contacte del pacient</h3>
+              {contact ? (
+                <dl className="pro-facts">
+                  <div><dt>Preferència</dt><dd>{PREFERRED[contact.preferred]}</dd></div>
+                  {contact.phone && <div><dt><Phone size={14} aria-hidden="true" /> Telèfon</dt><dd><a href={`tel:${contact.phone.replace(/\s/g, "")}`}>{contact.phone}</a></dd></div>}
+                  {contact.email && <div><dt><Mail size={14} aria-hidden="true" /> Correu</dt><dd><a href={`mailto:${contact.email}`}>{contact.email}</a></dd></div>}
+                  {contact.notes && <div><dt>Notes</dt><dd>{contact.notes}</dd></div>}
+                </dl>
+              ) : <p className="note">El pacient encara no ha compartit cap contacte. Podeu fer servir el xat.</p>}
+            </section>
+            <Requests relation={relation} onChange={() => { void reload(); onChange(); }} />
+            <section className="card stack" aria-labelledby="reports-title" data-testid="pro-reports">
+              <h3 id="reports-title">Informes</h3>
+              <p><span className="pro-status pro-status-pending">Pendent</span> Els informes generats per l’app encara no estan disponibles.</p>
+            </section>
+            <section className="card stack" aria-labelledby="perms-title">
+              <h3 id="perms-title"><ShieldCheck size={18} aria-hidden="true" /> Permisos del pacient</h3>
+              <ul className="pro-perms">
+                {Object.entries(PERMISSIONS).map(([key, label]) => (
+                  <li key={key}>{label}: {relation.permissions[key as keyof typeof PERMISSIONS] ? "autoritzat" : "no autoritzat"}</li>
+                ))}
+              </ul>
+              <p className="note">De moment aquesta web no mostra dades clíniques, encara que el pacient les autoritzi.</p>
+            </section>
+          </div>
+        </div>
+      )}
+      {(relation.status === "active" || relation.status === "pending") && (
+        confirm ? (
+          <div className="row">
+            <Button variant="danger" onClick={() => void act("revoke")} data-testid="pro-revoke-confirm">Confirma la finalització</Button>
+            <Button variant="ghost" onClick={() => setConfirm(false)}>Cancel·la</Button>
+          </div>
+        ) : <Button variant="ghost" onClick={() => setConfirm(true)}>Finalitza la relació</Button>
+      )}
+    </div>
+  );
+}
+
+function MyContact({ me, onMe }: { me: ProMe; onMe: (me: ProMe) => void }) {
+  const [value, setValue] = useState<ProContact>(me.contact ?? { center: "", phone: null, email: null, hours: "" });
+  const [state, setState] = useState<string>("");
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    try {
+      onMe(await write<ProMe>("/pro/me/contact", { ...value, phone: value.phone || null, email: value.email || null }));
+      setState("Contacte desat.");
+    } catch (failure) {
+      setState(errorMessage(failure));
+    }
+  }
+  return (
+    <details className="card">
+      <summary>El meu contacte per als pacients</summary>
+      <form className="stack" onSubmit={save} style={{ marginTop: ".75rem" }}>
+        <label className="field">Centre<input value={value.center} maxLength={120} onChange={(event) => setValue({ ...value, center: event.target.value })} /></label>
+        <label className="field">Telèfon<input value={value.phone ?? ""} maxLength={30} onChange={(event) => setValue({ ...value, phone: event.target.value })} /></label>
+        <label className="field">Correu<input type="email" value={value.email ?? ""} maxLength={120} onChange={(event) => setValue({ ...value, email: event.target.value })} /></label>
+        <label className="field">Horari<input value={value.hours} maxLength={200} onChange={(event) => setValue({ ...value, hours: event.target.value })} /></label>
+        <Button type="submit" variant="secondary">Desa</Button>
+        <p role="status" className="note">{state}</p>
+      </form>
+    </details>
+  );
+}
+
+export default function Patients({ me, onMe }: { me: ProMe; onMe: (me: ProMe) => void }) {
+  const verified = me.badge === "verified_professional";
+  const { data, error, loading, reload } = useLoad(
+    () => (verified ? api<RelationDetail[]>("/pro/patients") : Promise.resolve([] as RelationDetail[])), [verified],
+  );
+  const [selected, setSelected] = useState<string | null>(null);
+
+  if (!verified) {
+    return (
+      <section className="card stack" data-testid="pro-unverified">
+        <h2>Compte pendent de verificació</h2>
+        <p>Estat: <strong>{me.verification === "rejected" ? "rebutjat" : "pendent"}</strong>. Fins que no es verifiqui, pots llegir el fòrum però no pots associar pacients ni publicar a «Informació de professionals».</p>
+      </section>
+    );
+  }
+
+  const groups: [string, RelationDetail[]][] = [
+    ["Actius", (data ?? []).filter((item) => item.status === "active")],
+    ["Pendents", (data ?? []).filter((item) => item.status === "pending")],
+    ["Finalitzats", (data ?? []).filter((item) => item.status === "rejected" || item.status === "revoked")],
+  ];
+  return (
+    <div className="pro-patients">
+      <aside className="stack" aria-label="Pacients associats">
+        <h1>Pacients</h1>
+        <Invite onDone={() => void reload()} />
+        {loading && !data && <Loading />}
+        {error && <ErrorState message={error} onRetry={reload} />}
+        {data && data.length === 0 && <Empty>Encara no tens pacients associats.</Empty>}
+        {groups.filter(([, items]) => items.length > 0).map(([label, items]) => (
+          <section key={label} aria-label={label}>
+            <h2 className="pro-group">{label}</h2>
+            <ul className="pro-list">
+              {items.map((item) => (
+                <li key={item.id}>
+                  <button type="button" className={selected === item.id ? "pro-item pro-item-on" : "pro-item"}
+                    aria-current={selected === item.id ? "true" : undefined} data-testid={`pro-patient-${item.counterpart.username}`}
+                    onClick={() => setSelected(item.id)}>
+                    <Who relation={item} />
+                    <span className="pro-item-meta">
+                      {item.status === "pending" && (item.can_answer ? "Et demana seguiment" : "Esperant resposta")}
+                      {item.unread > 0 && <span className="pro-count" aria-label={`${item.unread} missatges nous`}>{item.unread}</span>}
+                      {item.open_medication_requests > 0 && <span className="pro-count pro-count-pill" aria-label={`${item.open_medication_requests} peticions pendents`}><Pill size={12} aria-hidden="true" />{item.open_medication_requests}</span>}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+        <MyContact me={me} onMe={onMe} />
+      </aside>
+      <section className="pro-detail" aria-label="Fitxa del pacient">
+        {selected ? <Detail key={selected} id={selected} onChange={() => void reload()} />
+          : <Empty>Tria un pacient per veure el xat, les peticions i el contacte.</Empty>}
+      </section>
+    </div>
+  );
+}
