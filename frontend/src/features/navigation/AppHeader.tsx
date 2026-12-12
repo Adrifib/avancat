@@ -1,4 +1,4 @@
-import { BookHeart, FileText, Flame, HeartPulse, Menu, Stethoscope, UserRound, X } from "lucide-react";
+import { BookHeart, FileText, Flame, Menu, Stethoscope, UserRound, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { plural } from "../../format";
 import { Button } from "../../ui";
@@ -23,7 +23,7 @@ export function TopBar({ streak, menuOpen, onMenu }: { streak: number | null; me
           <Menu size={26} aria-hidden="true" />
         </button>
         <span className="topbar-logo">
-          <span className="brand-mark" aria-hidden="true"><HeartPulse size={22} /></span>
+          <span className="brand-mark" aria-hidden="true"><img src="/logo.png" width="56" height="56" alt="" /></span>
           <span className="sr-only">Demà, millor</span>
         </span>
         {streak != null && (

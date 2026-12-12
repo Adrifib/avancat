@@ -166,8 +166,8 @@ export default function Episodes({ catalog, onClose, crisis = false, disease = "
             <fieldset className="choice crisis-box" data-testid="episode-crisis">
               <legend>{words.question}</legend>
               <p className="muted" style={{ margin: 0 }}>{disease === "ms"
-                ? "Marca-ho si tens signes nous o molt més forts que duren més de 24 hores. No canvia la xifra de la previsió. Genera un informe del brot (PDF) que trobaràs a Diari i que veu el teu equip si li comparteixes els informes."
-                : `${words.hint} No canvia l’índex de tendència. Genera un informe de l’episodi (PDF) que trobaràs a Diari i que veu el teu equip si li comparteixes els informes.`}</p>
+                ? "Marca-ho si tens signes nous o molt més forts que duren més de 24 hores. No canvia la xifra de la previsió. Genera un informe del brot (PDF) que trobaràs a Menú → Informes i que veu el teu equip si li comparteixes els informes."
+                : `${words.hint} No canvia l’índex de tendència. Genera un informe de l’episodi (PDF) que trobaràs a Menú → Informes i que veu el teu equip si li comparteixes els informes.`}</p>
               <div className="chips">
                 <button type="button" className={`chip ${value.reported_type === marker ? "chip-on" : ""}`} aria-pressed={value.reported_type === marker}
                   data-testid="episode-crisis-yes"
