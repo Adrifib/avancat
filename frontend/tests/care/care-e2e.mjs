@@ -251,12 +251,57 @@ async function run(browser, origin) {
 
     await openProPatient();
     await d("pro-chat").getByText("aquesta setmana he dormit malament", { exact: false }).waitFor();
-    await d("pro-chat-body").fill("Gràcies per avisar. En parlem a la propera visita. (resposta fictícia)");
-    await d("pro-chat-send").click();
-    await d("pro-chat").getByText("En parlem a la propera visita", { exact: false }).waitFor();
+    // No hi ha botó «Actualitza»: el xat ha d'arribar sol.
+    assert.equal(await p("care-chat").getByRole("button", { name: "Actualitza" }).count(), 0);
+  });
 
-    await p("care-chat").getByRole("button", { name: "Actualitza", exact: true }).click();
-    await p("care-chat").getByText("En parlem a la propera visita", { exact: false }).waitFor();
+  await step("Xat en directe: dues sessions obertes reben sense clic en menys de 3 s", async () => {
+    const LIMIT = 3_000;
+    const once = async (where, text) =>
+      assert.equal(await where.getByText(text, { exact: true }).count(), 1, `«${text}» ha d'aparèixer una sola vegada`);
+    async function arrives(from, to, text) {
+      const started = Date.now();
+      await from(text);
+      await to.getByText(text, { exact: true }).waitFor({ timeout: LIMIT });
+      const elapsed = Date.now() - started;
+      assert(elapsed < LIMIT, `«${text}» ha trigat ${elapsed} ms`);
+    }
+
+    // El pacient té un esborrany a mig escriure mentre el professional respon.
+    const draft = "Esborrany a mig escriure, encara no enviat (fictici)";
+    await p("care-chat-body").fill(draft);
+    const reply = "Gràcies per avisar. En parlem a la propera visita. (resposta fictícia)";
+    await arrives(async (text) => {
+      await d("pro-chat-body").fill(text);
+      await d("pro-chat-send").click();
+    }, p("care-chat"), reply);
+    assert.equal(await p("care-chat-body").inputValue(), draft, "L'esborrany del pacient s'ha de conservar");
+
+    // I a la inversa: el professional rep el del pacient sense recarregar.
+    const back = "D'acord, fins aleshores. (fictici)";
+    await arrives(async (text) => {
+      await p("care-chat-body").fill(text);
+      await p("care-chat-send").click();
+    }, d("pro-chat"), back);
+
+    // Enviaments simultanis: cap es perd ni es duplica a cap de les dues bandes.
+    const fromPatient = "Simultani del pacient (fictici)";
+    const fromPro = "Simultani del professional (fictici)";
+    await p("care-chat-body").fill(fromPatient);
+    await d("pro-chat-body").fill(fromPro);
+    await Promise.all([p("care-chat-send").click(), d("pro-chat-send").click()]);
+    for (const text of [fromPatient, fromPro]) {
+      await p("care-chat").getByText(text, { exact: true }).waitFor({ timeout: LIMIT });
+      await d("pro-chat").getByText(text, { exact: true }).waitFor({ timeout: LIMIT });
+    }
+
+    // Unes quantes lectures més (amb marge enrere del cursor) no han de duplicar res.
+    await patient.waitForTimeout(3_500);
+    for (const text of [reply, back, fromPatient, fromPro]) {
+      await once(p("care-chat"), text);
+      await once(d("pro-chat"), text);
+    }
+    assert.equal(await p("care-chat-body").inputValue(), "");
   });
 
   await step("Petició de medicació: el pacient la fa i el professional la respon", async () => {
