@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { ApiError, api, errorMessage, write } from "../../api";
 import type { Consent, Journal, Session } from "../../types";
@@ -16,6 +16,7 @@ export default function Profile({ session, onSessionChange }: {
   onSessionChange: (session: Session | null) => void;
 }) {
   const { user, profile, consents } = session;
+  const signOut = useCallback(() => onSessionChange(null), [onSessionChange]);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<{ message: string; retry: () => void } | null>(null);
   const [notice, setNotice] = useState("");
@@ -103,7 +104,7 @@ export default function Profile({ session, onSessionChange }: {
         </dl>
       </section>
 
-      {consents.health && <Streak key={user.id} />}
+      {consents.health && <Streak key={user.id} today={session.today} onUnauthorized={signOut} />}
 
       <section className="profile-section" aria-labelledby="profile-preferences">
         <h2 id="profile-preferences">Preferències</h2>
@@ -192,7 +193,7 @@ export default function Profile({ session, onSessionChange }: {
   );
 }
 
-function Streak() {
+function Streak({ today, onUnauthorized }: { today: string; onUnauthorized: () => void }) {
   const [attempt, setAttempt] = useState(0);
   const [streak, setStreak] = useState<Journal["streak"] | null>(null);
   const [error, setError] = useState("");
@@ -200,10 +201,15 @@ function Streak() {
     const controller = new AbortController();
     api<Journal>("/daily", { signal: controller.signal }).then(
       (journal) => { if (!controller.signal.aborted) setStreak(journal.streak); },
-      (failure: unknown) => { if (!controller.signal.aborted) setError(errorMessage(failure)); },
+      (failure: unknown) => {
+        if (controller.signal.aborted) return;
+        if (failure instanceof ApiError && failure.status === 401) onUnauthorized();
+        else setError(errorMessage(failure));
+      },
     );
     return () => controller.abort();
-  }, [attempt]);
+    // A new local date (e.g. after changing the time zone) changes the streak.
+  }, [attempt, today, onUnauthorized]);
 
   return (
     <section className="profile-section" aria-labelledby="profile-streak-title" data-testid="profile-streak">
