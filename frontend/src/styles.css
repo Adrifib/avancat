@@ -139,3 +139,6 @@ dd { margin: 0; font-weight: 600; }
 .tab-on { color: var(--accent); font-weight: 700; box-shadow: inset 0 3px 0 var(--accent); }
 
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; } }
+.more { border: 1px solid var(--line); border-radius: 12px; padding: .2rem .8rem; }
+.more summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
+.more[open] { padding-bottom: .8rem; }

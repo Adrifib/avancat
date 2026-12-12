@@ -72,6 +72,8 @@ async function run() {
 
   await step("Desar un check-in i comprovar que un zero es conserva", async () => {
     await target("checkin-open").click();
+    const visibleFields = await page.locator("[role=dialog] select:visible").count();
+    assert(visibleFields >= 4 && visibleFields <= 6, `El check-in mostra ${visibleFields} camps; n’han de ser entre 4 i 6`);
     await fillFatigue(0);
     const saved = await mutation("PUT", `/daily/${session.today}`, () => target("checkin-save").click());
     assert.equal(saved.values.fatigue, 0);

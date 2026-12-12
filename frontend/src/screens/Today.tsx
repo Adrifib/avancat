@@ -56,7 +56,7 @@ export default function Today({ today, onCheckin, onEpisodes, onDiary, entryToda
       </header>
 
       <Card className="cta">
-        <p>{entryToday ? "Ja tens el registre d’avui. El pots revisar quan vulguis." : "Encara no has fet el registre d’avui. Són 4–6 preguntes."}</p>
+        <p>{entryToday ? "Ja tens el registre d’avui. El pots revisar quan vulguis." : "Encara no has fet el registre d’avui. Són entre 4 i 6 preguntes."}</p>
         <div className="row">
           <Button data-testid="checkin-open" onClick={onCheckin}>{entryToday ? "Revisa el registre" : "Fes el registre"}</Button>
           <Button variant="secondary" onClick={onEpisodes}>Episodis</Button>
