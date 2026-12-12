@@ -1,18 +1,22 @@
-import { BookHeart, Flag, House, MessagesSquare, Mic, UserRound, WalletCards } from "lucide-react";
+import { Flag, House, MessagesSquare, Mic, WalletCards } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, UNAUTHORIZED_EVENT, api, errorMessage } from "./api";
 import Costs from "./features/costs/Costs";
 import { ForumScreen } from "./features/forum/ForumScreen";
 import Progress from "./features/gamification/Progress";
+import { SideMenu, TopBar } from "./features/navigation/AppHeader";
+import type { MenuPage } from "./features/navigation/AppHeader";
 import Profile from "./features/profile/Profile";
 import Reminders from "./features/reminders/Reminders";
 import { useReminderClick, useReminderOwner } from "./features/reminders/push";
 import Checkin from "./screens/Checkin";
+import Contact from "./screens/Contact";
 import Diary from "./screens/Diary";
 import Episodes from "./screens/Episodes";
 import { diseaseOf } from "./diseases";
 import Onboarding from "./screens/Onboarding";
+import Reports from "./screens/Reports";
 import Today from "./screens/Today";
 import Voice, { voiceSupported } from "./screens/Voice";
 import Welcome from "./screens/Welcome";
@@ -23,16 +27,15 @@ import { useBack } from "./ui/useBack";
 import { useDialog } from "./ui/useDialog";
 import { useLoad } from "./ui/useLoad";
 
-type Tab = "avui" | "diari" | "comunitat" | "costs" | "progress" | "perfil";
+type Tab = "avui" | "progress" | "costs" | "comunitat" | MenuPage;
 type Overlay = { kind: "checkin"; date: string; entry: Daily | null } | { kind: "episodes"; crisis: boolean } | null;
 
+// La barra inferior. La resta de seccions són al menú lateral (features/navigation).
 const TABS: { id: Tab; label: string; icon: LucideIcon; testId: string }[] = [
   { id: "avui", label: "Avui", icon: House, testId: "nav-avui" },
-  { id: "diari", label: "Diari", icon: BookHeart, testId: "nav-diari" },
-  { id: "comunitat", label: "Comunitat", icon: MessagesSquare, testId: "nav-comunitat" },
-  { id: "costs", label: "Cost ocult", icon: WalletCards, testId: "nav-costs" },
   { id: "progress", label: "Progrés", icon: Flag, testId: "nav-progress" },
-  { id: "perfil", label: "Perfil", icon: UserRound, testId: "nav-perfil" },
+  { id: "costs", label: "Cost ocult", icon: WalletCards, testId: "nav-costs" },
+  { id: "comunitat", label: "Comunitat", icon: MessagesSquare, testId: "nav-comunitat" },
 ];
 
 function Private({ session, onSession }: { session: Session; onSession: (session: Session | null) => void }) {
@@ -46,6 +49,7 @@ function Private({ session, onSession }: { session: Session; onSession: (session
   const [error, setError] = useState<string | null>(null);
   const voice = useLoad(() => api<VoiceStatus>("/assistant"), []);
   const [voiceOpen, setVoiceOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   // Remounts the form on Avui after a voice save so it shows the new answers.
   const [voiceSaves, setVoiceSaves] = useState(0);
   const voiceAvailable = health && Boolean(voice.data?.transcription) && voiceSupported();
@@ -55,6 +59,7 @@ function Private({ session, onSession }: { session: Session; onSession: (session
   useReminderClick(useCallback(() => {
     setOverlay(null);
     setVoiceOpen(false);
+    setMenuOpen(false);
     // The app may have been open since yesterday: the form must be the one for the current day.
     void api<Session>("/auth/session").then((next) => {
       if (!mounted.current) return; // signed out meanwhile
@@ -90,11 +95,18 @@ function Private({ session, onSession }: { session: Session; onSession: (session
     if (streak != null) refreshHomeWidget(streak, doneToday, session.today);
   }, [streak, doneToday, session.today]);
 
-  // La comunitat no fa servir dades de salut: es manté encara que es retiri aquest permís.
-  const tabs = health ? TABS : TABS.filter((item) => item.id === "perfil" || item.id === "comunitat");
-  const active = health || tab === "comunitat" ? tab : "perfil";
+  // La comunitat, els professionals i el perfil es mantenen encara que es retiri el permís de salut.
+  const tabs = health ? TABS : TABS.filter((item) => item.id === "comunitat");
+  const active: Tab = health || tab === "comunitat" || tab === "contacte" ? tab : "perfil";
   const home: Tab = health ? "avui" : "perfil";
   useBack(() => setTab(home), active !== home);
+  const go = (next: Tab) => {
+    setOverlay(null);
+    setVoiceOpen(false);
+    setMenuOpen(false);
+    setTab(next);
+    window.scrollTo(0, 0);
+  };
 
   // The assistant belongs to Avui: leaving it, by any route, closes it.
   const onAvui = active === "avui";
@@ -102,13 +114,17 @@ function Private({ session, onSession }: { session: Session; onSession: (session
 
   return (
     <div className={voiceAvailable && onAvui ? "app has-voice" : "app"}>
+      <TopBar streak={health ? streak : null} menuOpen={menuOpen}
+        onMenu={() => { setVoiceOpen(false); setMenuOpen(true); }} />
+      {menuOpen && <SideMenu health={health} active={active} onSelect={go} onClose={() => setMenuOpen(false)} />}
+
       <main className="content" id="contingut">
         {!health && (
-          <p className="banner" role="status">Has retirat el permís de salut. El diari, la predicció i el cost ocult estan bloquejats; pots reactivar-lo a Perfil.</p>
+          <p className="banner" role="status">Has retirat el permís de salut. El diari, els informes, la predicció i el cost ocult estan bloquejats; pots reactivar-lo a Perfil.</p>
         )}
         {error && active !== "progress" && <ErrorState message={error} onRetry={loadBasics} />}
         {active === "avui" && (
-          <Today session={session} catalog={catalog} streak={streak} entryToday={todayEntry}
+          <Today session={session} catalog={catalog} entryToday={todayEntry}
             onSaved={saveToday} formKey={voiceSaves} voiceAvailable={voiceAvailable} listening={voiceOpen} version={version}
             onEpisodes={(crisis = false) => setOverlay({ kind: "episodes", crisis })}
             onDiary={() => setTab("diari")} />
@@ -116,6 +132,8 @@ function Private({ session, onSession }: { session: Session; onSession: (session
         {active === "diari" && (
           <Diary catalog={catalog} version={version} today={session.today} onEdit={(date, entry) => setOverlay({ kind: "checkin", date, entry })} />
         )}
+        {active === "informes" && <Reports version={version} />}
+        {active === "contacte" && <Contact />}
         {active === "comunitat" && <ForumScreen />}
         {active === "costs" && <Costs />}
         {active === "progress" && (
@@ -154,10 +172,10 @@ function Private({ session, onSession }: { session: Session; onSession: (session
           onSaved={(entry) => { setVoiceSaves((value) => value + 1); saveToday(entry); }} onClose={() => setVoiceOpen(false)} />
       )}
 
-      <nav className={health ? "tabbar tabbar-with-progress" : "tabbar"} aria-label="Seccions">
+      <nav className="tabbar" aria-label="Seccions">
         {tabs.map((item) => (
           <button key={item.id} type="button" data-testid={item.testId} aria-current={active === item.id ? "page" : undefined}
-            className={active === item.id ? "tab tab-on" : "tab"} onClick={() => { setOverlay(null); setVoiceOpen(false); setTab(item.id); }}>
+            className={active === item.id ? "tab tab-on" : "tab"} onClick={() => go(item.id)}>
             <span aria-hidden="true" className="tab-icon"><item.icon size={22} strokeWidth={active === item.id ? 2.4 : 2} /></span>
             <span>{item.label}</span>
           </button>

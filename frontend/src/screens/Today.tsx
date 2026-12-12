@@ -1,5 +1,5 @@
 import {
-  Activity, CalendarCheck, Cloud, CloudSun, Contrast, Database, FlaskConical, Flame, HeartPulse, Info, ShieldCheck, Sparkles, Sun,
+  Activity, CalendarCheck, Cloud, CloudSun, Contrast, Database, FlaskConical, Info, ShieldCheck, Sparkles, Sun,
   ThermometerSun, TrendingDown, TrendingUp, Zap,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -123,10 +123,9 @@ function greeting() {
   return hour < 6 ? "Bona nit" : hour < 14 ? "Bon dia" : hour < 21 ? "Bona tarda" : "Bona nit";
 }
 
-export default function Today({ session, catalog, streak, onEpisodes, onDiary, onSaved, entryToday, formKey, voiceAvailable, listening, version }: {
+export default function Today({ session, catalog, onEpisodes, onDiary, onSaved, entryToday, formKey, voiceAvailable, listening, version }: {
   session: Session;
   catalog: CatalogItem[];
-  streak: number | null;
   onEpisodes: (crisis?: boolean) => void;
   onDiary: () => void;
   onSaved: (entry: Daily) => void;
@@ -157,34 +156,18 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
 
   return (
     <div className={`screen today${listening ? " today-listening" : ""}${accessible ? " today-accessible" : ""}`}>
-      {/* 1. Identitat */}
-      <header className="today-top">
-        <div className="welcome-brand">
-          <span className="brand-mark" aria-hidden="true" style={{ width: 40, height: 40, borderRadius: 13 }}><HeartPulse size={22} /></span>
-          <p className="brand">demà, millor<span className="brand-dot">.</span></p>
-        </div>
-        {/* Només canvia l'aspecte d'Avui (contrast i mida del text): cap dada ni cap formulari es reinicia. */}
-        <div className="today-actions">
-          <button type="button" className="reading-toggle" aria-pressed={accessible} data-testid="reading-toggle"
-            title={accessible ? "Torna a l’aspecte habitual" : "Més contrast i text una mica més gran"}
-            onClick={() => setAccessible((active) => !active)}>
-            <Contrast size={18} aria-hidden="true" /><span>Mode accessible</span>
-          </button>
-          {streak != null && (
-            <span className="streak" data-testid="today-streak" role="img"
-              aria-label={`Ratxa: ${plural(streak, "dia seguit", "dies seguits")} amb registre`}>
-              <Flame size={18} aria-hidden="true" />{streak}
-            </span>
-          )}
-        </div>
-      </header>
-
-      {/* 2. Salutació */}
+      {/* 1–2. Salutació (el logotip i la ratxa són a la capçalera comuna) */}
       <div className="greeting">
         <div>
           <p className="today-date">{formatLongDate(session.today)}</p>
           <h1>{greeting()}{firstName ? `, ${firstName}` : ""}!</h1>
         </div>
+        {/* Només canvia l'aspecte d'Avui (contrast i mida del text): cap dada ni cap formulari es reinicia. */}
+        <button type="button" className="reading-toggle" aria-pressed={accessible} data-testid="reading-toggle"
+          title={accessible ? "Torna a l’aspecte habitual" : "Més contrast i text una mica més gran"}
+          onClick={() => setAccessible((active) => !active)}>
+          <Contrast size={18} aria-hidden="true" /><span>Mode accessible</span>
+        </button>
       </div>
 
       {loading && !data && <Loading label="Calculant l’estimació…" />}

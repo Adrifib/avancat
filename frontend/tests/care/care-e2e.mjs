@@ -51,18 +51,25 @@ async function run(browser, origin) {
     }
   }
 
+  // Les seccions del menú lateral s'obren sempre passant pel botó de la capçalera.
+  async function openPage(id) {
+    await p("nav-menu").click();
+    await p(`nav-${id}`).click();
+    await p("side-menu").waitFor({ state: "detached" });
+  }
+
   async function openRelation() {
     await p("nav-avui").click();
-    await p("nav-perfil").click();
+    await openPage("contacte");
     const item = p(`care-relation-${proName}`);
     await item.waitFor();
     return item;
   }
 
-  // Perfil amb la llista de relacions ja carregada (la demo sempre hi té serra_neurologia).
+  // Contacte professional amb la llista de relacions ja carregada (la demo sempre hi té serra_neurologia).
   async function openRelationsPage() {
     await p("nav-avui").click();
-    await p("nav-perfil").click();
+    await openPage("contacte");
     await p("care-relation-serra_neurologia").waitFor();
   }
 
@@ -79,7 +86,7 @@ async function run(browser, origin) {
       p("welcome-demo").click(),
     ]);
     assert(demo.ok());
-    await p("nav-perfil").waitFor();
+    await p("nav-menu").waitFor();
     const me = await (await patientContext.request.get(apiUrl("/community/me"))).json();
     patientName = me.username;
     assert(patientName, "La demo del pacient ha de tenir nom d’usuari");
@@ -151,8 +158,10 @@ async function run(browser, origin) {
     await patient.getByRole("button", { name: "Tanca", exact: true }).click();
   });
 
-  await step("Diari: informes en PDF del més recent al més antic, amb el brot nou", async () => {
-    await p("nav-diari").click();
+  await step("Informes: PDF del més recent al més antic, amb el brot nou", async () => {
+    await openPage("diari");
+    assert.equal(await p("reports").count(), 0, "Els informes ja no són al Diari");
+    await openPage("informes");
     const list = p("reports");
     await list.scrollIntoViewIfNeeded();
     await p("reports-sharing").getByText("Els veu: serra_neurologia.", { exact: true }).waitFor();
@@ -165,12 +174,12 @@ async function run(browser, origin) {
     assert.deepEqual(ends, [...ends].sort().reverse(), "Del més recent al més antic");
     const response = await patient.request.get(new URL(await links.first().getAttribute("href"), origin).href);
     assert.equal(response.headers()["content-type"], "application/pdf");
-    await noOverflow("Diari amb informes");
+    await noOverflow("Informes");
   });
 
   await step("Foto de perfil pujada i fòrum tipus xat amb avatars", async () => {
     const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGNwqtmKFTEMLQkAISRcwdF07R4AAAAASUVORK5CYII=", "base64");
-    await p("nav-perfil").click();
+    await openPage("perfil");
     await p("avatar-input").setInputFiles({ name: "foto.png", mimeType: "image/png", buffer: png });
     await p("avatar-picker").getByText("Foto de perfil desada.", { exact: true }).waitFor();
     await p("avatar-picker").locator("img.avatar").waitFor();
@@ -231,7 +240,7 @@ async function run(browser, origin) {
     await d(`pro-patient-${patientName}`).filter({ hasText: "Esperant resposta" }).waitFor();
   });
 
-  await step("El pacient veu la invitació a Perfil i l’accepta", async () => {
+  await step("El pacient veu la invitació a Contacte professional i l’accepta", async () => {
     const item = await openRelation();
     await item.getByTestId("care-invite").filter({ hasText: "No es comparteix cap dada clínica" }).waitFor();
     await noOverflow("Invitació");

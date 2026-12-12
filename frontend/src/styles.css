@@ -140,7 +140,7 @@ input:not([type="checkbox"]):not([type="radio"]):hover, select:hover, textarea:h
 
 /* Shell */
 .app { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
-.content { flex: 1; width: 100%; max-width: 560px; margin: 0 auto; padding: calc(1rem + env(safe-area-inset-top)) 1rem calc(104px + env(safe-area-inset-bottom)); }
+.content { flex: 1; width: 100%; max-width: 560px; margin: 0 auto; padding: 1rem 1rem calc(104px + env(safe-area-inset-bottom)); }
 .screen { display: flex; flex-direction: column; gap: 1rem; }
 .screen-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: .5rem; }
 .banner { background: var(--warn-soft); border: 1.5px solid var(--warn); border-radius: var(--radius); padding: .85rem 1rem; }
@@ -150,11 +150,6 @@ input:not([type="checkbox"]):not([type="radio"]):hover, select:hover, textarea:h
 .cta .row { margin-top: .5rem; }
 
 /* Avui */
-.today-top { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding-top: .25rem; }
-.today-top .welcome-brand { min-width: 0; gap: .5rem; }
-.today-top .brand { white-space: nowrap; }
-.today-actions { flex: none; display: flex; align-items: center; gap: .4rem; }
-.today-actions .streak { gap: .2rem; padding: .35rem .6rem; }
 .today-date { color: var(--muted); font-size: .875rem; margin: 0; }
 .reading-toggle {
   flex: none; display: inline-flex; align-items: center; gap: .35rem; min-height: 44px; white-space: nowrap;
@@ -163,11 +158,7 @@ input:not([type="checkbox"]):not([type="radio"]):hover, select:hover, textarea:h
 }
 .reading-toggle:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
 .reading-toggle[aria-pressed="true"] { background: var(--primary-dark); border-color: var(--primary-dark); color: white; }
-@media (max-width: 359px) {
-  .today-top .brand-mark { width: 34px !important; height: 34px !important; }
-  .today-top .brand { font-size: 1rem; }
-}
-/* En pantalles de mòbil el botó queda només amb la icona (el nom es manté per als lectors) per deixar lloc a la ratxa. */
+/* En pantalles de mòbil el botó queda només amb la icona (el nom es manté per als lectors) per deixar lloc a la salutació. */
 @media (max-width: 429px) {
   .reading-toggle { justify-content: center; min-width: 44px; padding: .3rem; gap: 0; }
   .reading-toggle span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -186,7 +177,8 @@ input:not([type="checkbox"]):not([type="radio"]):hover, select:hover, textarea:h
 .today-accessible .disclaimer { border-radius: .75rem; background: var(--bg-2); }
 .today-accessible :is(p, li, label, summary, dd, .chip, .btn) { font-size: max(1.0625rem, 1em); }
 .today-accessible :is(.card, .chip) { border-color: var(--line); }
-.greeting { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
+.greeting { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+.greeting > div { min-width: 0; overflow-wrap: anywhere; }
 .greeting h1 { margin: 0; font-size: 1.5rem; }
 .streak {
   display: inline-flex; align-items: center; gap: .35rem; min-height: 36px; padding: .35rem .8rem; border-radius: 999px;
@@ -351,10 +343,46 @@ body:has(.sheet), body:has(.forum-dialog[open]) { overflow: hidden; }
 @keyframes fade { from { opacity: 0; } }
 @keyframes rise { from { transform: translateY(24px); opacity: .6; } }
 
+/* Capçalera comuna */
+:root { --topbar-height: calc(56px + env(safe-area-inset-top)); }
+html:has(.topbar) { scroll-padding-top: calc(var(--topbar-height) + .5rem); }
+.topbar { position: sticky; top: 0; z-index: 10; background: var(--primary-dark); color: #fff; padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+.topbar-inner { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; height: 56px; max-width: 560px; margin: 0 auto; padding: 0 .75rem; }
+.topbar-menu { justify-self: start; display: grid; place-items: center; width: 44px; height: 44px; margin-left: -.4rem; border: 0; border-radius: 12px; background: transparent; color: inherit; cursor: pointer; }
+.topbar-menu:hover { background: rgba(255, 255, 255, .14); }
+.topbar :focus-visible { outline: 3px solid #fff; outline-offset: -3px; }
+.topbar-logo { grid-column: 2; }
+.topbar-logo .brand-mark { width: 38px; height: 38px; border-radius: 12px; border: 1.5px solid rgba(255, 255, 255, .55); box-shadow: none; }
+.topbar-streak { grid-column: 3; justify-self: end; display: inline-flex; align-items: center; gap: .2rem; min-height: 32px; padding: .2rem .6rem; border-radius: 999px; background: rgba(255, 255, 255, .16); font-weight: 800; font-size: .9375rem; }
+/* El que queda enganxat dins d'una secció va sota la capçalera. */
+.app .forum .forum-channel-head { top: var(--topbar-height); }
+
+/* Descripcions senceres: en un mòbil, els punts suspensius amagaven la part útil. */
+.app .report-body .note, .app .forum-channel-text .note { white-space: normal; }
+.legend > span { display: inline-flex; align-items: center; gap: .35rem; }
+/* En pantalles baixes el botó de veu va a la cantonada per no tapar el centre del contingut. */
+@media (max-height: 700px) { .app .voice-fab { left: auto; right: .75rem; transform: none; min-height: 48px; padding: 0 1rem; font-size: 1rem; } }
+
+/* Menú lateral */
+body:has(.drawer-backdrop) { overflow: hidden; }
+.drawer-backdrop { position: fixed; inset: 0; z-index: 20; background: rgba(36, 70, 109, .45); animation: fade var(--t) var(--ease); }
+.drawer {
+  height: 100%; width: min(300px, 84%); overflow-y: auto; overscroll-behavior: contain; background: var(--bg); box-shadow: var(--shadow);
+  padding: calc(.75rem + env(safe-area-inset-top)) .75rem calc(1rem + env(safe-area-inset-bottom)) calc(.75rem + env(safe-area-inset-left));
+  animation: drawer-in 220ms var(--ease);
+}
+.drawer-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; padding: 0 0 .5rem .5rem; }
+.drawer-head h2 { margin: 0; }
+.drawer-nav { display: grid; gap: .25rem; }
+.drawer-item { display: flex; align-items: center; gap: .75rem; min-height: 52px; padding: .6rem .75rem; border: 0; border-radius: 14px; background: transparent; color: var(--ink); font: inherit; font-weight: 700; text-align: left; cursor: pointer; }
+.drawer-item svg { flex: none; color: var(--primary); }
+.drawer-item[aria-current="page"] { background: var(--primary-pastel); }
+@keyframes drawer-in { from { transform: translateX(-100%); } }
+
 /* Barra inferior */
 .tabbar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
-  background: rgba(255, 255, 255, .94); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  background: var(--surface);
   border-top: 1px solid var(--line); padding: .35rem .5rem calc(.35rem + env(safe-area-inset-bottom));
   box-shadow: 0 -6px 20px rgba(36, 70, 109, .06);
 }
