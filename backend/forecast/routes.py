@@ -28,7 +28,10 @@ class OutcomeInput(BaseModel):
 def get_predictions(conn=Depends(db), user=Depends(require_health)):
     now = utc_now()
     weather = resolve_weather(conn, user, now)
-    return service.forecast_state(conn, user, now, weather)
+    state = service.forecast_state(conn, user, now, weather)
+    if not service.is_ms(user):
+        state["current"]["weather"] = weather  # Dada del giny, fora del càlcul i de la instantània.
+    return state
 
 
 @router.get("/weather")

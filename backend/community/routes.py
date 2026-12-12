@@ -148,7 +148,7 @@ def professional_request(user: User, conn: Db):
 
 @router.get("/forum/channels")
 def list_channels(user: User, conn: Db):
-    return store.channels(conn, user["id"])
+    return store.channels(conn, user)
 
 
 @router.get("/forum/channels/{channel_id}/posts")
@@ -167,11 +167,18 @@ def create_post(channel_id: str, body: PostInput, user: User, conn: Db):
     channel = store.channel(conn, channel_id)
     if channel is None:
         raise HTTPException(404, "No s’ha trobat el canal.")
-    view = store.me(conn, user["id"])
-    if view["username"] is None:
-        return fail(403, "Tria un nom d’usuari públic per poder publicar.", "username_required")
-    if channel["professional_only"] and not view["can_post_professional"]:
-        return fail(403, "En aquest canal només hi publiquen professionals sanitaris verificats.", "professional_only")
+    denial = store.posting_denial(channel, store.forum_access(conn, user))
+    if denial:
+        messages = {
+            "username_required": "Tria un nom d’usuari públic per poder publicar.",
+            "professional_only": "En aquest canal només hi publiquen professionals sanitaris verificats.",
+            "read_only": "Aquest canal és de lectura.",
+            "disease_channel_only": (
+                "Per publicar al canal que et correspon, cal un compte de pacient, "
+                "el consentiment de salut i l’enquesta inicial completada."
+            ),
+        }
+        return fail(403, messages[denial], denial)
     if body.reply_to is not None:
         parent = store.post(conn, body.reply_to)
         if parent is None or parent["channel_id"] != channel_id:
@@ -248,9 +255,15 @@ def update_relation(relation_id: str, body: RelationAction, user: User, conn: Db
 
 def active_relation(conn, relation_id, user_id):
     row = own_relation(conn, relation_id, user_id)
+    require_active_relation(conn, row)
+    return row
+
+
+def require_active_relation(conn, row):
     if row["status"] != "active":
         raise HTTPException(409, "Cal que la relació estigui activa.")
-    return row
+    if not store.is_verified_professional(store.role_of(conn, row["professional_id"])):
+        raise HTTPException(403, "Cal que el professional estigui verificat.")
 
 
 class MessageInput(Input):
@@ -297,7 +310,9 @@ def send_message(relation_id: str, body: MessageInput, user: User, conn: Db):
 @router.get("/care/relations/{relation_id}/medication-requests")
 def list_medication(relation_id: str, user: User, conn: Db):
     row = own_relation(conn, relation_id, user["id"])
-    return store.medication_requests(conn, row["id"])
+    if row["professional_id"] == user["id"]:
+        require_active_relation(conn, row)
+    return store.medication_requests(conn, row)
 
 
 @router.post("/care/relations/{relation_id}/medication-requests", status_code=201)
@@ -312,7 +327,7 @@ def create_medication(relation_id: str, body: MedicationInput, user: User, conn:
 def answer_medication(relation_id: str, request_id: str, body: MedicationAnswer, user: User, conn: Db):
     row = active_relation(conn, relation_id, user["id"])
     request = store.medication_request(conn, request_id)
-    if request is None or request["relation_id"] != row["id"]:
+    if request is None or request["relation_id"] != row["id"] or request["created_at"] < row["requested_at"]:
         raise HTTPException(404, "No s’ha trobat la petició.")
     if request["status"] != "pending":
         raise HTTPException(409, "Aquesta petició ja està resolta.")
