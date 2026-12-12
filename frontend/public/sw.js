@@ -43,6 +43,56 @@ self.addEventListener("fetch", (event) => {
   }
 });
 
+// Daily-log reminders (docs/reminders.md). The text is fixed: nothing about the person travels in the push.
+self.addEventListener("push", (event) => {
+  event.waitUntil(self.registration.showNotification("Demà, millor", {
+    body: "Tens un moment per al registre d’avui?",
+    tag: "dema-registre",
+    renotify: true,
+    lang: "ca",
+    icon: "/icon-192.png",
+  }));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(openToday());
+});
+
+// Only windows of the patient app count: /pro/ shares the origin and must not be taken over.
+async function openToday() {
+  const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  const open = windows.find((client) => ["/", "/index.html"].includes(new URL(client.url).pathname));
+  if (!open) return self.clients.openWindow("/#/avui");
+  await open.focus().catch(() => undefined);
+  // A page that is still loading, signed out or from an older build cannot answer: load Avui instead.
+  const answered = await new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => resolve(true);
+    setTimeout(resolve, 1000, false);
+    open.postMessage({ type: "dema:open-today" }, [port2]);
+  });
+  if (!answered) await open.navigate("/?avis#/avui").catch(() => undefined);
+}
+
+// The browser replaced the subscription on its own. The server only accepts it in place of that same one.
+self.addEventListener("pushsubscriptionchange", (event) => {
+  const options = event.oldSubscription?.options;
+  if (!options) return;
+  event.waitUntil((async () => {
+    const next = event.newSubscription ?? await self.registration.pushManager.subscribe(options);
+    const { endpoint, keys } = next.toJSON();
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(event.oldSubscription.endpoint));
+    const previous = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const response = await fetch("/api/v1/reminders/subscription", {
+      method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ endpoint, keys, previous }),
+    });
+    // A 409 may mean that Perfil already saved this very renewal: the app settles it when it opens.
+    if ([401, 403].includes(response.status)) await next.unsubscribe();
+  })());
+});
+
 // ---------- Widget de Windows (panell de Widgets): el pop amb la ratxa ----------
 // Només Windows admet widgets de PWA (camp "widgets" del manifest + Adaptive Cards).
 // Les dades es llegeixen de l'API amb la sessió (cookie) de l'usuari; mai es desen a la memòria cau.

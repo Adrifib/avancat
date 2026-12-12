@@ -1,0 +1,80 @@
+"""Subscripcions i control de cada franja a SQLite.
+
+Una subscripció penja de la sessió iniciada en aquell navegador. Tancar la sessió o esborrar el compte
+l'elimina en cascada i retirar el permís de salut l'elimina amb un disparador, dins la mateixa transacció.
+El control de franges penja de la sessió, no de la subscripció: desactivar i reactivar no repeteix cap avís.
+"""
+import hashlib
+import math
+
+MAX_DEVICES = 10
+
+
+def schema(conn):
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS reminder_subscriptions (
+            session_hash BLOB PRIMARY KEY NOT NULL REFERENCES sessions(token_hash) ON DELETE CASCADE,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            endpoint TEXT UNIQUE NOT NULL,
+            p256dh TEXT NOT NULL,
+            auth TEXT NOT NULL,
+            key_id TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS reminder_subscriptions_user_idx ON reminder_subscriptions(user_id);
+        CREATE TABLE IF NOT EXISTS reminder_deliveries (
+            session_hash BLOB NOT NULL REFERENCES sessions(token_hash) ON DELETE CASCADE,
+            day TEXT NOT NULL,
+            slot INTEGER NOT NULL,
+            state TEXT NOT NULL CHECK (state IN ('sending', 'sent', 'retry', 'failed')),
+            attempts INTEGER NOT NULL,
+            retry_at INTEGER,
+            PRIMARY KEY (session_hash, day, slot)
+        );
+        CREATE TRIGGER IF NOT EXISTS reminder_health_revoked AFTER UPDATE OF consents ON users
+        WHEN NOT COALESCE(json_extract(NEW.consents, '$.health'), 0)
+        BEGIN
+            DELETE FROM reminder_subscriptions WHERE user_id = NEW.id;
+        END;
+    """)
+
+
+def endpoint_id(endpoint):
+    """Empremta que el navegador compara amb la seva subscripció sense que l'API en retorni l'endpoint."""
+    return hashlib.sha256(endpoint.encode("ascii")).hexdigest()
+
+
+def session_id(session_hash):
+    """Lliga un gest a la sessió on va començar, encara que una altra pestanya canviï la galeta pel camí."""
+    return hashlib.sha256(b"dema-reminders:" + session_hash).hexdigest()
+
+
+def current(conn, session_hash, key_id):
+    return conn.execute(
+        "SELECT * FROM reminder_subscriptions WHERE session_hash = ? AND key_id = ?", (session_hash, key_id),
+    ).fetchone()
+
+
+def save(conn, session_hash, user_id, endpoint, p256dh, auth, key_id, now, *, renewal=False):
+    # El mateix navegador amb una altra sessió o un altre compte: la subscripció anterior deixa de valer.
+    conn.execute(
+        "DELETE FROM reminder_subscriptions WHERE endpoint = ? AND session_hash != ?", (endpoint, session_hash),
+    )
+    # Una renovació conserva la data d'activació. Una alta nova la posa a ara: comença a la franja següent.
+    conn.execute("""
+        INSERT INTO reminder_subscriptions (session_hash, user_id, endpoint, p256dh, auth, key_id, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (session_hash) DO UPDATE SET
+            endpoint = excluded.endpoint, p256dh = excluded.p256dh, auth = excluded.auth, key_id = excluded.key_id,
+            created_at = CASE WHEN ? THEN reminder_subscriptions.created_at ELSE excluded.created_at END
+    """, (session_hash, user_id, endpoint, p256dh, auth, key_id, math.ceil(now), renewal))
+    conn.execute("""
+        DELETE FROM reminder_subscriptions WHERE user_id = ? AND session_hash NOT IN (
+            SELECT session_hash FROM reminder_subscriptions WHERE user_id = ?
+            ORDER BY session_hash = ? DESC, created_at DESC LIMIT ?
+        )
+    """, (user_id, user_id, session_hash, MAX_DEVICES))
+
+
+def remove(conn, session_hash):
+    conn.execute("DELETE FROM reminder_subscriptions WHERE session_hash = ?", (session_hash,))
