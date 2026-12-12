@@ -9,6 +9,8 @@ from backend.core import catalog
 
 from test_community import Base
 
+OPEN = {"general", "consells", "experiencies", "fora-de-context"}
+
 
 class DiseaseCommunityTests(Base):
     def consent(self, client, health):
@@ -47,8 +49,10 @@ class DiseaseCommunityTests(Base):
         alias = "DEMO-SMA01"
         patient = self.client
         self.register(alias, "tramuntana")
-        self.assertFalse(any(channel["can_post"] for channel in self.channels(patient).values()))
+        # Sense enquesta: escriu als canals oberts, però a cap canal de malaltia ni al de professionals.
+        self.assertEqual({key for key, row in self.channels(patient).items() if row["can_post"]}, OPEN)
         self.post(patient, "ms", 403)
+        self.post(patient, "professionals", 403)
         self.consent(patient, True)
         self.profile(patient, "sma", complete=False)
         self.post(patient, "sma", 403)
@@ -59,13 +63,15 @@ class DiseaseCommunityTests(Base):
         self.consent(other, True)
         self.profile(other, "mg")
         channels = self.channels(patient)
-        self.assertEqual({key for key, row in channels.items() if row["can_post"]}, {"sma"})
-        self.assertEqual({key for key, row in self.channels(other).items() if row["can_post"]}, {"mg"})
+        self.assertEqual({key for key, row in channels.items() if row["can_post"]}, OPEN | {"sma"})
+        self.assertEqual({key for key, row in self.channels(other).items() if row["can_post"]}, OPEN | {"mg"})
         for key, label in catalog.DISEASES.items():
             self.assertEqual(channels[key]["name"], label)
             self.call("GET", f"/forum/channels/{key}/posts", client=other)
-        for legacy in {"general", "consells", "experiencies", "fora-de-context"}:
-            self.assertEqual(self.post(patient, legacy, 403)["code"], "read_only")
+        for shared in sorted(OPEN):
+            opened = self.post(patient, shared, 201)
+            self.post(other, shared, 201, opened["id"])  # qualsevol pacient hi respon
+        self.assertEqual(self.post(patient, "professionals", 403)["code"], "professional_only")
 
         parent = self.post(patient, "sma", 201)
         self.post(patient, "sma", 201, parent["id"])
@@ -92,14 +98,18 @@ class DiseaseCommunityTests(Base):
         self.register("DEMO-PENDING", "mar_pendent", client=pending)
         self.consent(pending, True)
         self.profile(pending, "parkinson")
-        self.call("POST", "/community/professional-request", client=pending)
-        self.assertFalse(self.channels(pending)["professionals"]["can_post"])
-        self.assertFalse(self.channels(pending)["parkinson"]["can_post"])
-        self.assertTrue(self.channels(pro)["professionals"]["can_post"])
+        admin.main(["pending", "DEMO-PENDING", "--db", str(self.path)])
+        # Un professional pendent només llegeix; un de verificat escriu a tots els canals.
+        self.assertFalse(any(row["can_post"] for row in self.channels(pending).values()))
+        self.assertTrue(all(row["can_post"] for row in self.channels(pro).values()))
         parent = self.post(pro, "professionals", 201)
         self.post(pro, "professionals", 201, parent["id"])
-        self.post(pro, "parkinson", 403)
+        disease = self.post(pro, "parkinson", 201)
+        self.post(pro, "parkinson", 201, disease["id"])
+        self.post(pro, "general", 201)
         self.post(pending, "professionals", 403, parent["id"])
+        self.assertEqual(self.post(pending, "parkinson", 403)["code"], "disease_channel_only")
+        self.assertEqual(self.post(pending, "general", 403)["code"], "read_only")
         self.call("GET", "/forum/channels/professionals/posts", client=pending)
 
     def test_professional_relation_detail_requires_current_access_and_isolates_patients(self):
@@ -176,12 +186,13 @@ class DiseaseCommunityTests(Base):
         self.assertIsNone(self.call("GET", path_a, client=pro_a).json()["patient_contact"])
         self.call("PUT", care_a + "/contact", json={"email": "prova@example.test"})
         self.call("PUT", care_a, json={"action": "revoke"})
-        revoked = self.call("GET", path_a, client=pro_a).json()
-        no_disease(revoked)
-        self.assertIsNone(revoked["patient_contact"])
-        self.assertEqual((revoked["unread"], revoked["open_medication_requests"]), (0, 0))
-        self.call("GET", care_a + "/messages", 409, client=pro_a)
-        self.call("GET", care_a + "/medication-requests", 409, client=pro_a)
+        # Revocada: desapareix per a les dues parts, sense fitxa, xat, peticions ni informes.
+        for path in (path_a, care_a, care_a + "/messages", care_a + "/medication-requests"):
+            self.call("GET", path, 404, client=pro_a)
+        # Els informes són d'un altre mòdul: deneguen sense dades.
+        self.assertEqual(self.call("GET", path_a + "/reports", 403, client=pro_a).json()["code"], "relation_inactive")
+        self.assertEqual(self.call("GET", "/pro/patients", client=pro_a).json(), [])
+        self.assertEqual(self.call("GET", "/care/relations").json(), [])
         exported = self.call("GET", "/export", client=pro_a).json()["community"]
         self.assertEqual(exported["care_messages"], [])
         self.assertEqual(exported["medication_requests"], [])
@@ -227,10 +238,10 @@ class DiseaseCommunityTests(Base):
                             json={"kind": "renewal", "medication": "Antic"}).json()
             self.assertEqual(self.call("GET", detail, client=doctor).json()["unread"], 1)
             self.call("PUT", care, json={"action": "revoke"})
-            self.call("GET", care + "/messages", 409, client=doctor)
-            self.call("GET", care + "/medication-requests", 409, client=doctor)
-            self.call("POST", care + "/messages", 409, client=doctor, json={"body": "No"})
-            self.call("PUT", f"{care}/medication-requests/{old['id']}", 409, client=doctor,
+            self.call("GET", care + "/messages", 404, client=doctor)
+            self.call("GET", care + "/medication-requests", 404, client=doctor)
+            self.call("POST", care + "/messages", 404, client=doctor, json={"body": "No"})
+            self.call("PUT", f"{care}/medication-requests/{old['id']}", 404, client=doctor,
                       json={"status": "accepted"})
             self.call("POST", "/pro/patients", 201, client=doctor,
                       json={"patient_username": f"pacient_{suffix.lower()}"})

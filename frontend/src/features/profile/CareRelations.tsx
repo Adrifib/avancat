@@ -14,6 +14,9 @@ const STATUSES: Record<Relation["status"], string> = {
   rejected: "Rebutjada",
   revoked: "Revocada",
 };
+// Una relació rebutjada o revocada desapareix: no se'n mostra cap detall, permís ni dada.
+const isOpen = (relation: Relation) => relation.status === "pending" || relation.status === "active";
+const loadOpen = async () => (await api<Relation[]>(RELATIONS_PATH)).filter(isOpen);
 const PERMISSIONS: Record<keyof Permissions, string> = {
   daily: "Diari",
   episodes: "Episodis",
@@ -25,7 +28,7 @@ const PERMISSION_KEYS = Object.keys(PERMISSIONS) as (keyof Permissions)[];
 type Action = "accept" | "reject" | "revoke";
 
 export default function CareRelations({ role }: { role?: AccountRole }) {
-  const { data, error, loading, reload, setData } = useLoad(() => api<Relation[]>(RELATIONS_PATH));
+  const { data, error, loading, reload, setData } = useLoad(loadOpen);
   const [username, setUsername] = useState("");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
@@ -41,9 +44,14 @@ export default function CareRelations({ role }: { role?: AccountRole }) {
     setNotice("");
     try {
       const relation = await task();
-      setData((items) => items?.some(({ id }) => id === relation.id)
-        ? items.map((item) => item.id === relation.id ? relation : item)
-        : [relation, ...(items ?? [])]);
+      if (!isOpen(relation)) {
+        setData((items) => (items ?? []).filter(({ id }) => id !== relation.id));
+        if (open === relation.id) setOpen(null);
+      } else {
+        setData((items) => items?.some(({ id }) => id === relation.id)
+          ? items.map((item) => item.id === relation.id ? relation : item)
+          : [relation, ...(items ?? [])]);
+      }
       setConfirming(null);
       setNotice(success);
       if (creating) setUsername("");
@@ -52,6 +60,11 @@ export default function CareRelations({ role }: { role?: AccountRole }) {
         setFailure("No s’ha trobat cap professional verificat amb aquest nom d’usuari.");
       } else if (creating && error instanceof ApiError && error.status === 409) {
         setFailure("Ja hi tens una relació pendent o activa.");
+      } else if (!creating && error instanceof ApiError && error.status === 404) {
+        // L'altra part l'ha rebutjada o revocada: desapareix de la llista.
+        setOpen(null);
+        setNotice("Aquesta relació ja no existeix.");
+        void reload();
       } else {
         setFailure(errorMessage(error));
       }
@@ -68,7 +81,9 @@ export default function CareRelations({ role }: { role?: AccountRole }) {
 
   function changeRelation(relation: Relation, action: Action) {
     const path = `${RELATIONS_PATH}/${encodeURIComponent(relation.id)}`;
-    void run(() => write<Relation>(path, { action }), "Estat de la relació actualitzat.");
+    const success = action === "accept" ? "Relació acceptada."
+      : action === "reject" ? "Sol·licitud rebutjada." : "Relació finalitzada.";
+    void run(() => write<Relation>(path, { action }), success);
   }
 
   function savePermissions(relation: Relation, permissions: Permissions) {
@@ -99,7 +114,7 @@ export default function CareRelations({ role }: { role?: AccountRole }) {
         <ul className="profile-relations">
           {data.map((relation) => {
             const pending = relation.status === "pending";
-            const current = pending || relation.status === "active";
+            const current = isOpen(relation);
             return (
               <li className="stack" key={relation.id} data-testid={`care-relation-${relation.counterpart.username}`}>
                 <CommunityAuthor author={relation.counterpart} withAvatar />
@@ -119,12 +134,14 @@ export default function CareRelations({ role }: { role?: AccountRole }) {
                 {relation.status === "active" && (
                   <div className="row"><Button onClick={() => setOpen(relation.id)} data-testid="care-open">Obre el xat i la fitxa</Button></div>
                 )}
-                <RelationPermissions key={JSON.stringify(relation.permissions)} relation={relation}
-                  editable={current && relation.my_side === "patient"} busy={busy || loading}
-                  onSave={(permissions) => savePermissions(relation, permissions)} />
+                {current && (
+                  <RelationPermissions key={JSON.stringify(relation.permissions)} relation={relation}
+                    editable={relation.my_side === "patient"} busy={busy || loading}
+                    onSave={(permissions) => savePermissions(relation, permissions)} />
+                )}
                 {current && (confirming === relation.id ? (
                   <div className="stack">
-                    <p>Es tancaran el xat, les peticions i el contacte amb {relation.counterpart.username}.</p>
+                    <p>Es tancaran el xat, les peticions, els permisos i el contacte amb {relation.counterpart.username}, i la relació desapareixerà de la llista.</p>
                     <div className="row">
                       <Button variant="danger" disabled={busy || loading} onClick={() => changeRelation(relation, "revoke")}>Confirma la revocació</Button>
                       <Button variant="ghost" onClick={() => setConfirming(null)}>Cancel·la</Button>

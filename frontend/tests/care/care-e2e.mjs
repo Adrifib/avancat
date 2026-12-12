@@ -59,6 +59,13 @@ async function run(browser, origin) {
     return item;
   }
 
+  // Perfil amb la llista de relacions ja carregada (la demo sempre hi té serra_neurologia).
+  async function openRelationsPage() {
+    await p("nav-avui").click();
+    await p("nav-perfil").click();
+    await p("care-relation-serra_neurologia").waitFor();
+  }
+
   async function openProPatient() {
     await pro.goto(`${origin}/pro/`);
     await d(`pro-patient-${patientName}`).click();
@@ -168,18 +175,28 @@ async function run(browser, origin) {
     await p("avatar-picker").getByText("Foto de perfil desada.", { exact: true }).waitFor();
     await p("avatar-picker").locator("img.avatar").waitFor();
     await p("nav-comunitat").click();
-    // General és de lectura: s'hi veuen els avatars però no s'hi pot publicar.
+    // Els canals oberts i el de la pròpia malaltia admeten publicar; la resta de malalties són de lectura.
     const channels = await (await patient.request.get(apiUrl("/forum/channels"))).json();
-    const own = channels.find((channel) => channel.can_post && channel.id !== "general");
+    const open = ["general", "consells", "experiencies", "fora-de-context"];
+    const own = channels.find((channel) => channel.can_post && !open.includes(channel.id));
     assert(own, `La demo del pacient ha de poder publicar al canal de la seva malaltia: ${JSON.stringify(channels)}`);
-    assert.equal(channels.find((channel) => channel.id === "general")?.can_post, false, "General ha de ser de lectura");
+    for (const id of open) assert.equal(channels.find((channel) => channel.id === id)?.can_post, true, `${id} ha d’admetre pacients`);
+    const foreign = channels.find((channel) => !channel.can_post && !channel.professional_only);
+    assert(foreign, "Hi ha d’haver algun canal d’una altra malaltia només de lectura");
     await patient.getByRole("button", { name: "General", exact: true }).click();
     const stream = patient.getByRole("list", { name: "Publicacions" });
     await stream.locator(".avatar-generated").first().waitFor();
+    await patient.getByLabel("Escriu una publicació", { exact: true }).fill("Hola des de General (fictici)");
+    await patient.getByRole("button", { name: "Publica", exact: true }).click();
+    await stream.getByRole("article").filter({ hasText: "Hola des de General (fictici)" }).waitFor();
+    await patient.getByRole("button", { name: "Torna als canals", exact: true }).click();
+    await patient.locator(`button[aria-labelledby="forum-channel-${foreign.id}"]`).click();
     await patient.getByText("Pots llegir aquest canal, però no publicar-hi ni respondre.").waitFor();
     assert.equal(await patient.getByLabel("Escriu una publicació", { exact: true }).count(), 0);
-    const denied = await patient.request.post(apiUrl("/forum/channels/general/posts"), { data: { body: "No permès (fictici)", reply_to: null } });
+    const denied = await patient.request.post(apiUrl(`/forum/channels/${foreign.id}/posts`), { data: { body: "No permès (fictici)", reply_to: null } });
     assert.equal(denied.status(), 403);
+    const promote = await patient.request.post(apiUrl("/community/professional-request"));
+    assert.equal(promote.status(), 403, "Un pacient no es pot declarar professional");
     await patient.getByRole("button", { name: "Torna als canals", exact: true }).click();
     await patient.locator(`button[aria-labelledby="forum-channel-${own.id}"]`).click();
     await patient.getByLabel("Escriu una publicació", { exact: true }).fill("Hola a tothom! (missatge fictici)");
@@ -285,18 +302,50 @@ async function run(browser, origin) {
     await p("care-chat").getByText("Recordatori fictici.", { exact: true }).waitFor();
   });
 
-  await step("Revocar amb confirmació tanca el xat per a les dues parts", async () => {
+  await step("Revocar amb confirmació fa desaparèixer la relació per a les dues parts", async () => {
     await p("care-revoke").click();
     await p("care-revoke-confirm").click();
-    await p("care-closed").waitFor();
-    assert.equal(await p("care-chat").count(), 0);
+    await sheet.waitFor({ state: "detached" });
+    await p(`care-relation-${proName}`).waitFor({ state: "detached" });
     const blocked = await proContext.request.post(apiUrl(`/care/relations/${relationId}/messages`), { data: { body: "No hauria d’arribar." } });
-    assert.equal(blocked.status(), 409);
+    assert.equal(blocked.status(), 404);
+    assert.equal((await proContext.request.get(apiUrl(`/pro/patients/${relationId}`))).status(), 404);
+    const list = await (await proContext.request.get(apiUrl("/pro/patients"))).json();
+    assert(!list.some((item) => item.id === relationId), "La relació revocada no surt a la llista professional");
+    // També després de refrescar, a l'app i a la web.
+    await patient.reload();
+    await openRelationsPage();
+    assert.equal(await p(`care-relation-${proName}`).count(), 0);
+    await pro.goto(`${origin}/pro/`);
+    await d("pro-overview").waitFor();
+    assert.equal(await d(`pro-patient-${patientName}`).count(), 0);
+  });
+
+  await step("Tornar a vincular no recupera permisos, contacte ni xat anteriors", async () => {
+    await pro.reload();
+    await d("pro-invite").getByRole("textbox").fill(patientName);
+    const [created] = await Promise.all([
+      pro.waitForResponse((response) => response.url() === apiUrl("/pro/patients") && response.request().method() === "POST"),
+      d("pro-invite").getByRole("button").click(),
+    ]);
+    assert.equal(created.status(), 201);
+    const item = await openRelation();
+    await item.getByTestId("care-accept").click();
+    await item.getByText("Activa", { exact: true }).waitFor();
     const detail = await (await proContext.request.get(apiUrl(`/pro/patients/${relationId}`))).json();
-    assert.equal(detail.status, "revoked");
-    assert.equal(detail.patient_contact, null, "Sense relació activa no es veu el contacte");
-    await sheet.getByRole("button", { name: "Torna", exact: true }).first().click();
-    await p(`care-relation-${proName}`).getByText("Revocada", { exact: true }).waitFor();
+    assert.equal(detail.patient_contact, null);
+    assert(!Object.values(detail.permissions).some(Boolean), "Els permisos comencen tancats");
+    assert.deepEqual(await (await proContext.request.get(apiUrl(`/care/relations/${relationId}/messages`))).json(), []);
+    await openProPatient();
+    assert.equal(await d("pro-chat").getByText("aquesta setmana he dormit malament", { exact: false }).count(), 0);
+    // El professional la finalitza des de la web: desapareix de la fitxa i de la llista del pacient.
+    await pro.getByRole("button", { name: "Finalitza la relació", exact: true }).click();
+    await d("pro-revoke-confirm").click();
+    await d("pro-overview").waitFor();
+    assert.equal(await d(`pro-patient-${patientName}`).count(), 0);
+    await patient.reload();
+    await openRelationsPage();
+    assert.equal(await p(`care-relation-${proName}`).count(), 0);
   });
 
   await patientContext.close();

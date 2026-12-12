@@ -12,6 +12,8 @@ from backend.community import admin, store
 from backend.community.usernames import contains_name, problem
 from backend.core.catalog import DISEASES
 
+OPEN_CHANNELS = {"general", "consells", "experiencies", "fora-de-context"}
+
 
 class UsernameRules(unittest.TestCase):
     def test_format_reserved_and_identifiers(self):
@@ -65,10 +67,16 @@ class Base(unittest.TestCase):
         admin.main(["verify", alias, "--db", str(self.path)])
 
     def professional(self, alias="DEMO-PROF01", username="lluna_neuro"):
+        """El rol professional només el dona l'eina administrativa, mai l'app."""
         client = self.open_client()
         self.register(alias, username, client=client)
-        self.call("POST", "/community/professional-request", client=client)
         self.verify(alias)
+        return client
+
+    def pending_professional(self, alias="DEMO-PROF02", username="pendent_x"):
+        client = self.open_client()
+        self.register(alias, username, client=client)
+        admin.main(["pending", alias, "--db", str(self.path)])
         return client
 
 
@@ -113,20 +121,35 @@ class CommunityTests(Base):
         self.assertEqual(self.call("PUT", "/community/me", 422, json={"username": "admin"}).json()["code"], "reserved")
         self.call("PUT", "/community/me", 422, json={"username": "lluna", "role": "professional"})
 
-    def test_no_self_promotion_to_verified_professional(self):
+    def test_patient_cannot_change_role_from_the_app(self):
         self.register("DEMO-USER01", "lluna")
-        me = self.call("POST", "/community/professional-request").json()
-        self.assertEqual((me["role"], me["verification"], me["badge"], me["can_post_professional"]),
-                         ("professional", "pending", None, False))
+        before = self.call("GET", "/community/me").json()
+        for _ in range(2):
+            denied = self.call("POST", "/community/professional-request", 403).json()
+            self.assertEqual(denied["code"], "role_change_forbidden")
+        self.assertEqual(self.call("GET", "/community/me").json(), before)
+        self.assertEqual((before["role"], before["verification"], before["badge"]), ("patient", None, None))
+        # Cap camp de rol s'accepta en cap formulari del perfil.
+        for body in ({"username": "lluna", "role": "professional"}, {"username": "lluna", "verification": "verified"}):
+            self.call("PUT", "/community/me", 422, json=body)
         self.call("POST", "/forum/channels/professionals/posts", 403, json={"body": "Hola"})
-        # Repetir la petición no la canvia ni la "aprova".
-        self.assertEqual(self.call("POST", "/community/professional-request").json()["verification"], "pending")
+        self.call("GET", "/pro/me", 403)
+        self.call("GET", "/pro/patients", 403)
+        with self.db() as conn:
+            self.assertIsNone(conn.execute("""
+                SELECT r.role FROM account_roles r JOIN users u ON u.id = r.user_id
+                WHERE u.alias = 'DEMO-USER01' AND r.role = 'professional'
+            """).fetchone())
+        # Un professional rebutjat tampoc es pot tornar a promocionar des de l'app.
         admin.main(["reject", "DEMO-USER01", "--db", str(self.path)])
-        self.assertEqual(self.call("POST", "/community/professional-request").json()["verification"], "rejected")
+        self.call("POST", "/community/professional-request", 403)
+        self.assertEqual(self.call("GET", "/community/me").json()["verification"], "rejected")
         self.call("POST", "/forum/channels/professionals/posts", 403, json={"body": "Hola"})
+        # Només l'eina administrativa verifica; la web professional es conserva.
         self.verify("DEMO-USER01")
         me = self.call("GET", "/community/me").json()
         self.assertEqual((me["badge"], me["can_post_professional"]), ("verified_professional", True))
+        self.assertEqual(self.call("GET", "/pro/me").json()["badge"], "verified_professional")
 
     # --- Foro --------------------------------------------------------------------------------
 
@@ -144,12 +167,16 @@ class CommunityTests(Base):
         self.assertEqual(denied["code"], "disease_channel_only")
         self.complete_patient_profile()
         channels = {c["id"]: c for c in self.call("GET", "/forum/channels").json()}
-        self.assertEqual({key for key, channel in channels.items() if channel["can_post"]}, {"ms"})
-        self.call("GET", "/forum/channels/general/posts")
-        self.assertEqual(self.call("POST", "/forum/channels/general/posts", 403,
-                                   json={"body": "Hola"}).json()["code"], "read_only")
+        self.assertEqual({key for key, channel in channels.items() if channel["can_post"]}, OPEN_CHANNELS | {"ms"})
+        for key in sorted(OPEN_CHANNELS):
+            post = self.call("POST", f"/forum/channels/{key}/posts", 201, json={"body": "Hola"}).json()
+            self.call("POST", f"/forum/channels/{key}/posts", 201, json={"body": "Resposta", "reply_to": post["id"]})
+        self.assertEqual(self.call("POST", "/forum/channels/als/posts", 403,
+                                   json={"body": "Hola"}).json()["code"], "disease_channel_only")
+        self.call("GET", "/forum/channels/als/posts")
         self.assertEqual(self.call("POST", "/forum/channels/professionals/posts", 403,
                                    json={"body": "Hola"}).json()["code"], "professional_only")
+        self.call("GET", "/forum/channels/professionals/posts")
         self.call("POST", "/forum/channels/ms/posts", 422, json={"body": "   "})
         self.call("POST", "/forum/channels/ms/posts", 422, json={"body": "x" * 2001})
         self.call("POST", "/forum/channels/inexistent/posts", 404, json={"body": "Hola"})
@@ -224,10 +251,10 @@ class CommunityTests(Base):
         prof = self.professional()
         self.register("DEMO-PAT01", "pacient_a")
         self.call("POST", "/care/relations", 404, json={"professional_username": "no_existeix"})
-        unverified = self.open_client()
-        self.register("DEMO-PROF02", "pendent_x", client=unverified)
-        self.call("POST", "/community/professional-request", client=unverified)
+        unverified = self.pending_professional()
         self.call("POST", "/care/relations", 404, json={"professional_username": "pendent_x"})
+        # Un professional (encara que pendent) no pot fer de pacient.
+        self.call("POST", "/care/relations", 403, client=unverified, json={"professional_username": "lluna_neuro"})
 
         relation = self.call("POST", "/care/relations", 201, json={"professional_username": "LLUNA_NEURO"}).json()
         self.assertEqual(relation["status"], "pending")
@@ -256,11 +283,23 @@ class CommunityTests(Base):
         revoked = self.call("PUT", f"/care/relations/{relation['id']}", json={"action": "revoke"}).json()
         self.assertEqual(revoked["status"], "revoked")
         self.assertIsNotNone(revoked["revoked_at"])
-        self.call("PUT", f"/care/relations/{relation['id']}/permissions", 409, json={"daily": True})
+        self.assertFalse(any(revoked["permissions"].values()))
+        self.call("PUT", f"/care/relations/{relation['id']}/permissions", 404, json={"daily": True})
+        self.call("PUT", f"/care/relations/{relation['id']}", 404, json={"action": "revoke"})
         again = self.call("POST", "/care/relations", 201, json={"professional_username": "lluna_neuro"}).json()
         self.assertEqual((again["id"], again["status"], again["permissions"]["daily"]), (relation["id"], "pending", False))
         rejected = self.call("PUT", f"/care/relations/{relation['id']}", client=prof, json={"action": "reject"}).json()
         self.assertEqual(rejected["status"], "rejected")
+        for client in (self.client, prof):
+            self.assertEqual(self.call("GET", "/care/relations", client=client).json(), [])
+            self.call("GET", f"/care/relations/{relation['id']}", 404, client=client)
+        self.assertEqual(self.call("GET", "/pro/patients", client=prof).json(), [])
+        self.call("GET", f"/pro/patients/{relation['id']}", 404, client=prof)
+        self.call("PUT", f"/care/relations/{relation['id']}", 404, client=prof, json={"action": "accept"})
+        self.call("PUT", f"/care/relations/{relation['id']}/contact", 404, json={"preferred": "chat"})
+        # L'historial propi es conserva a l'exportació.
+        exported = self.call("GET", "/export").json()["community"]
+        self.assertEqual([item["status"] for item in exported["relations"]], ["rejected"])
 
     def test_many_to_many(self):
         prof_a = self.professional("DEMO-PROF01", "lluna_neuro")
@@ -333,9 +372,7 @@ class ProfessionalWebTests(Base):
         self.call("GET", "/pro/patients", 403)
 
     def test_pending_professional_cannot_see_patients(self):
-        pending = self.open_client()
-        self.register("DEMO-PROF02", "pendent_x", client=pending)
-        self.call("POST", "/community/professional-request", client=pending)
+        pending = self.pending_professional()
         self.assertEqual(self.call("GET", "/pro/me", client=pending).json()["verification"], "pending")
         self.call("GET", "/pro/patients", 403, client=pending)
         self.call("POST", "/pro/patients", 403, client=pending, json={"patient_username": "x"})
@@ -391,11 +428,72 @@ class ProfessionalWebTests(Base):
         patient_view = self.call("GET", f"/care/relations/{invited['id']}").json()
         self.assertEqual(patient_view["professional_contact"]["center"], "Centre fictici")
 
-        # Revocar tanca el xat i amaga el contacte.
+        # Revocar tanca el xat, amaga el contacte i fa desaparèixer la relació per a totes dues parts.
         revoked = self.call("PUT", f"/care/relations/{invited['id']}", json={"action": "revoke"}).json()
-        self.assertEqual((revoked["status"], revoked["professional_contact"]), ("revoked", None))
-        self.call("GET", f"/care/relations/{invited['id']}/messages", 409, client=pro)
-        self.assertIsNone(self.call("GET", f"/pro/patients/{invited['id']}", client=pro).json()["patient_contact"])
+        self.assertEqual((revoked["status"], revoked["professional_contact"], revoked["my_contact"]), ("revoked", None, None))
+        self.call("GET", f"/care/relations/{invited['id']}/messages", 404, client=pro)
+        self.call("POST", f"/care/relations/{invited['id']}/messages", 404, client=pro, json={"body": "No"})
+        self.call("GET", f"/pro/patients/{invited['id']}", 404, client=pro)
+        self.assertEqual(self.call("GET", "/pro/patients", client=pro).json(), [])
+        self.assertEqual(self.call("GET", "/care/relations").json(), [])
+
+    def test_closed_relations_vanish_and_relinking_leaks_nothing(self):
+        pro = self.professional()
+        self.register("DEMO-PAT01", "pacient_a")
+        self.complete_patient_profile()
+        key = self.call("POST", "/pro/patients", 201, client=pro, json={"patient_username": "pacient_a"}).json()["id"]
+        care, detail = f"/care/relations/{key}", f"/pro/patients/{key}"
+        self.call("PUT", care, json={"action": "accept"})
+        self.call("PUT", care + "/permissions", json={"daily": True, "reports": True})
+        self.call("PUT", care + "/contact", json={"phone": "+34 600 000 001", "preferred": "phone"})
+        self.call("POST", care + "/messages", 201, json={"body": "Missatge del primer vincle"})
+        self.call("POST", care + "/medication-requests", 201, json={"kind": "renewal", "medication": "Antic"})
+        self.assertEqual(self.call("GET", detail, client=pro).json()["disease"], "ms")
+
+        # El professional finalitza des de la web: desapareix a totes dues bandes, també en refrescar.
+        self.call("PUT", care, client=pro, json={"action": "revoke"})
+        for _ in range(2):
+            self.assertEqual(self.call("GET", "/pro/patients", client=pro).json(), [])
+            self.assertEqual(self.call("GET", "/care/relations").json(), [])
+            for client in (pro, self.client):
+                for path in (care, care + "/messages", care + "/medication-requests"):
+                    self.call("GET", path, 404, client=client)
+            self.call("GET", detail, 404, client=pro)
+        self.call("PUT", care + "/permissions", 404, json={"daily": True})
+        self.call("PUT", care + "/contact", 404, json={"preferred": "chat"})
+        self.call("POST", care + "/medication-requests", 404, json={"kind": "renewal", "medication": "X"})
+        with self.db() as conn:
+            row = conn.execute("SELECT permissions, patient_contact FROM care_relations WHERE id = ?", (key,)).fetchone()
+            self.assertEqual((row["permissions"], row["patient_contact"]),
+                             ('{"daily": false, "episodes": false, "predictions": false, "costs": false, "reports": false}',
+                              None))
+
+        # Es torna a vincular: res del vincle anterior arriba al professional.
+        self.call("POST", "/care/relations", 201, json={"professional_username": "lluna_neuro"})
+        pending = self.call("GET", detail, client=pro).json()
+        self.assertEqual((pending["status"], pending["patient_contact"], pending["disease"]), ("pending", None, None))
+        self.assertFalse(any(pending["permissions"].values()))
+        self.call("PUT", care, client=pro, json={"action": "accept"})
+        fresh = self.call("GET", detail, client=pro).json()
+        self.assertEqual((fresh["unread"], fresh["open_medication_requests"], fresh["patient_contact"], fresh["disease"]),
+                         (0, 0, None, None))
+        self.assertFalse(any(fresh["permissions"].values()))
+        self.assertFalse(fresh["reports"]["shared"])
+        self.assertEqual(self.call("GET", care + "/messages", client=pro).json(), [])
+        self.assertEqual(self.call("GET", care + "/medication-requests", client=pro).json(), [])
+        self.assertEqual(self.call("GET", care + "/messages").json(), [])
+        self.assertNotIn("Missatge del primer vincle", str(self.call("GET", "/export", client=pro).json()))
+        # El pacient conserva el seu historial privat.
+        history = self.call("GET", "/export").json()["community"]
+        self.assertEqual([m["body"] for m in history["care_messages"]], ["Missatge del primer vincle"])
+
+        # Rebutjar una sol·licitud nova també la fa desaparèixer per a totes dues parts.
+        self.call("PUT", care, json={"action": "revoke"})
+        self.call("POST", "/pro/patients", 201, client=pro, json={"patient_username": "pacient_a"})
+        self.call("PUT", care, json={"action": "reject"})
+        self.assertEqual(self.call("GET", "/pro/patients", client=pro).json(), [])
+        self.assertEqual(self.call("GET", "/care/relations").json(), [])
+        self.call("GET", detail, 404, client=pro)
 
     def test_other_professional_cannot_read_relation(self):
         pro = self.professional()

@@ -19,6 +19,8 @@ const generalPosts = "/forum/channels/general/posts";
 // General és de lectura: els pacients publiquen i responen al canal de la seva malaltia (EM).
 const ownChannel = "Esclerosi múltiple";
 const ownPosts = "/forum/channels/ms/posts";
+const foreignChannel = "Esclerosi lateral amiotròfica (ELA)";
+const foreignPosts = "/forum/channels/als/posts";
 
 async function step(name, perform) {
   try {
@@ -75,7 +77,7 @@ async function run(browser, origin) {
   let published;
   const body = "Una publicació fictícia <img src=x alt=HTML-de-prova>";
   const forum = page.getByRole("region", { name: "Fòrum de la comunitat" });
-  await step("Crear un compte amb nom públic i veure General de lectura a 390 × 844", async () => {
+  await step("Crear un compte amb nom públic i publicar a General a 390 × 844", async () => {
     await beginRegistration(privateAlias, privateName);
     await typeUsername(username, null);
     await page.getByRole("status").filter({ hasText: "Nom d’usuari disponible." }).waitFor();
@@ -89,20 +91,28 @@ async function run(browser, origin) {
     await page.getByTestId("nav-comunitat").click();
     await forum.getByRole("heading", { name: "Canals", exact: true }).waitFor();
     await noOverflow("Canals");
+    // General admet pacients: hi publiquen i hi responen.
     const posts = await request("GET", generalPosts, () => forum.getByRole("button", { name: "General", exact: true }).click());
     assert.equal(posts.status(), 200);
+    await forum.getByLabel("Escriu una publicació", { exact: true }).fill("Hola a General (fictici)");
+    const opened = await request("POST", generalPosts, () => button("Publica").click());
+    assert.equal(opened.status(), 201);
+    const general = await opened.json();
+    const answer = await context.request.post(apiUrl(generalPosts), { data: { body: "Resposta a General (fictici)", reply_to: general.id } });
+    assert.equal(answer.status(), 201);
+    await button("Torna als canals").click();
+    // El canal d'una altra malaltia és de lectura.
+    const foreign = await request("GET", foreignPosts, () => forum.getByRole("button", { name: foreignChannel, exact: true }).click());
+    assert.equal(foreign.status(), 200);
     await forum.getByText("Pots llegir aquest canal, però no publicar-hi ni respondre.").waitFor();
     assert.equal(await forum.getByRole("textbox").count(), 0);
     assert.equal(await button("Publica").count(), 0);
     assert.equal(await button("Respon").count(), 0);
-    const denied = await context.request.post(apiUrl(generalPosts), { data: { body: "No permès a General", reply_to: null } });
+    const denied = await context.request.post(apiUrl(foreignPosts), { data: { body: "No permès (fictici)", reply_to: null } });
     assert.equal(denied.status(), 403);
-    assert.equal((await denied.json()).code, "read_only");
-    const [first] = (await posts.json()).posts;
-    if (first) {
-      const reply = await context.request.post(apiUrl(generalPosts), { data: { body: "Resposta no permesa", reply_to: first.id } });
-      assert.equal(reply.status(), 403);
-    }
+    assert.equal((await denied.json()).code, "disease_channel_only");
+    const professionals = await context.request.post(apiUrl("/forum/channels/professionals/posts"), { data: { body: "No permès (fictici)", reply_to: null } });
+    assert.equal((await professionals.json()).code, "professional_only");
     await button("Torna als canals").click();
     const own = await request("GET", ownPosts, () => forum.getByRole("button", { name: ownChannel, exact: true }).click());
     assert.equal(own.status(), 200);

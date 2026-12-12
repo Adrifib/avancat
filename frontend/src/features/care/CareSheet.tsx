@@ -29,9 +29,10 @@ export default function CareSheet({ id, onClose, onChange }: { id: string; onClo
   async function revoke() {
     try {
       await write(`/care/relations/${encodeURIComponent(id)}`, { action: "revoke" });
+      // La relació revocada desapareix: es tanca la fitxa i es refresquen les llistes.
       setConfirm(false);
-      await reload();
       onChange();
+      onClose();
     } catch (problem) {
       setFailure(errorMessage(problem));
     }
@@ -47,8 +48,8 @@ export default function CareSheet({ id, onClose, onChange }: { id: string; onClo
         {loading && !relation && <Loading />}
         {error && <ErrorState message={error} onRetry={reload} />}
         {failure && <ErrorState message={failure} />}
-        {relation && relation.status !== "active" && (
-          <p className="note" data-testid="care-closed">La relació no està activa: el xat, les peticions i el contacte estan tancats.</p>
+        {relation && relation.status === "pending" && (
+          <p className="note" data-testid="care-closed">La relació encara no està activa: el xat, les peticions i el contacte s’obriran quan s’accepti.</p>
         )}
         {relation && relation.status === "active" && (
           <>

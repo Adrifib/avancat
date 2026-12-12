@@ -116,10 +116,11 @@ def put_pro_contact(body: ProContact, user: Professional, conn: Db):
 
 @router.get("/pro/patients")
 def list_patients(user: Verified, conn: Db):
-    rows = conn.execute(
-        "SELECT * FROM care_relations WHERE professional_id = ? ORDER BY status = 'active' DESC, requested_at DESC",
-        (user["id"],),
-    ).fetchall()
+    # Les relacions rebutjades o revocades desapareixen: ni llista, ni fitxa, ni dades.
+    rows = conn.execute("""
+        SELECT * FROM care_relations WHERE professional_id = ? AND status IN ('pending', 'active')
+        ORDER BY status = 'active' DESC, requested_at DESC
+    """, (user["id"],)).fetchall()
     return [store.relation_detail(conn, row, user["id"]) for row in rows]
 
 
@@ -139,7 +140,7 @@ def invite_patient(body: PatientInvite, user: Verified, conn: Db):
 @router.get("/pro/patients/{relation_id}")
 def get_patient(relation_id: str, user: Verified, conn: Db):
     row = store.relation(conn, relation_id)
-    if row is None or row["professional_id"] != user["id"]:
+    if not store.is_open(row) or row["professional_id"] != user["id"]:
         raise HTTPException(404, "No s’ha trobat el pacient.")
     return store.relation_detail(conn, row, user["id"])
 
