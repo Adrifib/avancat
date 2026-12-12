@@ -241,7 +241,8 @@ class CostCalculationTests(unittest.TestCase):
         self.assertEqual(len(exported["expenses"]), 4)
         self.assertEqual(len(exported["aids"]), 3)
         self.assertEqual(len(exported["payments"]), 1)
-        self.assertEqual(set(exported), {"expenses", "aids", "payments", "care_logs", "income_losses", "receipts"})
+        self.assertEqual(set(exported), {"expenses", "aids", "payments", "care_logs", "income_losses", "receipts",
+                                         "income_documents"})
         target = next(e for e in exported["expenses"] if e["amount_cents"] == 30_000)
         model.create_payment(self.conn, self.user, {
             "date": days(0), "amount_cents": 10_000, "expense_id": target["id"], "aid_id": None},
@@ -249,7 +250,7 @@ class CostCalculationTests(unittest.TestCase):
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM cost_payment_keys").fetchone()[0], 1)
         self.conn.execute("DELETE FROM users WHERE id = ?", (self.user,))
         for table in ("cost_expenses", "cost_aids", "cost_payments", "cost_expense_aids", "cost_payment_keys",
-                      "cost_care_logs", "cost_income_losses", "cost_receipts"):
+                      "cost_care_logs", "cost_income_losses", "cost_receipts", "cost_income_docs"):
             self.assertEqual(self.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
 
 
@@ -511,12 +512,17 @@ class CostHttpTests(unittest.TestCase):
         self.assertEqual(response.headers["content-type"], "image/png")
         self.assertIn("no-store", response.headers["cache-control"])
         self.assertEqual(response.headers["x-content-type-options"], "nosniff")
+        self.assertEqual(response.headers["content-security-policy"], "sandbox")
         self.request("PUT", f"/expenses/{expense['id']}/receipt", 422, json={"data": "aGVsbG8="})
         self.request("DELETE", f"/expenses/{expense['id']}/receipt", 204)
         log = self.request("POST", "/care-logs", json={"date": today.isoformat(), "minutes": 45, "task": "accompany"})
         self.assertEqual(self.request("GET", "/care-logs")[0]["id"], log["id"])
         loss = self.request("POST", "/income-losses", json={
             "date": today.isoformat(), "amount_cents": 9_000, "reason": "reduced_hours", "person": "carer"})
+        self.assertFalse(loss["has_document"])
+        self.assertTrue(self.request("PUT", f"/income-losses/{loss['id']}/document", json={"data": PNG_1PX})["has_document"])
+        self.assertEqual(self.client.get(f"/api/v1/income-losses/{loss['id']}/document").headers["content-type"], "image/png")
+        self.request("DELETE", f"/income-losses/{loss['id']}/document", 204)
         summary = self.request("GET", "/costs/summary")
         self.assertEqual(summary["care"]["total_minutes"], 45)
         self.assertEqual(summary["income_loss"]["total_cents"], 9_000)
@@ -533,7 +539,7 @@ class CostHttpTests(unittest.TestCase):
             "description": "Taxi", "status": "paid", "aid_ids": [aid["id"]]})
         self.assertEqual(expense["aid_ids"], [aid["id"]])
         self.assertEqual(set(expense), {"id", "date", "category", "amount_cents", "title", "description", "status",
-                                        "aid_ids", "has_receipt"})
+                                        "aid_ids", "has_receipt", "receipt_kind"})
         updated = self.request("PUT", "/expenses/" + expense["id"], json={**{
             k: v for k, v in expense.items() if k != "id"}, "amount_cents": 5_000})
         self.assertEqual(updated["amount_cents"], 5_000)
@@ -659,7 +665,7 @@ class CostBurdenTests(unittest.TestCase):
         self.assertEqual(caught.exception.status_code, 404)
         # Només imatges reals (els bytes manen, no el que diu el client).
         import base64
-        for bad in ("no-base64!!", base64.b64encode(b"<svg></svg>").decode()):
+        for bad in ("no-base64!!", base64.b64encode(b"<svg></svg>").decode(), base64.b64encode(b"<html>").decode()):
             with self.assertRaises(HTTPException):
                 self.burden.put_receipt(self.conn, self.USER, expense["id"], {"data": bad})
         self.assertEqual(len(model.export_data(self.conn, self.USER)["receipts"]), 1)
@@ -669,6 +675,46 @@ class CostBurdenTests(unittest.TestCase):
         self.burden.put_receipt(self.conn, self.USER, expense["id"], {"data": PNG_1PX})
         model.delete_expense(self.conn, self.USER, expense["id"])
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM cost_receipts").fetchone()[0], 0)
+
+    def test_income_loss_proof_document(self):
+        import base64
+        loss = self.burden.create_income_loss(self.conn, self.USER, {
+            "date": days(-3), "amount_cents": 25_000, "reason": "sick_leave"}, TODAY)
+        self.assertFalse(loss["has_document"])
+        pdf = base64.b64encode(b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF").decode()
+        stored = self.burden.put_income_doc(self.conn, self.USER, loss["id"], {"data": pdf})
+        self.assertTrue(stored["has_document"])
+        self.assertTrue(self.burden.list_income_losses(self.conn, self.USER)[0]["has_document"])
+        self.assertEqual(self.burden.get_income_doc(self.conn, self.USER, loss["id"])[0], "application/pdf")
+        with self.assertRaises(HTTPException):
+            self.burden.get_income_doc(self.conn, self.OTHER, loss["id"])
+        with self.assertRaises(HTTPException):
+            self.burden.put_income_doc(self.conn, self.USER, loss["id"], {"data": base64.b64encode(b"MZ binari").decode()})
+        # Substituir per una foto i després esborrar l'ingrés: el justificant marxa en cascada.
+        self.burden.put_income_doc(self.conn, self.USER, loss["id"], {"data": PNG_1PX})
+        self.assertEqual(self.burden.get_income_doc(self.conn, self.USER, loss["id"])[0], "image/png")
+        self.assertEqual(len(model.export_data(self.conn, self.USER)["income_documents"]), 1)
+        self.burden.delete_income_loss(self.conn, self.USER, loss["id"])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM cost_income_docs").fetchone()[0], 0)
+
+    def test_old_receipts_table_accepts_pdf_after_upgrade(self):
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("CREATE TABLE users (id TEXT PRIMARY KEY)")
+        costs.schema(conn)
+        conn.execute("DROP TABLE cost_receipts")
+        conn.execute(model.SCHEMA[[i for i, sql in enumerate(model.SCHEMA) if "cost_receipts (" in sql][0]]
+                     .replace(",'application/pdf'", ""))
+        conn.execute("INSERT INTO users (id) VALUES (?)", (self.USER,))
+        expense = model.create_expense(conn, self.USER, {
+            "date": days(-1), "category": "other", "amount_cents": 100}, TODAY)
+        self.burden.put_receipt(conn, self.USER, expense["id"], {"data": PNG_1PX})
+        costs.schema(conn)
+        import base64
+        self.burden.put_receipt(conn, self.USER, expense["id"], {"data": base64.b64encode(b"%PDF-1.7 x").decode()})
+        self.assertEqual(self.burden.get_receipt(conn, self.USER, expense["id"])[0], "application/pdf")
+        conn.close()
 
     def test_aid_milestones(self):
         aid = self.aid(assessed_on=days(-100))

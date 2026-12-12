@@ -15,8 +15,10 @@ export type Expense = {
   status: ExpenseStatus;
   aid_ids: string[];
   has_receipt: boolean;
+  receipt_kind: FileKind | null;
 };
-export type ExpenseInput = Omit<Expense, "id" | "has_receipt">;
+export type FileKind = "image" | "pdf";
+export type ExpenseInput = Omit<Expense, "id" | "has_receipt" | "receipt_kind">;
 
 export type Aid = {
   id: string;
@@ -52,8 +54,9 @@ export type IncomeReason = "sick_leave" | "reduced_hours" | "unpaid_leave" | "jo
 export type IncomePerson = "patient" | "carer";
 export type IncomeLoss = {
   id: string; date: string; amount_cents: number; reason: IncomeReason; person: IncomePerson; description: string;
+  has_document: boolean; document_kind: FileKind | null;
 };
-export type IncomeLossInput = Omit<IncomeLoss, "id">;
+export type IncomeLossInput = Omit<IncomeLoss, "id" | "has_document" | "document_kind">;
 
 export type AidSummary = {
   aid_id: string;

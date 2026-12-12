@@ -8,10 +8,10 @@ import {
 } from "./types";
 import type {
   Aid, AidInput, AidStatus, AidType, CareLog, CareLogInput, CareTask, Category, CostSummary, Expense, ExpenseInput,
-  ExpenseStatus, IncomeLoss, IncomeLossInput, IncomePerson, IncomeReason, Payment, PaymentInput,
+  ExpenseStatus, FileKind, IncomeLoss, IncomeLossInput, IncomePerson, IncomeReason, Payment, PaymentInput,
 } from "./types";
 import { AidTimeline, ProcedureGuide, WaitStatus, nextAction } from "./Procedures";
-import { receiptToBase64, receiptUrl } from "./receipt";
+import { fileToBase64, fileUrl, isPdf } from "./receipt";
 import "./Costs.css";
 
 type Tab = "expenses" | "aids" | "care" | "income" | "payments";
@@ -113,9 +113,9 @@ function downloadCsv(data: Data) {
     ["Cura", "Data", "Minuts", "Qui cuida", "Descripció"],
     ...data.careLogs.map((row) => [CARE_TASK_LABELS[row.task], row.date, row.minutes, row.carer, row.description]),
     [],
-    ["Ingrés perdut", "Data", "Euros", "Persona", "Descripció"],
+    ["Ingrés perdut", "Data", "Euros", "Persona", "Justificant", "Descripció"],
     ...data.incomeLosses.map((row) => [INCOME_REASON_LABELS[row.reason], row.date, euros(row.amount_cents),
-      INCOME_PERSON_LABELS[row.person], row.description]),
+      INCOME_PERSON_LABELS[row.person], row.has_document ? "Sí" : "No", row.description]),
   ];
   const text = "\ufeff" + lines.map((line) => line.map(csvCell).join(";")).join("\r\n");
   const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
@@ -188,17 +188,20 @@ export default function Costs() {
     await load(asOfRef.current);
   }, [load]);
 
-  const saveExpense = useCallback(async (id: string | null, body: ExpenseInput, receipt: ReceiptChange) => {
-    // El tiquet es prepara abans de desar: si la foto no es pot llegir, no es crea res.
-    const encoded = receipt.kind === "set" ? await receiptToBase64(receipt.file) : null;
-    const saved = await send<Expense>(id ? `/expenses/${id}` : "/expenses", id ? "PUT" : "POST", body);
+  const saveWithFile = useCallback(async (kind: "expenses" | "income", id: string | null, body: unknown,
+    file: ReceiptChange) => {
+    // El fitxer es prepara abans de desar: si no es pot llegir, no es crea res.
+    const encoded = file.kind === "set" ? await fileToBase64(file.file) : null;
+    const saved = await send<{ id: string }>(id ? `${PATHS[kind]}/${id}` : PATHS[kind], id ? "PUT" : "POST", body);
     setEditing(null);
-    let text = id ? "Canvis desats." : "Despesa afegida.";
+    const filePath = `${PATHS[kind]}/${saved.id}/${kind === "expenses" ? "receipt" : "document"}`;
+    const label = kind === "expenses" ? "el tiquet" : "el justificant";
+    let text = id ? "Canvis desats." : "Registre afegit.";
     try {
-      if (encoded) await send(`/expenses/${saved.id}/receipt`, "PUT", { data: encoded });
-      if (receipt.kind === "remove") await send(`/expenses/${saved.id}/receipt`, "DELETE");
+      if (encoded) await send(filePath, "PUT", { data: encoded });
+      if (file.kind === "remove") await send(filePath, "DELETE");
     } catch (error) {
-      text = `La despesa s’ha desat, però el tiquet no: ${message(error)}`;
+      text = `El registre s’ha desat, però ${label} no: ${message(error)}`;
     }
     setNotice(text);
     await load(asOfRef.current);
@@ -280,7 +283,7 @@ export default function Costs() {
               aids={aids}
               maxDate={maxDate}
               onCancel={() => setEditing(null)}
-              onSubmit={(body, receipt) => saveExpense(id, body, receipt)}
+              onSubmit={(body, receipt) => saveWithFile("expenses", id, body, receipt)}
             />
           )}
           items={expenses.map((row) => ({
@@ -294,7 +297,10 @@ export default function Costs() {
                 ? `Esperant: ${row.aid_ids.map((aidId) => aidName(aids.find((a) => a.id === aidId))).join(", ")}`
                 : "Sense ajuda vinculada",
             ].filter(Boolean),
-            extra: row.has_receipt ? <ReceiptThumb expense={row} version={version} /> : null,
+            extra: row.has_receipt ? (
+              <FileLink path={`/expenses/${row.id}/receipt`} kind={row.receipt_kind} version={version}
+                label="Veure el tiquet" alt={`Tiquet de ${expenseTitle(row)}`} testId="costs-receipt-link" />
+            ) : null,
             muted: row.status === "planned",
           }))}
           onEdit={(id) => setEditing({ kind: "expenses", id })}
@@ -378,14 +384,21 @@ export default function Costs() {
               initial={incomeLosses.find((row) => row.id === id)}
               maxDate={maxDate}
               onCancel={() => setEditing(null)}
-              onSubmit={(body) => save("income", id, body)}
+              onSubmit={(body, file) => saveWithFile("income", id, body, file)}
             />
           )}
           items={incomeLosses.map((row) => ({
             id: row.id,
             title: INCOME_REASON_LABELS[row.reason],
             amount: formatCents(row.amount_cents),
-            lines: [`${INCOME_PERSON_LABELS[row.person]} · ${formatDate(row.date)}`, row.description].filter(Boolean),
+            lines: [
+              `${INCOME_PERSON_LABELS[row.person]} · ${formatDate(row.date)}`, row.description,
+              row.has_document ? "" : "Sense justificant",
+            ].filter(Boolean),
+            extra: row.has_document ? (
+              <FileLink path={`/income-losses/${row.id}/document`} kind={row.document_kind} version={version}
+                label="Veure el justificant" alt={`Justificant: ${INCOME_REASON_LABELS[row.reason]}`} testId="costs-income-doc-link" />
+            ) : null,
             muted: false,
           }))}
           onEdit={(id) => setEditing({ kind: "income", id })}
@@ -733,13 +746,55 @@ function FormShell({ title, busy, error, onCancel, onSubmit, children }: {
   );
 }
 
-function ReceiptThumb({ expense, version }: { expense: Expense; version: number }) {
-  const src = receiptUrl(expense.id, String(version));
+function FileLink({ path, kind, version, label, alt, testId }: {
+  path: string; kind: FileKind | null; version: number; label: string; alt: string; testId?: string;
+}) {
+  const src = fileUrl(path, String(version));
   return (
-    <a className="costs-receipt" href={src} target="_blank" rel="noopener" data-testid="costs-receipt-link">
-      <img src={src} alt={`Tiquet de ${expenseTitle(expense)}`} loading="lazy" />
-      <span>Veure el tiquet</span>
+    <a className="costs-receipt" href={src} target="_blank" rel="noopener" data-testid={testId}>
+      {kind === "pdf"
+        ? <span className="costs-receipt-pdf" aria-hidden="true">PDF</span>
+        : <img src={src} alt={alt} loading="lazy" />}
+      <span>{label}</span>
     </a>
+  );
+}
+
+/** Camp per adjuntar una foto (càmera o galeria) o un PDF. */
+function AttachmentField({ label, stored, change, onChange }: {
+  label: string; stored: ReactNode | null; change: ReceiptChange; onChange: (change: ReceiptChange) => void;
+}) {
+  const [preview, setPreview] = useState<{ url: string; pdf: boolean; name: string } | null>(null);
+  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url); }, [preview]);
+  const showStored = stored && change.kind === "keep";
+  const has = Boolean(showStored || preview);
+  return (
+    <div className="costs-field costs-receipt-field">
+      <span>{label}</span>
+      {preview && (preview.pdf
+        ? <p className="costs-receipt"><span className="costs-receipt-pdf" aria-hidden="true">PDF</span><span>{preview.name}</span></p>
+        : <img className="costs-receipt-preview" src={preview.url} alt="Fitxer seleccionat" />)}
+      {showStored}
+      <div className="costs-actions">
+        <label className="costs-button costs-button-secondary costs-file">
+          {has ? "Canvia el fitxer" : "Fes una foto o tria un fitxer"}
+          <input type="file" accept="image/*,application/pdf" aria-label={label} data-testid="costs-file-input"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (!file) return;
+              onChange({ kind: "set", file });
+              setPreview({ url: URL.createObjectURL(file), pdf: isPdf(file), name: file.name });
+            }} />
+        </label>
+        {has && (
+          <button type="button" className="costs-button costs-button-secondary"
+            onClick={() => { setPreview(null); onChange(stored ? { kind: "remove" } : { kind: "keep" }); }}>
+            Treu el fitxer
+          </button>
+        )}
+      </div>
+      <p className="costs-note">Foto (es fa més petita abans d’enviar-la) o PDF de fins a 5 MB. Només el veus tu.</p>
+    </div>
   );
 }
 
@@ -749,8 +804,6 @@ function ExpenseForm({ initial, aids, maxDate, onCancel, onSubmit }: {
 }) {
   const [title, setTitle] = useState(initial?.title ?? "");
   const [receipt, setReceipt] = useState<ReceiptChange>({ kind: "keep" });
-  const [preview, setPreview] = useState("");
-  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
   const [date, setDate] = useState(initial?.date ?? maxDate ?? "");
   const [category, setCategory] = useState<Category>(initial?.category ?? "therapy");
   const [amount, setAmount] = useState(centsToInput(initial?.amount_cents));
@@ -772,13 +825,6 @@ function ExpenseForm({ initial, aids, maxDate, onCancel, onSubmit }: {
     });
   }
 
-  function chooseReceipt(file: File | undefined) {
-    if (!file) return;
-    setReceipt({ kind: "set", file });
-    setPreview(URL.createObjectURL(file));
-  }
-
-  const hasStored = Boolean(initial?.has_receipt) && receipt.kind === "keep";
 
   return (
     <FormShell title={initial ? "Edita la despesa" : "Nova despesa"} busy={busy} error={error} onCancel={onCancel} onSubmit={submit}>
@@ -805,24 +851,15 @@ function ExpenseForm({ initial, aids, maxDate, onCancel, onSubmit }: {
       <label className="costs-field"><span>Descripció (opcional)</span>
         <textarea aria-label="Descripció (opcional)" rows={2} value={description} maxLength={500} onChange={(e) => setDescription(e.target.value)} />
       </label>
-      <div className="costs-field costs-receipt-field">
-        <span>Foto del tiquet (opcional)</span>
-        {preview && <img className="costs-receipt-preview" src={preview} alt="Tiquet seleccionat" />}
-        {hasStored && initial && <ReceiptThumb expense={initial} version={0} />}
-        <div className="costs-actions">
-          <label className="costs-button costs-button-secondary costs-file">
-            {hasStored || preview ? "Canvia la foto" : "Fes o tria una foto"}
-            <input type="file" accept="image/*" capture="environment" aria-label="Foto del tiquet"
-              data-testid="costs-receipt-input" onChange={(e) => chooseReceipt(e.target.files?.[0])} />
-          </label>
-          {(hasStored || preview) && (
-            <button type="button" className="costs-button costs-button-secondary"
-              onClick={() => { setPreview(""); setReceipt(initial?.has_receipt ? { kind: "remove" } : { kind: "keep" }); }}>
-              Treu la foto
-            </button>
-          )}
-        </div>
-      </div>
+      <AttachmentField
+        label="Tiquet o factura (opcional)"
+        stored={initial?.has_receipt ? (
+          <FileLink path={`/expenses/${initial.id}/receipt`} kind={initial.receipt_kind} version={0}
+            label="Veure el tiquet desat" alt="Tiquet desat" />
+        ) : null}
+        change={receipt}
+        onChange={setReceipt}
+      />
       <fieldset className="costs-fieldset">
         <legend>Ajudes que estàs esperant per a aquesta despesa</legend>
         {aids.length === 0 ? <p className="costs-note">Encara no has registrat cap ajuda.</p> : aids.map((aid) => (
@@ -1058,14 +1095,16 @@ function CareForm({ initial, maxDate, onCancel, onSubmit }: {
 }
 
 function IncomeForm({ initial, maxDate, onCancel, onSubmit }: {
-  initial?: IncomeLoss; maxDate?: string; onCancel: () => void; onSubmit: (body: IncomeLossInput) => Promise<void>;
+  initial?: IncomeLoss; maxDate?: string; onCancel: () => void;
+  onSubmit: (body: IncomeLossInput, file: ReceiptChange) => Promise<void>;
 }) {
+  const [proof, setProof] = useState<ReceiptChange>({ kind: "keep" });
   const [date, setDate] = useState(initial?.date ?? maxDate ?? "");
   const [amount, setAmount] = useState(centsToInput(initial?.amount_cents));
   const [reason, setReason] = useState<IncomeReason>(initial?.reason ?? "sick_leave");
   const [person, setPerson] = useState<IncomePerson>(initial?.person ?? "patient");
   const [description, setDescription] = useState(initial?.description ?? "");
-  const { busy, error, run } = useSubmit(onSubmit);
+  const { busy, error, run } = useSubmit<IncomeLossInput>((body) => onSubmit(body, proof));
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1100,6 +1139,15 @@ function IncomeForm({ initial, maxDate, onCancel, onSubmit }: {
       <label className="costs-field"><span>Descripció (opcional)</span>
         <input aria-label="Descripció (opcional)" value={description} maxLength={200} onChange={(e) => setDescription(e.target.value)} />
       </label>
+      <AttachmentField
+        label="Justificant (nòmina, comunicat de baixa, carta de l’empresa…)"
+        stored={initial?.has_document ? (
+          <FileLink path={`/income-losses/${initial.id}/document`} kind={initial.document_kind} version={0}
+            label="Veure el justificant desat" alt="Justificant desat" />
+        ) : null}
+        change={proof}
+        onChange={setProof}
+      />
     </FormShell>
   );
 }

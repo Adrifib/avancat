@@ -23,6 +23,14 @@ def _no_content() -> Response:
     return Response(status_code=204)
 
 
+def _file_response(mime: str, data: bytes) -> Response:
+    # Fitxers pujats per l'usuari: privats, sense deducció de tipus i en un context aïllat
+    # (un PDF no pot executar res amb la sessió de l'aplicació).
+    return Response(content=data, media_type=mime, headers={
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "sandbox", "Content-Disposition": "inline"})
+
+
 # --- Despeses ---------------------------------------------------------------
 
 @router.get("/expenses")
@@ -58,10 +66,7 @@ def put_receipt(item_id: str, payload: Any = Body(None), user: dict = Depends(re
 
 @router.get("/expenses/{item_id}/receipt")
 def get_receipt(item_id: str, user: dict = Depends(require_health), conn: sqlite3.Connection = Depends(db)):
-    mime, data = burden.get_receipt(conn, user["id"], item_id)
-    return Response(content=data, media_type=mime, headers={
-        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
-        "Content-Disposition": "inline"})
+    return _file_response(*burden.get_receipt(conn, user["id"], item_id))
 
 
 @router.delete("/expenses/{item_id}/receipt", status_code=204)
@@ -92,6 +97,23 @@ def update_care_log(item_id: str, payload: Any = Body(None), user: dict = Depend
 @router.delete("/care-logs/{item_id}", status_code=204)
 def delete_care_log(item_id: str, user: dict = Depends(require_health), conn: sqlite3.Connection = Depends(db)):
     burden.delete_care_log(conn, user["id"], item_id)
+    return _no_content()
+
+
+@router.put("/income-losses/{item_id}/document")
+def put_income_doc(item_id: str, payload: Any = Body(None), user: dict = Depends(require_health),
+                   conn: sqlite3.Connection = Depends(db)):
+    return burden.put_income_doc(conn, user["id"], item_id, payload)
+
+
+@router.get("/income-losses/{item_id}/document")
+def get_income_doc(item_id: str, user: dict = Depends(require_health), conn: sqlite3.Connection = Depends(db)):
+    return _file_response(*burden.get_income_doc(conn, user["id"], item_id))
+
+
+@router.delete("/income-losses/{item_id}/document", status_code=204)
+def delete_income_doc(item_id: str, user: dict = Depends(require_health), conn: sqlite3.Connection = Depends(db)):
+    burden.delete_income_doc(conn, user["id"], item_id)
     return _no_content()
 
 

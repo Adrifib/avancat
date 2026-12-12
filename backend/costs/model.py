@@ -112,7 +112,7 @@ SCHEMA = (
     CREATE TABLE IF NOT EXISTS cost_receipts (
         user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         expense_id TEXT NOT NULL,
-        mime TEXT NOT NULL CHECK (mime IN ('image/jpeg','image/png','image/webp')),
+        mime TEXT NOT NULL CHECK (mime IN ('image/jpeg','image/png','image/webp','application/pdf')),
         data BLOB NOT NULL,
         size INTEGER NOT NULL,
         created_at TEXT NOT NULL,
@@ -150,6 +150,19 @@ SCHEMA = (
         UNIQUE (user_id, id)
     )
     """,
+    # Justificant d'un ingrés perdut (nòmina, baixa, carta de l'empresa): imatge o PDF.
+    """
+    CREATE TABLE IF NOT EXISTS cost_income_docs (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        income_id TEXT NOT NULL,
+        mime TEXT NOT NULL CHECK (mime IN ('image/jpeg','image/png','image/webp','application/pdf')),
+        data BLOB NOT NULL,
+        size INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, income_id),
+        FOREIGN KEY (user_id, income_id) REFERENCES cost_income_losses(user_id, id) ON DELETE CASCADE
+    )
+    """,
     "CREATE INDEX IF NOT EXISTS cost_care_user ON cost_care_logs(user_id, date)",
     "CREATE INDEX IF NOT EXISTS cost_income_user ON cost_income_losses(user_id, date)",
     "CREATE INDEX IF NOT EXISTS cost_expenses_user ON cost_expenses(user_id, date)",
@@ -171,10 +184,22 @@ _ADDED_COLUMNS = (
 )
 
 
+def _allow_pdf_receipts(conn: sqlite3.Connection) -> None:
+    """Les primeres bases de `cost_receipts` només admetien imatges: es refà la taula amb PDF."""
+    found = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'cost_receipts'").fetchone()
+    if found is None or "application/pdf" in found[0]:
+        return
+    conn.execute("ALTER TABLE cost_receipts RENAME TO cost_receipts_old")
+    conn.execute(next(statement for statement in SCHEMA if "CREATE TABLE IF NOT EXISTS cost_receipts" in statement))
+    conn.execute("INSERT INTO cost_receipts SELECT user_id, expense_id, mime, data, size, created_at FROM cost_receipts_old")
+    conn.execute("DROP TABLE cost_receipts_old")
+
+
 def schema(conn: sqlite3.Connection) -> None:
     """Crea les taules de costos. No fa commit (ho fa qui inicialitza)."""
     for statement in SCHEMA:
         conn.execute(statement)
+    _allow_pdf_receipts(conn)
     for table, column, ddl in _ADDED_COLUMNS:
         existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
         if column not in existing:
@@ -299,18 +324,27 @@ def _links(conn: sqlite3.Connection, user_id: str) -> dict[str, list[str]]:
     return result
 
 
-def _receipts(conn: sqlite3.Connection, user_id: str) -> set[str]:
-    return {row["expense_id"] for row in rows(
-        conn, "SELECT expense_id FROM cost_receipts WHERE user_id = ?", (user_id,))}
+def _receipts(conn: sqlite3.Connection, user_id: str) -> dict[str, str]:
+    return {row["expense_id"]: row["mime"] for row in rows(
+        conn, "SELECT expense_id, mime FROM cost_receipts WHERE user_id = ?", (user_id,))}
 
 
-def _expense_out(row: dict, links: dict[str, list[str]], receipts: set[str] = frozenset()) -> dict:
+def file_kind(mime: str | None) -> str | None:
+    """`image`, `pdf` o None: el frontend tria miniatura o enllaç."""
+    if not mime:
+        return None
+    return "pdf" if mime == "application/pdf" else "image"
+
+
+def _expense_out(row: dict, links: dict[str, list[str]], receipts: dict[str, str] | None = None) -> dict:
+    receipts = receipts or {}
     return {
         "id": row["id"], "date": row["date"], "category": row["category"],
         "amount_cents": int(row["amount_cents"]), "title": row.get("title") or "",
         "description": row["description"] or "",
         "status": row["status"], "aid_ids": list(links.get(row["id"], [])),
         "has_receipt": row["id"] in receipts,
+        "receipt_kind": file_kind(receipts.get(row["id"])),
     }
 
 
@@ -360,8 +394,8 @@ def get_expense(conn: sqlite3.Connection, user_id: str, item_id: Any) -> dict:
     links = {found[0]["id"]: [r["aid_id"] for r in rows(
         conn, "SELECT aid_id FROM cost_expense_aids WHERE user_id = ? AND expense_id = ? ORDER BY aid_id",
         (user_id, found[0]["id"]))]}
-    has = rows(conn, "SELECT 1 AS x FROM cost_receipts WHERE user_id = ? AND expense_id = ?", (user_id, found[0]["id"]))
-    return _expense_out(found[0], links, {found[0]["id"]} if has else set())
+    has = rows(conn, "SELECT mime FROM cost_receipts WHERE user_id = ? AND expense_id = ?", (user_id, found[0]["id"]))
+    return _expense_out(found[0], links, {found[0]["id"]: has[0]["mime"]} if has else {})
 
 
 def get_aid(conn: sqlite3.Connection, user_id: str, item_id: Any) -> dict:
@@ -698,4 +732,5 @@ def export_data(conn: sqlite3.Connection, user_id: str) -> dict:
             "payments": list_payments(conn, user_id),
             "care_logs": burden.list_care_logs(conn, user_id),
             "income_losses": burden.list_income_losses(conn, user_id),
-            "receipts": burden.list_receipts_meta(conn, user_id)}
+            "receipts": burden.list_receipts_meta(conn, user_id),
+            "income_documents": burden.list_income_docs_meta(conn, user_id)}

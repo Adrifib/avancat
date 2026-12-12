@@ -326,3 +326,16 @@
   background: var(--costs-soft);
 }
 .costs-receipt-preview { width: 6rem; height: 6rem; }
+.costs-receipt-pdf {
+  display: inline-grid;
+  place-items: center;
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: 10px;
+  border: 1px solid var(--costs-line);
+  background: var(--danger-soft, #fbeef1);
+  color: var(--costs-danger);
+  font-weight: 800;
+  font-size: 0.85rem;
+  flex: none;
+}
