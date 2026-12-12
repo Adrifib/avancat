@@ -76,7 +76,7 @@ def check_episode(symptoms, signs, reported_type, disease):
     if not set(signs or ()) <= dict(signs_for(disease)).keys():
         raise ValueError("Hi ha signes que no són d’aquesta patologia.")
     # Brot i pseudobrot són termes de l'EM: no descriuen una fluctuació ni una progressió.
-    if disease != "ms" and reported_type not in (None, "other"):
+    if disease != "ms" and reported_type in ("relapse", "pseudo"):
         raise ValueError("Aquest tipus d’episodi només existeix a l’esclerosi múltiple.")
 
 

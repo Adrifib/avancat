@@ -194,14 +194,21 @@ class DiseaseApiTests(unittest.TestCase):
                 self.assertEqual((created["reported_type"], created["crisis_signs"]), ("other", signs))
                 target = {"method": "PUT", "path": f"/episodes/{created['id']}"}
                 for request in ({}, target):
-                    for kind in ("relapse", "pseudo", "fatigue"):
+                    for kind in ("relapse", "pseudo", "invalid"):
                         self.episode(422, reported_type=kind, type_source="self_reported", **request)
                     self.episode(422, crisis_signs=["numbness"], **request)
                     self.episode(422, symptoms=["sensory"], **request)
                 self.assertEqual(self.episode(**target)["crisis_signs"], signs)
+                # La fluctuació de cansament no és pròpia de l'EM: es desa en crear i en editar.
+                fatigue = self.episode(reported_type="fatigue", type_source="self_reported")
+                edited = self.episode(reported_type="fatigue", type_source="suspected", **target)
+                stored = {item["id"]: item["reported_type"] for item in self.call("GET", "/episodes")}
+                self.assertEqual(stored, {fatigue["id"]: "fatigue", edited["id"]: "fatigue"})
         self.account("ms")
-        relapse = self.episode(reported_type="relapse", type_source="suspected", crisis_signs=["vision_loss"])
-        self.assertEqual(relapse["reported_type"], "relapse")
+        for kind in ("relapse", "pseudo", "fatigue", "other"):
+            saved = self.episode(reported_type=kind, type_source="suspected", crisis_signs=["vision_loss"])
+            self.assertEqual(saved["reported_type"], kind)
+        self.episode(422, reported_type="invalid", type_source="suspected")
         self.episode(422, crisis_signs=["freezing"])
 
     def test_survey_rejects_a_disease_that_does_not_fit_earlier_records(self):
@@ -211,6 +218,7 @@ class DiseaseApiTests(unittest.TestCase):
         relapse = self.episode(reported_type="relapse", type_source="self_reported")
         sign = self.episode(crisis_signs=["bladder"])
         symptom = self.episode(symptoms=["urinary"])
+        self.episode(reported_type="fatigue", type_source="self_reported")
         common = self.episode(reported_type="other", type_source="self_reported", crisis_signs=["other"])
         before = self.call("GET", "/export")
 
