@@ -55,6 +55,9 @@ def valid_mutation_origin(request):
 
 def create_app(db_path: Path | str | None = None) -> FastAPI:
     path = Path(db_path or os.environ.get("DEMA_DB_PATH", ROOT / "data/dema.db"))
+    # La població fictícia (30 pacients, 10 professionals) només es crea al servidor real, no quan un test passa
+    # una base de dades pròpia. DEMA_SEED_POPULATION=0 la desactiva.
+    seed_population = db_path is None
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -70,6 +73,11 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
             community.schema(conn)
             reports.schema(conn)
             conn.commit()
+            if seed_population:
+                from backend import population
+
+                with conn:
+                    population.seed(conn)
         finally:
             conn.close()
         yield
