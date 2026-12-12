@@ -56,6 +56,13 @@ def insert_user(conn, alias, name, profile, consents, password=None):
 
 @router.post("/auth/register")
 def register(body: Register, conn: Db, request: Request, response: Response):
+    from backend.community import store as community
+    from backend.community.usernames import MESSAGES
+
+    if body.username is not None:
+        code = community.check_username(conn, body.username, name=body.name)
+        if code:
+            return JSONResponse({"detail": MESSAGES[code], "code": code}, status_code=409 if code == "taken" else 422)
     profile = Profile(complete=False, timezone=DEFAULT_TIMEZONE).as_record()
     user = insert_user(
         conn, body.alias, body.name, profile,
@@ -64,6 +71,11 @@ def register(body: Register, conn: Db, request: Request, response: Response):
     )
     if user is None:
         raise HTTPException(409, "Aquest identificador ja existeix.")
+    if body.username is not None:
+        try:
+            community.set_username(conn, user["id"], body.username)
+        except ValueError as error:  # carrera: otra cuenta lo ha ocupado; se deshace el registro
+            raise HTTPException(409, MESSAGES["taken"]) from error
     create_session(conn, request, response, user["id"])
     return session_view(user)
 
@@ -104,6 +116,8 @@ def demo(conn: Db, request: Request, response: Response):
             {"health": True, "weather": True, "research": False},
         )
     seed_user(conn, user)
+    from backend.community import assign_guest_username
+    assign_guest_username(conn, user["id"])
     create_session(conn, request, response, user["id"])
     return session_view(user)
 
@@ -158,7 +172,7 @@ def update_profile(body: Profile, user: HealthUser, conn: Db):
 
 @router.get("/export")
 def export(user: User, conn: Db):
-    from backend import costs, forecast
+    from backend import community, costs, forecast
 
     user_id = user["id"]
     return JSONResponse({
@@ -168,6 +182,7 @@ def export(user: User, conn: Db):
         "episodes": read_episodes(conn, user_id),
         "costs": costs.export_data(conn, user_id),
         "forecast": forecast.export_data(conn, user_id),
+        "community": community.export_data(conn, user_id),
     }, headers={"Content-Disposition": 'attachment; filename="dema-millor.json"'})
 
 

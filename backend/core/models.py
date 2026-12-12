@@ -69,6 +69,8 @@ class Login(Input):
 
 class Register(Login):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+    # Nombre público del foro (docs/forum.md). Opcional; no hay ningún campo de rol.
+    username: Annotated[str, StringConstraints(max_length=64)] | None = None
 
 
 class Consents(Input):

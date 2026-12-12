@@ -151,3 +151,17 @@ type Relation = {
   `frontend/tests/forum/**`.
 - **Nadie de este trabajo toca** `frontend/src/App.tsx` ni la gamificación (son de Guillem, sesión `gamificacio-01`), ni
   el asistente, ni `docs/demo.md`. La pestaña del foro en la barra inferior se añade en la integración con Guillem.
+
+## 8. Estado del backend (puesto claude-laia)
+
+- Implementado en `backend/community/` (`store.py`, `routes.py`, `usernames.py`, `seed.py`, `admin.py`) con
+  `tests/test_community.py` (16 pruebas). Cambios en core: `username` opcional en el registro (se valida antes de crear la
+  cuenta), username `convidat_NNNN` para la demo y `community` en `/export`.
+- Además del contrato: un username que contiene una palabra del nombre real (3+ letras) se rechaza con `identifier`.
+- Comunidad ficticia: se siembra de forma idempotente **al abrir una cuenta demo** (no al arrancar), con dos profesionales
+  verificados ficticios (`serra_neurologia`, `roca_infermeria`), un miembro ficticio (`marina_demo`) y publicaciones
+  marcadas «[Contingut fictici de demostració]». Las cuentas sembradas no tienen contraseña. `DEMA_SEED_COMMUNITY=0` lo
+  desactiva.
+- Verificación administrativa: `python -m backend.community.admin verify|reject|pending|patient|fictitious <ALIAS>`.
+- Pendiente para más adelante: moderación y denuncias, límite de frecuencia de publicación, verificación real y acceso
+  de profesionales a datos según permisos.

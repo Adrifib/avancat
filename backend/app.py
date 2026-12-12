@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from backend import core, costs, forecast
+from backend import community, core, costs, forecast
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -67,6 +67,7 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
             core.schema(conn)
             costs.schema(conn)
             forecast.schema(conn)
+            community.schema(conn)
             conn.commit()
         finally:
             conn.close()
@@ -117,6 +118,7 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
     app.include_router(core.router, prefix="/api/v1")
     app.include_router(costs.router, prefix="/api/v1")
     app.include_router(forecast.router, prefix="/api/v1")
+    app.include_router(community.router, prefix="/api/v1")
 
     static_dir = Path(os.environ.get("DEMA_FRONTEND_PATH", ROOT / "frontend/dist"))
     if static_dir.is_dir():

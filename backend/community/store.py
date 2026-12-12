@@ -1,0 +1,297 @@
+"""Persistencia de comunidad: rol y verificación, perfil público, relaciones paciente–profesional y foro.
+
+Tablas separadas de ``users`` para no mezclar identidad, perfil sanitario y perfil público
+(``docs/forum.md`` §1). Todas cuelgan de ``users(id)`` con borrado en cascada.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import UTC, datetime
+from uuid import uuid4
+
+from . import usernames
+
+PERMISSION_KEYS = ("daily", "episodes", "predictions", "costs", "reports")
+NO_PERMISSIONS = {name: False for name in PERMISSION_KEYS}
+
+CHANNELS = (
+    ("general", "General", "Converses obertes entre la comunitat.", False),
+    ("consells", "Consells", "Trucs i idees pràctiques per al dia a dia.", False),
+    ("experiencies", "Experiències", "Explica com ho vius i llegeix com ho viuen altres persones.", False),
+    ("professionals", "Informació de professionals",
+     "Informació publicada només per professionals sanitaris verificats. Tothom la pot llegir.", True),
+    ("fora-de-context", "Fora de context", "Temes que no tenen a veure amb la salut.", False),
+)
+
+
+def now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def schema(conn):
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS account_roles (
+            user_id TEXT PRIMARY KEY NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            role TEXT NOT NULL DEFAULT 'patient' CHECK (role IN ('patient', 'professional')),
+            verification TEXT CHECK (verification IN ('pending', 'verified', 'rejected')),
+            fictitious INTEGER NOT NULL DEFAULT 0 CHECK (fictitious IN (0, 1)),
+            updated_at TEXT NOT NULL,
+            CHECK ((role = 'patient' AND verification IS NULL) OR (role = 'professional' AND verification IS NOT NULL))
+        );
+        CREATE TABLE IF NOT EXISTS public_profiles (
+            user_id TEXT PRIMARY KEY NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            username TEXT NOT NULL,
+            username_key TEXT NOT NULL UNIQUE,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS care_relations (
+            id TEXT PRIMARY KEY NOT NULL,
+            patient_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            professional_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            status TEXT NOT NULL CHECK (status IN ('pending', 'active', 'rejected', 'revoked')),
+            requested_at TEXT NOT NULL,
+            accepted_at TEXT,
+            rejected_at TEXT,
+            revoked_at TEXT,
+            permissions TEXT NOT NULL,
+            UNIQUE (patient_id, professional_id),
+            CHECK (patient_id <> professional_id)
+        );
+        CREATE INDEX IF NOT EXISTS care_relations_professional_idx ON care_relations(professional_id);
+        CREATE TABLE IF NOT EXISTS forum_channels (
+            id TEXT PRIMARY KEY NOT NULL,
+            name TEXT NOT NULL,
+            description TEXT NOT NULL,
+            professional_only INTEGER NOT NULL CHECK (professional_only IN (0, 1)),
+            position INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS forum_posts (
+            id TEXT PRIMARY KEY NOT NULL,
+            channel_id TEXT NOT NULL REFERENCES forum_channels(id),
+            author_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            body TEXT NOT NULL,
+            reply_to TEXT REFERENCES forum_posts(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS forum_posts_channel_idx ON forum_posts(channel_id, created_at);
+        CREATE INDEX IF NOT EXISTS forum_posts_author_idx ON forum_posts(author_id);
+    """)
+    for position, (channel_id, name, description, professional_only) in enumerate(CHANNELS):
+        conn.execute("""
+            INSERT INTO forum_channels (id, name, description, professional_only, position) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (id) DO UPDATE SET name = excluded.name, description = excluded.description,
+                professional_only = excluded.professional_only, position = excluded.position
+        """, (channel_id, name, description, professional_only, position))
+
+
+# --- Rol, verificación y perfil público -----------------------------------------------------------
+
+def role_of(conn, user_id):
+    row = conn.execute("SELECT * FROM account_roles WHERE user_id = ?", (user_id,)).fetchone()
+    if row is None:
+        return {"role": "patient", "verification": None, "fictitious": False}
+    return {"role": row["role"], "verification": row["verification"], "fictitious": bool(row["fictitious"])}
+
+
+def is_verified_professional(role) -> bool:
+    return role["role"] == "professional" and role["verification"] == "verified"
+
+
+def set_role(conn, user_id, role, verification, fictitious=None):
+    """Solo para semillas, la herramienta administrativa y la petición de rol (que fija ``pending``)."""
+    current = role_of(conn, user_id)
+    conn.execute("""
+        INSERT INTO account_roles (user_id, role, verification, fictitious, updated_at) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT (user_id) DO UPDATE SET role = excluded.role, verification = excluded.verification,
+            fictitious = excluded.fictitious, updated_at = excluded.updated_at
+    """, (user_id, role, verification, current["fictitious"] if fictitious is None else bool(fictitious), now()))
+
+
+def username_of(conn, user_id):
+    row = conn.execute("SELECT username FROM public_profiles WHERE user_id = ?", (user_id,)).fetchone()
+    return row["username"] if row else None
+
+
+def username_available(conn, username, user_id=None):
+    row = conn.execute("SELECT user_id FROM public_profiles WHERE username_key = ?", (usernames.key(username),)).fetchone()
+    return row is None or row["user_id"] == user_id
+
+
+def check_username(conn, username, user_id=None, name=None):
+    """``None`` si se puede usar; si no, el código del contrato. Con ``name`` evita el nombre real."""
+    code = usernames.problem(username)
+    if code is None and name is None and user_id is not None:
+        row = conn.execute("SELECT name FROM users WHERE id = ?", (user_id,)).fetchone()
+        name = row["name"] if row else None
+    if code is None and name and usernames.contains_name(username, name):
+        code = "identifier"
+    if code is None and not username_available(conn, username, user_id):
+        code = "taken"
+    return code
+
+
+def set_username(conn, user_id, username, validate=True, name=None):
+    """Fija el username. Lanza ``ValueError(code)``. ``validate=False`` solo para semillas administrativas."""
+    username = username.strip()
+    if validate:
+        code = check_username(conn, username, user_id, name)
+        if code:
+            raise ValueError(code)
+    stamp = now()
+    try:
+        conn.execute("""
+            INSERT INTO public_profiles (user_id, username, username_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (user_id) DO UPDATE SET username = excluded.username, username_key = excluded.username_key,
+                updated_at = excluded.updated_at
+        """, (user_id, username, usernames.key(username), stamp, stamp))
+    except sqlite3.IntegrityError as error:  # carrera con otra cuenta
+        raise ValueError("taken") from error
+
+
+def me(conn, user_id):
+    role = role_of(conn, user_id)
+    verified = is_verified_professional(role)
+    return {
+        "username": username_of(conn, user_id),
+        "role": role["role"],
+        "verification": role["verification"],
+        "badge": "verified_professional" if verified else None,
+        "fictitious": role["fictitious"],
+        "can_post_professional": verified,
+    }
+
+
+def author_of(conn, user_id):
+    """Vista pública: nunca id, alias ni nombre."""
+    view = me(conn, user_id)
+    return {"username": view["username"] or "compte esborrat", "badge": view["badge"], "fictitious": view["fictitious"]}
+
+
+# --- Foro ---------------------------------------------------------------------------------------
+
+def channels(conn, user_id):
+    view = me(conn, user_id)
+    rows = conn.execute("""
+        SELECT c.*, COUNT(p.id) AS post_count, MAX(p.created_at) AS last_post_at
+        FROM forum_channels c LEFT JOIN forum_posts p ON p.channel_id = c.id
+        GROUP BY c.id ORDER BY c.position
+    """).fetchall()
+    return [{
+        "id": row["id"],
+        "name": row["name"],
+        "description": row["description"],
+        "professional_only": bool(row["professional_only"]),
+        "can_post": view["username"] is not None and (not row["professional_only"] or view["can_post_professional"]),
+        "post_count": row["post_count"],
+        "last_post_at": row["last_post_at"],
+    } for row in rows]
+
+
+def channel(conn, channel_id):
+    return conn.execute("SELECT * FROM forum_channels WHERE id = ?", (channel_id,)).fetchone()
+
+
+def post_view(conn, row, viewer_id):
+    return {
+        "id": row["id"],
+        "channel_id": row["channel_id"],
+        "body": row["body"],
+        "created_at": row["created_at"],
+        "author": author_of(conn, row["author_id"]),
+        "mine": row["author_id"] == viewer_id,
+        "reply_to": row["reply_to"],
+    }
+
+
+def posts(conn, channel_id, viewer_id, before=None, limit=30):
+    rows = conn.execute("""
+        SELECT * FROM forum_posts WHERE channel_id = ? AND (? IS NULL OR created_at < ?)
+        ORDER BY created_at DESC, id DESC LIMIT ?
+    """, (channel_id, before, before, limit + 1)).fetchall()
+    page = rows[:limit]
+    return {
+        "posts": [post_view(conn, row, viewer_id) for row in page],
+        "next_before": page[-1]["created_at"] if len(rows) > limit else None,
+    }
+
+
+def add_post(conn, channel_id, author_id, body, reply_to=None, created_at=None):
+    post_id = str(uuid4())
+    row = conn.execute("""
+        INSERT INTO forum_posts (id, channel_id, author_id, body, reply_to, created_at) VALUES (?, ?, ?, ?, ?, ?)
+        RETURNING *
+    """, (post_id, channel_id, author_id, body, reply_to, created_at or now())).fetchone()
+    return row
+
+
+def post(conn, post_id):
+    return conn.execute("SELECT * FROM forum_posts WHERE id = ?", (post_id,)).fetchone()
+
+
+# --- Relaciones paciente–profesional --------------------------------------------------------------
+
+def relation_view(conn, row, viewer_id):
+    patient_side = row["patient_id"] == viewer_id
+    return {
+        "id": row["id"],
+        "status": row["status"],
+        "my_side": "patient" if patient_side else "professional",
+        "counterpart": author_of(conn, row["professional_id"] if patient_side else row["patient_id"]),
+        "requested_at": row["requested_at"],
+        "accepted_at": row["accepted_at"],
+        "rejected_at": row["rejected_at"],
+        "revoked_at": row["revoked_at"],
+        "permissions": {**NO_PERMISSIONS, **json.loads(row["permissions"])},
+    }
+
+
+def relations(conn, user_id):
+    rows = conn.execute("""
+        SELECT * FROM care_relations WHERE patient_id = ? OR professional_id = ? ORDER BY requested_at DESC
+    """, (user_id, user_id)).fetchall()
+    return [relation_view(conn, row, user_id) for row in rows]
+
+
+def relation(conn, relation_id):
+    return conn.execute("SELECT * FROM care_relations WHERE id = ?", (relation_id,)).fetchone()
+
+
+def request_relation(conn, patient_id, professional_id):
+    existing = conn.execute(
+        "SELECT * FROM care_relations WHERE patient_id = ? AND professional_id = ?", (patient_id, professional_id),
+    ).fetchone()
+    stamp = now()
+    if existing is not None:
+        if existing["status"] in ("pending", "active"):
+            return None
+        return conn.execute("""
+            UPDATE care_relations SET status = 'pending', requested_at = ?, accepted_at = NULL, rejected_at = NULL,
+                revoked_at = NULL, permissions = ? WHERE id = ? RETURNING *
+        """, (stamp, json.dumps(NO_PERMISSIONS), existing["id"])).fetchone()
+    return conn.execute("""
+        INSERT INTO care_relations (id, patient_id, professional_id, status, requested_at, permissions)
+        VALUES (?, ?, ?, 'pending', ?, ?) RETURNING *
+    """, (str(uuid4()), patient_id, professional_id, stamp, json.dumps(NO_PERMISSIONS))).fetchone()
+
+
+def transition(conn, relation_id, status, column):
+    return conn.execute(
+        f"UPDATE care_relations SET status = ?, {column} = ? WHERE id = ? RETURNING *", (status, now(), relation_id),
+    ).fetchone()
+
+
+def set_permissions(conn, relation_id, permissions):
+    return conn.execute(
+        "UPDATE care_relations SET permissions = ? WHERE id = ? RETURNING *", (json.dumps(permissions), relation_id),
+    ).fetchone()
+
+
+def export_data(conn, user_id):
+    own = conn.execute("SELECT * FROM forum_posts WHERE author_id = ? ORDER BY created_at", (user_id,)).fetchall()
+    return {
+        "me": me(conn, user_id),
+        "posts": [{key: row[key] for key in ("id", "channel_id", "body", "reply_to", "created_at")} for row in own],
+        "relations": relations(conn, user_id),
+    }
