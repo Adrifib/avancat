@@ -30,7 +30,7 @@ try {
     const password = randomUUID();
     await json(await client.post(apiUrl("/auth/register"), { data: { alias, name: "Compte fictici", password } }));
     await json(await client.put(apiUrl("/consents"), { data: { health: true, weather: false, research: false } }));
-    const session = await json(await client.put(apiUrl("/profile"), { data: { complete: true, timezone: "Pacific/Kiritimati" } }));
+    const session = await json(await client.put(apiUrl("/profile"), { data: { complete: true, timezone: "Pacific/Kiritimati", disease: "ms" } }));
     return { session, alias, password };
   }
 
@@ -47,15 +47,15 @@ try {
     await page.setViewportSize({ width, height: 844 });
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
     const navigation = page.getByRole("navigation", { name: "Seccions" });
-    assert.equal(await navigation.getByRole("button").count(), 6);
-    for (const [tab, name] of [["avui", "Avui"], ["diari", "Diari"], ["comunitat", "Comunitat"], ["costs", "Cost ocult"], ["progress", "Progrés"], ["perfil", "Perfil"]]) {
+    assert.equal(await navigation.getByRole("button").count(), 4);
+    for (const [tab, name] of [["avui", "Avui"], ["progress", "Progrés"], ["costs", "Cost ocult"], ["comunitat", "Comunitat"]]) {
       const button = navigation.getByRole("button", { name, exact: true });
       const box = await button.boundingBox();
       assert(box && box.width >= 44 && box.height >= 44 && box.x >= 0 && box.x + box.width <= width, `Mida de ${name} a ${width} px`);
       await button.click();
       assert.equal(await target(`nav-${tab}`).getAttribute("aria-current"), "page");
     }
-    await target("nav-costs").focus();
+    await target("nav-avui").focus();
     await page.keyboard.press("Tab");
     assert(await target("nav-progress").evaluate((button) => {
       const style = getComputedStyle(button);
@@ -114,7 +114,7 @@ try {
   await assertLayout(390);
   if (process.env.DEMA_PROGRESS_SCREENSHOT) await page.screenshot({ path: process.env.DEMA_PROGRESS_SCREENSHOT });
   await assertLayout(320);
-  console.log("✓ Sis destinacions, focus de teclat i amplada a 390×844 i 320×844");
+  console.log("✓ Barra de quatre destinacions, focus de teclat i amplada a 390×844 i 320×844");
 
   await target("nav-costs").click();
   let release;
@@ -141,6 +141,7 @@ try {
   try {
     await Promise.all([page.waitForRequest(apiUrl("/daily")), target("nav-progress").click()]);
     await page.getByRole("status").filter({ hasText: "Carregant el progrés…" }).waitFor();
+    await target("nav-menu").click();
     await target("nav-perfil").click();
     const [updated] = await Promise.all([
       page.waitForResponse((response) => response.url() === apiUrl("/consents") && response.request().method() === "PUT"),
