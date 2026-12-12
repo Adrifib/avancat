@@ -199,18 +199,47 @@ class DiseaseApiTests(unittest.TestCase):
                     self.episode(422, crisis_signs=["numbness"], **request)
                     self.episode(422, symptoms=["sensory"], **request)
                 self.assertEqual(self.episode(**target)["crisis_signs"], signs)
-        # Un episodi d'abans de triar la patologia no conserva el brot en editar-lo.
-        self.account()
-        early = self.episode(reported_type="relapse", type_source="self_reported", crisis_signs=["bladder"])
-        self.profile(disease="parkinson")
-        target = {"method": "PUT", "path": f"/episodes/{early['id']}"}
-        self.episode(422, symptoms=["tremor"], **target)
-        self.assertEqual(self.call("GET", "/episodes")[0], early)
-        self.episode(symptoms=["tremor"], reported_type="other", type_source="self_reported", crisis_signs=[], **target)
         self.account("ms")
         relapse = self.episode(reported_type="relapse", type_source="suspected", crisis_signs=["vision_loss"])
         self.assertEqual(relapse["reported_type"], "relapse")
         self.episode(422, crisis_signs=["freezing"])
+
+    def test_survey_rejects_a_disease_that_does_not_fit_earlier_records(self):
+        today = self.account()["today"]
+        day = f"/daily/{today}"
+        saved = self.call("PUT", day, json={"values": {"vision": 3, "fatigue": 1}})
+        relapse = self.episode(reported_type="relapse", type_source="self_reported")
+        sign = self.episode(crisis_signs=["bladder"])
+        symptom = self.episode(symptoms=["urinary"])
+        common = self.episode(reported_type="other", type_source="self_reported", crisis_signs=["other"])
+        before = self.call("GET", "/export")
+
+        rejected = self.profile(409, disease="parkinson")
+        self.assertEqual((rejected["code"], rejected["dates"]), ("incompatible_history", [today]))
+        self.assertEqual(set(rejected["episodes"]), {relapse["id"], sign["id"], symptom["id"]})
+        self.assertIsInstance(rejected["detail"], str)
+        # No s'ha perdut, canviat ni fixat res: l'enquesta continua oberta.
+        after = self.call("GET", "/export")
+        for key in ("daily", "episodes", "profile"):
+            self.assertEqual(after[key], before[key])
+        self.assertEqual(self.call("GET", "/daily")["entries"], [saved])
+
+        # Es recupera corregint o esborrant els registres. Els valors comuns no molesten.
+        self.call("PUT", day, json={"values": {"fatigue": 1, "vision": None}})
+        for item in (relapse, sign):
+            self.episode(method="PUT", path=f"/episodes/{item['id']}", reported_type="other",
+                         type_source="self_reported", crisis_signs=[])
+        self.assertEqual(self.profile(409, disease="parkinson")["episodes"], [symptom["id"]])
+        self.call("DELETE", f"/episodes/{symptom['id']}", 204)
+        self.assertEqual(self.profile(disease="parkinson")["profile"]["disease"], "parkinson")
+        self.assertIn(common, self.call("GET", "/episodes"))
+
+    def test_earlier_ms_records_still_fit_ms(self):
+        self.account()
+        self.call("PUT", f"/daily/{date.today() - timedelta(days=1)}", json={"values": {"vision": 3}})
+        self.episode(reported_type="relapse", type_source="self_reported", crisis_signs=["bladder"])
+        self.assertEqual(self.profile(disease="ms")["profile"]["disease"], "ms")
+        self.assertEqual(len(self.call("GET", "/episodes")), 1)
 
     def test_demo_stays_ms(self):
         profile = self.call("POST", "/auth/demo")["profile"]

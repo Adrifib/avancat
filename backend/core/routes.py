@@ -20,7 +20,18 @@ from .auth import (
     session_view,
 )
 from .catalog import DEFAULT_DISEASE, DISEASES, catalog_for, disease_of, signs_for
-from .models import DEFAULT_TIMEZONE, Consents, DailyInput, EpisodeInput, LocalDate, Login, Profile, Register
+from .models import (
+    DEFAULT_TIMEZONE,
+    Consents,
+    DailyInput,
+    EpisodeInput,
+    LocalDate,
+    Login,
+    Profile,
+    Register,
+    check_day,
+    check_episode,
+)
 from . import store
 from .store import (
     db,
@@ -44,6 +55,25 @@ def check_disease(body, disease):
         body.check_disease(disease)
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
+
+
+def incompatible_history(conn, user_id, disease):
+    """Registres anteriors a la tria que no són d'aquesta patologia. No se'n toca cap."""
+    def fits(check, *values):
+        try:
+            check(*values, disease)
+        except ValueError:
+            return False
+        return True
+
+    def answered(values):
+        return {key: value for key, value in values.items() if value is not None}
+
+    return {
+        "dates": [day["date"] for day in read_days(conn, user_id) if not fits(check_day, answered(day["values"]))],
+        "episodes": [episode["id"] for episode in read_episodes(conn, user_id) if not fits(
+            check_episode, episode["symptoms"], episode["crisis_signs"], episode["reported_type"])],
+    }
 
 
 def insert_user(conn, alias, name, profile, consents, password=None):
@@ -183,6 +213,16 @@ def update_profile(body: Profile, user: HealthUser, conn: Db):
     if body.disease is None and body.complete:
         raise HTTPException(422, "Cal indicar la patologia per completar el perfil.")
     check_disease(body, body.disease or DEFAULT_DISEASE)
+    if stored is None and body.complete:
+        # Abans de triar, el diari i els episodis admeten el catàleg d'EM: una altra patologia els barrejaria.
+        history = incompatible_history(conn, user["id"], body.disease)
+        if any(history.values()):
+            return JSONResponse({
+                "detail": "Ja tens registres amb símptomes, signes o tipus d’episodi que no són d’aquesta patologia. "
+                          "No hem canviat res. Revisa la patologia triada, o corregeix o esborra aquests registres.",
+                "code": "incompatible_history",
+                **history,
+            }, status_code=409)
     if not body.complete:
         body.disease = stored
     row = conn.execute(
@@ -266,9 +306,6 @@ def update_episode(episode_id: UUID, body: EpisodeInput, user: HealthUser, conn:
     episode = store.update_episode(conn, user["id"], str(episode_id), body, store.utc_now())
     if episode is None:
         raise HTTPException(404, "No s’ha trobat l’episodi.")
-    # Els camps omesos conserven el valor desat: el resultat també ha de ser de la patologia. Si no, es desfà tot.
-    check_disease(body.model_copy(update={key: episode[key] for key in ("reported_type", "crisis_signs")}),
-                  disease_of(user["profile"]))
     return episode
 
 
