@@ -36,6 +36,8 @@ const DISEASES = {
   sma: { label: "Atròfia muscular espinal", own: "hand_use", foreign: "spasticity", sign: "head_drop", event: "Noto un empitjorament" },
 };
 const CODES = Object.keys(DISEASES);
+// Canals on escriu qualsevol pacient amb nom d'usuari, a més del de la seva malaltia.
+const OPEN_CHANNELS = ["general", "consells", "experiencies", "fora-de-context"];
 const TYPES = {
   ms: ["", "relapse", "pseudo", "fatigue", "other"],
   rest: ["", "fatigue", "other"],
@@ -116,8 +118,10 @@ async function run(browser, origin, database) {
     const alias = `DEMO-PRO${index}${stamp}`;
     user.username = `pro_${index}_${stamp}`.toLowerCase();
     await user.json("POST", "/auth/register", { alias, password, name: "Professional fictici", username: user.username });
-    await user.json("POST", "/community/professional-request");
-    // La verificació és administrativa: no hi ha cap ruta HTTP que la faci.
+    // Des de l'app ningú no es pot fer professional: el compte el crea i el verifica l'administració.
+    const selfRequest = await user.request("POST", "/community/professional-request");
+    assert.equal(selfRequest.status(), 403, "L’app no hauria de permetre demanar el rol professional");
+    assert.equal((await selfRequest.json()).code, "role_change_forbidden");
     await promisify(execFile)(python, ["-m", "backend.community.admin", "verify", alias, "--db", database], { cwd: root });
     await user.page.goto(`${origin}/pro/`);
     await user.t("pro-invite").waitFor();
@@ -360,17 +364,22 @@ async function run(browser, origin, database) {
       });
     }
 
-    await step(at("Fòrum: llegir tots els canals i escriure només al propi"), async () => {
+    await step(at("Fòrum: llegir tots els canals i escriure només als oberts i al propi"), async () => {
       const channels = await json("GET", "/forum/channels");
       const missing = CODES.filter((id) => !channels.some((channel) => channel.id === id));
       if (missing.length === CODES.length) throw new Pending("backend/community encara no té canals per malaltia");
       assert.deepEqual(missing, [], "Falten canals");
-      assert.deepEqual(channels.filter((channel) => channel.can_post).map((channel) => channel.id), [code]);
+      const absent = OPEN_CHANNELS.filter((id) => !channels.some((channel) => channel.id === id));
+      assert.deepEqual(absent, [], "Falten canals oberts");
+      // Escrits a mà: els quatre oberts i el de la pròpia malaltia; cap altre (ni malalties alienes ni professionals).
+      const writable = [...OPEN_CHANNELS, code];
+      assert.deepEqual(channels.filter((channel) => channel.can_post).map((channel) => channel.id).sort(), [...writable].sort());
+      assert(channels.some((channel) => !channel.can_post), "Hi ha d’haver canals de només lectura");
       await go("comunitat");
       await noOverflow("Canals");
-      const body = `Missatge fictici de prova ${stamp}`;
       for (const channel of channels) {
         const path = `/forum/channels/${channel.id}/posts`;
+        const body = `Missatge fictici de prova ${stamp} a ${channel.id}`;
         const [read] = await Promise.all([
           page.waitForResponse((item) => item.request().method() === "GET" && item.url() === apiUrl(path)),
           page.locator(`button[aria-labelledby="forum-channel-${channel.id}"]`).click(),
@@ -378,11 +387,13 @@ async function run(browser, origin, database) {
         assert.equal(read.status(), 200, `No es pot llegir ${channel.id}`);
         await page.getByRole("list", { name: "Publicacions", exact: true }).waitFor();
         const composer = page.locator("#forum-body");
-        if (channel.id === code) {
+        if (writable.includes(channel.id)) {
+          assert.equal(await page.locator(".forum-locked").count(), 0, `${channel.id} es mostra bloquejat`);
           await composer.fill(body);
-          await mutation("POST", path, () => button("Publica").click());
+          const created = await mutation("POST", path, () => button("Publica").click());
+          assert.equal(created.channel_id, channel.id);
           await page.getByRole("article").filter({ hasText: body }).waitFor();
-          await noOverflow("Canal propi");
+          await noOverflow(`Canal ${channel.id}`);
         } else {
           await page.locator(".forum-locked").waitFor();
           assert.equal(await composer.count(), 0, `${channel.id} no hauria de tenir redactor`);
@@ -465,15 +476,41 @@ async function run(browser, origin, database) {
         await reports.check();
         await savePermissions();
         await relation.getByRole("button", { name: "Revoca", exact: true }).click();
-        await mutation("PUT", relationPath, () => relation.getByRole("button", { name: "Confirma la revocació", exact: true }).click());
-        await relation.getByText("Revocada", { exact: true }).waitFor();
-        const revoked = await look();
-        assert.equal(revoked.detail.status, "revoked");
-        assert.equal(revoked.detail.patient_contact, null);
-        hidden(revoked, "Relació revocada");
-        await locked(revoked, "Relació revocada");
-        const message = await doctor.request("POST", `${relationPath}/messages`, { body: "No hauria d’arribar (fictici)." });
-        assert.equal(message.status(), 409);
+        const closed = await mutation("PUT", relationPath, () => relation.getByRole("button", { name: "Confirma la revocació", exact: true }).click());
+        assert.equal(closed.status, "revoked");
+        // Una relació revocada desapareix de les dues llistes i no queda cap rastre ni operació possible.
+        await relation.waitFor({ state: "detached" });
+        assert(!(await json("GET", "/care/relations")).some((entry) => entry.id === invitation.id), "El pacient encara la té a la llista");
+        assert.equal((await request("GET", relationPath)).status(), 404, "El pacient encara pot obrir la relació");
+        assert(!(await doctor.json("GET", "/pro/patients")).some((entry) => entry.id === invitation.id), "El professional encara la té a la llista");
+        await doctor.page.goto(`${origin}/pro/`);
+        await doctor.t("pro-invite").waitFor();
+        assert.equal(await item.count(), 0, "El pacient revocat encara surt a la llista del professional");
+        assert.equal(await doctor.page.getByRole("region", { name: "Finalitzats" }).count(), 0, "No hi ha d’haver secció de finalitzats");
+        const secrets = [username, label, spec.label];
+        const blocked = async (response, what) => {
+          assert(response.status() >= 400, `${what}: HTTP ${response.status()}`);
+          const text = await response.text();
+          for (const secret of secrets) assert(!text.includes(secret), `${what}: la resposta revela ${secret}`);
+        };
+        const gone = await doctor.request("GET", detailPath);
+        assert.equal(gone.status(), 404, "La fitxa revocada encara existeix");
+        await blocked(gone, "Fitxa revocada");
+        await blocked(await doctor.request("GET", `${detailPath}/reports`), "Informes revocats");
+        for (const [method, path, data] of [
+          ["GET", relationPath],
+          ["GET", `${relationPath}/messages`],
+          ["POST", `${relationPath}/messages`, { body: "No hauria d’arribar (fictici)." }],
+          ["GET", `${relationPath}/medication-requests`],
+          ["PUT", relationPath, { action: "revoke" }],
+        ]) {
+          const response = await doctor.request(method, path, data);
+          assert.equal(response.status(), 404, `${method} ${path} després de revocar: HTTP ${response.status()}`);
+          await blocked(response, `${method} ${path}`);
+        }
+        for (const path of [`${relationPath}/messages`, `${relationPath}/medication-requests`]) {
+          assert.equal((await request("GET", path)).status(), 404, `El pacient encara llegeix ${path}`);
+        }
       });
       if (permitted) {
         await step(shown, async () => {
