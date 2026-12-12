@@ -4,8 +4,8 @@
 // Aixeca el seu propi backend amb una BD temporal, com pathologies.mjs.
 //   DEMA_E2E_PYTHON, CHROMIUM_PATH  Python i Chromium (per defecte python3 i Chrome)
 //   DEMA_E2E_STRICT=1               un recorregut pendent d'integració compta com a error
-// Pendents d'integració coneguts: la malaltia a la relació (backend/community) i la lectura de peticions de
-// medicació d'una relació finalitzada (correcció d'Adri). Es marquen amb ○ i no fallen sense DEMA_E2E_STRICT.
+// Pendent d'integració conegut: la malaltia a la relació (backend/community). Es marca amb ○ i no falla sense
+// DEMA_E2E_STRICT.
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -82,7 +82,10 @@ async function run(browser, origin, database) {
     const alias = `DEMO-MET${index}${stamp}`.toUpperCase(); // DEMO-[A-Z0-9]{4,16}
     const username = `pro_${index}_${stamp}`;
     await http.json("POST", "/auth/register", { alias, password, name: "Professional fictici", username });
-    await http.json("POST", "/community/professional-request");
+    // Des de l'app ningú no es pot fer professional: el compte el crea i el verifica l'administració.
+    const selfRequest = await http.request("POST", "/community/professional-request");
+    assert.equal(selfRequest.status(), 403, "L’app no hauria de permetre demanar el rol professional");
+    assert.equal((await selfRequest.json()).code, "role_change_forbidden");
     await promisify(execFile)(python, ["-m", "backend.community.admin", "verify", alias, "--db", database], { cwd: root });
     await context.close();
     return { alias, username };
@@ -231,17 +234,48 @@ async function run(browser, origin, database) {
     assert.equal(await detail().locator("a.report").count(), 0);
   });
 
-  await step("Revocació amb la fitxa oberta: desapareixen contacte, xat i medicació", async () => {
+  /** Una relació revocada no deixa rastre: ni a cap llista, ni fitxa, ni dades, i tota operació es bloqueja sense informació. */
+  async function vanished(item) {
+    await detail().waitFor({ state: "detached" });
+    await t(`pro-patient-${item.username}`).waitFor({ state: "detached" });
+    assert.equal(await page.getByRole("region", { name: "Finalitzats" }).count(), 0, "No hi ha d’haver secció de finalitzats");
+    const secrets = [item.username, item.phone, item.marker, item.medication];
+    if (item.detail.disease_label) secrets.push(item.detail.disease_label);
+    const text = await page.locator("body").innerText();
+    for (const secret of secrets) assert(!text.includes(secret), `Encara es veu: ${secret}`);
+    const listed = await (await page.request.get(apiUrl("/pro/patients"))).json();
+    assert(!listed.some((entry) => entry.id === item.relation), "El professional encara la té a la llista");
+    const patientList = await item.http.json("GET", "/care/relations");
+    assert(!patientList.some((entry) => entry.id === item.relation), "El pacient encara la té a la llista");
+    const path = `/care/relations/${item.relation}`;
+    const attempts = [
+      ["GET", `/pro/patients/${item.relation}`, undefined, 404],
+      ["GET", path, undefined, 404],
+      ["PUT", path, { action: "revoke" }, 404],
+      ["GET", `${path}/messages`, undefined, 404],
+      ["POST", `${path}/messages`, { body: "No hauria d’arribar (fictici)." }, 404],
+      ["GET", `${path}/medication-requests`, undefined, 404],
+      ["GET", `/pro/patients/${item.relation}/reports`, undefined, null],
+    ];
+    for (const [method, url, data, expected] of attempts) {
+      const response = await page.request.fetch(apiUrl(url), { method, data });
+      if (expected) assert.equal(response.status(), expected, `${method} ${url}: HTTP ${response.status()}`);
+      else assert(response.status() >= 400, `${method} ${url}: HTTP ${response.status()}`);
+      const body = await response.text();
+      for (const secret of secrets) assert(!body.includes(secret), `${method} ${url} revela ${secret}`);
+    }
+    for (const url of [path, `${path}/messages`, `${path}/medication-requests`]) {
+      assert.equal((await item.http.request("GET", url)).status(), 404, `El pacient encara llegeix ${url}`);
+    }
+  }
+
+  await step("Revocació amb la fitxa oberta: desapareix de les dues llistes sense deixar dades", async () => {
     const item = patients[2];
     await t(`pro-patient-${item.username}`).click();
     await detail().getByTestId("pro-contact").getByText(item.phone).waitFor();
     await item.http.json("PUT", `/care/relations/${item.relation}`, { action: "revoke" });
     await refresh();
-    await detail().getByText("Revocada", { exact: true }).waitFor();
-    const text = await detail().innerText();
-    for (const gone of [item.phone, item.marker, item.medication]) assert(!text.includes(gone), `Encara es veu: ${gone}`);
-    assert.equal(await detail().getByTestId("pro-chat").count(), 0);
-    await page.getByRole("region", { name: "Finalitzats" }).getByTestId(`pro-patient-${item.username}`).waitFor();
+    await vanished(item);
   });
 
   await step("Revocació detectada pel xat (sense esperar el refresc de la fitxa)", async () => {
@@ -251,17 +285,15 @@ async function run(browser, origin, database) {
     await item.http.json("PUT", `/care/relations/${item.relation}`, { action: "revoke" });
     const chat = detail().getByTestId("pro-chat");
     await chat.getByTestId("pro-chat-body").fill("No hauria d’arribar (fictici).");
-    await chat.getByTestId("pro-chat-send").click();
+    const path = apiUrl(`/care/relations/${item.relation}/messages`);
+    const [sent] = await Promise.all([
+      page.waitForResponse((response) => response.request().method() === "POST" && response.url() === path),
+      chat.getByTestId("pro-chat-send").click(),
+    ]);
+    assert.equal(sent.status(), 404, `L’enviament després de revocar ha retornat HTTP ${sent.status()}`);
+    assert.equal(await chat.getByRole("listitem").filter({ hasText: "No hauria d’arribar" }).count(), 0, "El missatge rebutjat surt al xat");
     await refresh();
-    await detail().getByText("Revocada", { exact: true }).waitFor();
-    assert(!(await detail().innerText()).includes(item.phone));
-  });
-
-  await step("Lectura de peticions de medicació d’una relació finalitzada", async () => {
-    const item = patients[2];
-    const response = await page.request.get(apiUrl(`/care/relations/${item.relation}/medication-requests`));
-    if (response.ok()) throw new Pending(`el servidor encara les retorna (HTTP ${response.status()}); correcció de lectura de medicació d’Adri`);
-    assert([403, 404, 409].includes(response.status()), `HTTP inesperat ${response.status()}`);
+    await vanished(item);
   });
 
   await step("Canvi de sessió amb una fitxa oberta: l’altre metge no veu res de l’anterior", async () => {
