@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ApiError, api, errorMessage } from "./api";
+import { ApiError, UNAUTHORIZED_EVENT, api, errorMessage } from "./api";
 import Costs from "./features/costs/Costs";
 import Profile from "./features/profile/Profile";
 import Checkin from "./screens/Checkin";
@@ -9,7 +9,7 @@ import Onboarding from "./screens/Onboarding";
 import Today from "./screens/Today";
 import Welcome from "./screens/Welcome";
 import type { CatalogItem, Daily, Journal, Session } from "./types";
-import { ErrorState, Loading } from "./ui";
+import { Button, ErrorState, Loading } from "./ui";
 
 type Tab = "avui" | "diari" | "costs" | "perfil";
 type Overlay = { kind: "checkin"; date: string; entry: Daily | null } | { kind: "episodes" } | null;
@@ -77,7 +77,14 @@ function Private({ session, onSession }: { session: Session; onSession: (session
               setOverlay(null);
               setVersion((value) => value + 1);
             }} />
-        ) : <div className="sheet"><div className="sheet-body"><Loading /></div></div>
+        ) : (
+          <div className="sheet" role="dialog" aria-modal="true" aria-label="Registre">
+            <div className="sheet-body stack">
+              {error ? <ErrorState message={error} onRetry={loadBasics} /> : <Loading />}
+              <Button variant="ghost" onClick={() => setOverlay(null)}>Tanca</Button>
+            </div>
+          </div>
+        )
       )}
       {overlay?.kind === "episodes" && <Episodes catalog={catalog} onClose={() => { setOverlay(null); setVersion((value) => value + 1); }} />}
 
@@ -117,6 +124,12 @@ export default function App() {
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+
+  useEffect(() => {
+    const expired = () => { setSession(null); setOnboarding(false); };
+    window.addEventListener(UNAUTHORIZED_EVENT, expired);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, expired);
+  }, []);
 
   const change = useCallback((next: Session | null) => {
     setSession(next);

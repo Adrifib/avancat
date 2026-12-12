@@ -118,7 +118,7 @@ export default function Episodes({ catalog, onClose }: { catalog: CatalogItem[];
                     <div className="entry-head">
                       <strong>{formatDateTime(episode.start_at)}</strong>
                       <div className="row">
-                        <Button variant="ghost" onClick={() => setEditing({ id: episode.id, value: { ...episode } })}>Edita</Button>
+                        <Button variant="ghost" onClick={() => { const { id, ...input } = episode; setEditing({ id, value: input }); }}>Edita</Button>
                         <Button variant="danger" disabled={busy} onClick={() => remove(episode.id)}>Esborra</Button>
                       </div>
                     </div>

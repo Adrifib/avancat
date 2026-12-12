@@ -20,7 +20,7 @@
 }
 
 * { box-sizing: border-box; }
-html, body { margin: 0; overflow-x: hidden; }
+html, body { margin: 0; }
 body { min-height: 100dvh; }
 h1 { font-size: 1.6rem; margin: 0 0 .25rem; }
 h2 { font-size: 1.2rem; margin: 0 0 .5rem; }
@@ -29,7 +29,7 @@ p { margin: 0 0 .5rem; }
 img, svg { max-width: 100%; }
 
 button, input, select, textarea { font: inherit; color: inherit; }
-input, select, textarea {
+input:not([type="checkbox"]):not([type="radio"]), select, textarea {
   width: 100%; min-height: 44px; padding: .55rem .7rem; border: 1.5px solid var(--line);
   border-radius: 10px; background: var(--surface);
 }

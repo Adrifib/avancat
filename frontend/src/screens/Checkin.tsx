@@ -5,7 +5,7 @@ import { formatDate } from "../format";
 import type { CatalogItem, Daily, Session, Values } from "../types";
 import { Button, ErrorState } from "../ui";
 
-const CORE = ["fatigue", "sleep_quality", "activity", "stress"];
+const CORE = ["fatigue", "sleep_quality", "activity", "stress", "mood"];
 
 export default function Checkin({ session, catalog, date, existing, onSaved, onClose }: {
   session: Session;
@@ -51,13 +51,15 @@ export default function Checkin({ session, catalog, date, existing, onSaved, onC
           <input type="checkbox" checked={usual} onChange={(event) => setUsual(event.target.checked)} />
           <span>Avui estic com sempre</span>
         </label>
-        {fields.map((item) => (
+        {[...fields, ...catalog.filter((item) => item.id === "infection")].map((item) => (
           <div className="field" key={item.id}>
             <label htmlFor={`checkin-${item.id}`}>{item.label}</label>
             <select id={`checkin-${item.id}`} value={values[item.id] ?? ""}
               onChange={(event) => setValues({ ...values, [item.id]: event.target.value === "" ? null : Number(event.target.value) })}>
               <option value="">Sense resposta</option>
-              {item.options.map((option, index) => <option key={index} value={index}>{index} · {option}</option>)}
+              {item.kind === "ternary"
+                ? [<option key="1" value={1}>Sí</option>, <option key="0" value={0}>No</option>]
+                : item.options.map((option, index) => <option key={index} value={index}>{index} · {option}</option>)}
             </select>
           </div>
         ))}

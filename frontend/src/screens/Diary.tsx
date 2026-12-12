@@ -16,14 +16,14 @@ function Trend({ entries }: { entries: Daily[] }) {
   if (average != null && recentAverage != null) {
     const diff = recentAverage - average;
     summary = Math.abs(diff) < 0.3
-      ? "La fatiga dels últims 3 registres és similar a la de les dues últimes setmanes."
+      ? "La fatiga dels últims 3 registres és similar a la mitjana dels últims 14 registres."
       : diff > 0
-        ? "La fatiga dels últims 3 registres és més alta que la mitjana de les dues últimes setmanes."
-        : "La fatiga dels últims 3 registres és més baixa que la mitjana de les dues últimes setmanes.";
+        ? "La fatiga dels últims 3 registres és més alta que la mitjana dels últims 14 registres."
+        : "La fatiga dels últims 3 registres és més baixa que la mitjana dels últims 14 registres.";
   }
   return (
     <figure className="trend">
-      <div className="bars" role="img" aria-label={`Fatiga dels últims ${days.length} dies. ${summary}`}>
+      <div className="bars" role="img" aria-label={`Fatiga dels últims ${days.length} registres. ${summary}`}>
         {days.map((day) => (
           <div key={day.date} className="bar-slot" title={`${formatShortDate(day.date)}: ${day.values.fatigue ?? "sense resposta"}`}>
             {day.values.fatigue == null
@@ -93,7 +93,7 @@ export default function Diary({ catalog, onEdit, version }: { catalog: CatalogIt
       {forecast.data && forecast.data.outcomes.length > 0 && (
         <Card title="Confirmacions anteriors">
           <ul className="outcomes">
-            {[...forecast.data.outcomes].reverse().slice(0, 5).map((outcome) => (
+            {forecast.data.outcomes.slice(0, 5).map((outcome) => (
               <OutcomeRow key={outcome.id} window={outcome} current={outcome.worsening} onSaved={() => void forecast.reload()} />
             ))}
           </ul>

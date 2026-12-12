@@ -14,9 +14,8 @@ const SOURCES: Record<Weather["source"], string> = {
 const LEVELS = { insufficient: "Dades insuficients", preliminary: "Estimació preliminar", personal: "Ajustada a tu" };
 
 function band(score: number) {
-  if (score >= 67) return { label: "Més probable que un dia habitual", tone: "high" };
-  if (score >= 34) return { label: "Similar a un dia habitual", tone: "mid" };
-  return { label: "Menys probable que un dia habitual", tone: "low" };
+  const tone = score >= 67 ? "high" : score >= 34 ? "mid" : "low";
+  return { label: "Estimació de probabilitat d’un empitjorament autodeclarat en les pròximes 24 h", tone };
 }
 
 export function WeatherBlock({ weather }: { weather: Weather | null }) {
