@@ -140,6 +140,8 @@ def update_consents(body: Consents, user: User, conn: Db):
         # The cached forecast keeps the rounded coordinates: drop it in the same transaction.
         from backend.forecast import forget_weather
         forget_weather(conn, user["id"])
+    if not body.health:
+        conn.execute("DELETE FROM game_players WHERE user_id = ?", (user["id"],))
     conn.execute(
         "UPDATE users SET consents = ?, profile = ? WHERE id = ?",
         (json.dumps(user["consents"]), json.dumps(profile), user["id"]),
@@ -159,7 +161,7 @@ def update_profile(body: Profile, user: HealthUser, conn: Db):
 
 @router.get("/export")
 def export(user: User, conn: Db):
-    from backend import costs, forecast
+    from backend import costs, forecast, games
 
     user_id = user["id"]
     return JSONResponse({
@@ -169,6 +171,7 @@ def export(user: User, conn: Db):
         "episodes": read_episodes(conn, user_id),
         "costs": costs.export_data(conn, user_id),
         "forecast": forecast.export_data(conn, user_id),
+        "games": games.export_data(conn, user_id),
     }, headers={"Content-Disposition": 'attachment; filename="dema-millor.json"'})
 
 

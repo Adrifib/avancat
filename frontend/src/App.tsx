@@ -1,8 +1,9 @@
-import { BookHeart, House, UserRound, WalletCards } from "lucide-react";
+import { BookHeart, Flag, House, UserRound, WalletCards } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, UNAUTHORIZED_EVENT, api, errorMessage } from "./api";
 import Costs from "./features/costs/Costs";
+import Progress from "./features/gamification/Progress";
 import Profile from "./features/profile/Profile";
 import Checkin from "./screens/Checkin";
 import Diary from "./screens/Diary";
@@ -14,13 +15,14 @@ import type { CatalogItem, Daily, Journal, Session } from "./types";
 import { Button, ErrorState, Loading } from "./ui";
 import { useDialog } from "./ui/useDialog";
 
-type Tab = "avui" | "diari" | "costs" | "perfil";
+type Tab = "avui" | "diari" | "costs" | "progress" | "perfil";
 type Overlay = { kind: "checkin"; date: string; entry: Daily | null } | { kind: "episodes" } | null;
 
 const TABS: { id: Tab; label: string; icon: LucideIcon; testId: string }[] = [
   { id: "avui", label: "Avui", icon: House, testId: "nav-avui" },
   { id: "diari", label: "Diari", icon: BookHeart, testId: "nav-diari" },
   { id: "costs", label: "Cost ocult", icon: WalletCards, testId: "nav-costs" },
+  { id: "progress", label: "Progrés", icon: Flag, testId: "nav-progress" },
   { id: "perfil", label: "Perfil", icon: UserRound, testId: "nav-perfil" },
 ];
 
@@ -59,7 +61,7 @@ function Private({ session, onSession }: { session: Session; onSession: (session
         {!health && (
           <p className="banner" role="status">Has retirat el permís de salut. El diari, la predicció i el cost ocult estan bloquejats; pots reactivar-lo a Perfil.</p>
         )}
-        {error && <ErrorState message={error} onRetry={loadBasics} />}
+        {error && active !== "progress" && <ErrorState message={error} onRetry={loadBasics} />}
         {active === "avui" && (
           <Today session={session} catalog={catalog} streak={streak} entryToday={todayEntry}
             onSaved={(entry) => { setTodayEntry(entry); void api<Journal>("/daily").then((journal) => setStreak(journal.streak.current)).catch(() => undefined); }}
@@ -70,6 +72,9 @@ function Private({ session, onSession }: { session: Session; onSession: (session
           <Diary catalog={catalog} version={version} today={session.today} onEdit={(date, entry) => setOverlay({ kind: "checkin", date, entry })} />
         )}
         {active === "costs" && <Costs />}
+        {active === "progress" && (
+          <Progress today={session.today} key={`${session.today}:${version}:${todayEntry?.updated_at ?? ""}`} />
+        )}
         {active === "perfil" && <Profile session={session} onSessionChange={onSession} />}
       </main>
 
@@ -89,7 +94,7 @@ function Private({ session, onSession }: { session: Session; onSession: (session
       )}
       {overlay?.kind === "episodes" && <Episodes catalog={catalog} onClose={() => { setOverlay(null); setVersion((value) => value + 1); }} />}
 
-      <nav className="tabbar" aria-label="Seccions">
+      <nav className={health ? "tabbar tabbar-with-progress" : "tabbar"} aria-label="Seccions">
         {tabs.map((item) => (
           <button key={item.id} type="button" data-testid={item.testId} aria-current={active === item.id ? "page" : undefined}
             className={active === item.id ? "tab tab-on" : "tab"} onClick={() => { setOverlay(null); setTab(item.id); }}>

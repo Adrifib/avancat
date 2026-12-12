@@ -1,0 +1,93 @@
+.music-game {
+  display: grid;
+  gap: .85rem;
+  background: var(--grad-sky);
+}
+
+.music-heading, .music-heading h2, .music-score {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  margin: 0;
+}
+
+.music-heading button {
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 50%;
+  min-width: 44px;
+  height: 44px;
+  cursor: pointer;
+}
+
+.music-score {
+  flex-wrap: wrap;
+  font-size: .9rem;
+}
+
+.music-score strong {
+  margin-left: .25rem;
+  font-size: 1.15rem;
+}
+
+.music-game p {
+  min-height: 3em;
+  margin: 0;
+}
+
+.music-keys {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .5rem;
+  padding-bottom: 4px;
+}
+
+.music-keys button:nth-child(1) { --key: #ffc2ce; }
+.music-keys button:nth-child(2) { --key: #ffcfad; }
+.music-keys button:nth-child(3) { --key: #ffe798; }
+.music-keys button:nth-child(4) { --key: #cdebab; }
+.music-keys button:nth-child(5) { --key: #a4eadb; }
+.music-keys button:nth-child(6) { --key: #b6dcff; }
+.music-keys button:nth-child(7) { --key: #cfc6ff; }
+.music-keys button:nth-child(8) { --key: #f3c3ed; }
+
+.music-keys button {
+  position: relative;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: .3rem;
+  color: #233456;
+  background: linear-gradient(#ffffff55, transparent), var(--key);
+  border: 2px solid #ffffff99;
+  border-radius: 14px;
+  box-shadow: 0 5px 0 color-mix(in srgb, var(--key) 76%, #273353);
+  padding: .5rem 0;
+  font-size: 1.15rem;
+  font-weight: 800;
+  touch-action: manipulation;
+}
+
+.music-keys small {
+  position: absolute;
+  top: 4px;
+  left: 7px;
+  font-size: .75rem;
+  font-weight: 600;
+}
+
+.music-keys button[aria-disabled="false"] { cursor: pointer; }
+.music-keys button[data-lit="true"],
+.music-keys button[aria-disabled="false"]:active {
+  background: #25365c;
+  color: white;
+  border-color: var(--primary-light);
+  box-shadow: inset 0 0 0 4px var(--key), 0 0 14px var(--key);
+  transform: translateY(4px);
+}
+@media (max-height: 610px) and (orientation: landscape) {
+  .music-keys svg { display: none; }
+}
