@@ -19,7 +19,8 @@ def _domains(disease):
     return rows, labels, dict(signs)
 
 
-TYPE_LABELS = {"relapse": "Brot", "pseudo": "Pseudobrot", "fatigue": "Fatiga extrema", "other": "Altres"}
+TYPE_LABELS = {"relapse": "Brot", "pseudo": "Pseudobrot", "fatigue": "Fluctuació de fatiga", "other": "Altres"}
+NON_MS_TYPES = {"fatigue": "Fluctuació de cansament", "other": "Altres"}
 SOURCE_LABELS = {"suspected": "sospita del pacient", "self_reported": "declarat pel pacient",
                  "clinician_reported": "indicat per l’equip sanitari"}
 CRISIS_FOCUS = ["fatigue", "vision", "sensory", "weakness", "mobility", "pain", "concentration", "urinary"]
@@ -53,22 +54,58 @@ def _episode_view(episode, zone, labels, signs, disease):
     start = datetime.fromisoformat(episode["start_at"]).astimezone(zone)
     end = datetime.fromisoformat(episode["end_at"]).astimezone(zone) if episode.get("end_at") else None
     reported = episode.get("reported_type")
-    if disease != "ms" and reported not in (None, "other"):
-        reported = "other"
+    types = TYPE_LABELS if disease == "ms" else NON_MS_TYPES
     selected = [signs[sign] for sign in episode.get("crisis_signs") or [] if sign in signs]
     return {
         "id": episode["id"],
         "start": start.strftime("%Y-%m-%d %H:%M"),
         "end": end.strftime("%Y-%m-%d %H:%M") if end else None,
-        "type": TYPE_LABELS.get(reported),
+        "type": types.get(reported),
         "type_source": SOURCE_LABELS.get(episode.get("type_source")) if episode.get("type_source") else None,
         "signs": selected,
         "symptoms": [labels[symptom] for symptom in episode.get("symptoms") or [] if symptom in labels],
         "intensity": episode.get("intensity"),
         "impact": episode.get("impact"),
         "infection": episode.get("infection"),
-        "crisis": reported == "relapse" or bool(selected),
+        "crisis": (disease == "ms" and reported == "relapse") or bool(selected),
     }
+
+
+def snapshot_view(data):
+    """Adapta instantànies antigues al catàleg actual sense modificar el registre desat."""
+    disease = catalog.disease_of(data)
+    if disease == "ms":
+        return data
+    row_ids, labels, signs = _domains(disease)
+    sign_labels = {**signs, **{label: label for label in signs.values()}}
+    types = {**NON_MS_TYPES, **{label: label for label in NON_MS_TYPES.values()}}
+    for label in ("Fatiga extrema", TYPE_LABELS["fatigue"]):
+        types[label] = NON_MS_TYPES["fatigue"]
+
+    def episode_view(entry):
+        selected = [sign_labels[value] for value in entry["signs"] if value in sign_labels]
+        return {**entry, "signs": selected, "type": types.get(entry["type"])}
+
+    # Les frases calculades en versions prèvies poden incloure signes o tipus d'EM.
+    excluded = {"brot", "esclerosi múltiple", "uhthoff"}
+    excluded.update(label.casefold() for key, label in catalog.CRISIS_SIGNS if key not in signs)
+    excluded.update(item["label"].casefold() for item in catalog.CATALOG if item["id"] not in labels)
+
+    def compatible(line):
+        text = line.casefold()
+        return not any(term in text for term in excluded)
+
+    view = {**data, "disease_label": catalog.DISEASES[disease],
+            "rows": [{**row, "label": labels[row["id"]]} for row in data["rows"] if row["id"] in row_ids]}
+    if data["kind"] == "weekly":
+        view["title"] = "Informe setmanal de continuïtat"
+        view["episodes"] = [episode_view(entry) for entry in data["episodes"]]
+        view["summary"] = [line for line in data["summary"] if compatible(line)]
+    else:
+        view["title"] = "Informe d’episodi"
+        view["episode"] = episode_view(data["episode"])
+        view["considerations"] = [line for line in data["considerations"] if compatible(line)]
+    return view
 
 
 def _by_date(days):
