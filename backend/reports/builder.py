@@ -14,8 +14,9 @@ def _domains(disease):
         items, signs = catalog.CATALOG, catalog.CRISIS_SIGNS
     else:
         items, signs = catalog.catalog_for(disease), catalog.signs_for(disease)
-    labels = {item["id"]: item["label"] for item in items if item["category"] in {"symptom", "wellbeing"}}
-    return labels, dict(signs)
+    labels = {item["id"]: item["label"] for item in items}
+    rows = [item["id"] for item in items if item["category"] in {"symptom", "wellbeing"}]
+    return rows, labels, dict(signs)
 
 
 TYPE_LABELS = {"relapse": "Brot", "pseudo": "Pseudobrot", "fatigue": "Fatiga extrema", "other": "Altres"}
@@ -48,22 +49,25 @@ def _trend(current, previous, inverse=False):
     return "empitjora" if worse else "millora"
 
 
-def _episode_view(episode, zone, labels, signs):
+def _episode_view(episode, zone, labels, signs, disease):
     start = datetime.fromisoformat(episode["start_at"]).astimezone(zone)
     end = datetime.fromisoformat(episode["end_at"]).astimezone(zone) if episode.get("end_at") else None
+    reported = episode.get("reported_type")
+    if disease != "ms" and reported not in (None, "other"):
+        reported = "other"
+    selected = [signs[sign] for sign in episode.get("crisis_signs") or [] if sign in signs]
     return {
         "id": episode["id"],
         "start": start.strftime("%Y-%m-%d %H:%M"),
         "end": end.strftime("%Y-%m-%d %H:%M") if end else None,
-        "type": TYPE_LABELS.get(episode.get("reported_type")) if episode.get("reported_type") else None,
+        "type": TYPE_LABELS.get(reported),
         "type_source": SOURCE_LABELS.get(episode.get("type_source")) if episode.get("type_source") else None,
-        "signs": [signs[sign] for sign in episode.get("crisis_signs") or [] if sign in signs],
-        "symptoms": [labels.get(symptom, symptom) for symptom in episode.get("symptoms") or []],
+        "signs": selected,
+        "symptoms": [labels[symptom] for symptom in episode.get("symptoms") or [] if symptom in labels],
         "intensity": episode.get("intensity"),
         "impact": episode.get("impact"),
         "infection": episode.get("infection"),
-        "notes": (episode.get("notes") or "").strip(),
-        "crisis": is_crisis(episode),
+        "crisis": reported == "relapse" or bool(selected),
     }
 
 
@@ -78,7 +82,7 @@ def _row(item, dates, days):
 
 def weekly(username, week_start, days, episodes, zone_name, disease="ms"):
     """Informe de continuïtat de la setmana dilluns–diumenge que comença a ``week_start``."""
-    labels, signs = _domains(disease)
+    row_ids, labels, signs = _domains(disease)
     zone = ZoneInfo(zone_name)
     dates = [week_start + timedelta(days=offset) for offset in range(7)]
     previous = [week_start - timedelta(days=offset) for offset in range(7, 0, -1)]
@@ -87,7 +91,7 @@ def weekly(username, week_start, days, episodes, zone_name, disease="ms"):
 
     rows = []
     changes = []
-    for item in labels:
+    for item in row_ids:
         values = _row(item, dates, by_date)
         before = _row(item, previous, by_date)
         mean, prev = _mean(values), _mean(before)
@@ -101,7 +105,7 @@ def weekly(username, week_start, days, episodes, zone_name, disease="ms"):
             changes.append(labels[item])
 
     week_episodes = [
-        _episode_view(episode, zone, labels, signs) for episode in episodes
+        _episode_view(episode, zone, labels, signs, disease) for episode in episodes
         if week_start <= _local_date(episode["start_at"], zone) <= dates[-1]
     ]
     week_episodes.sort(key=lambda item: item["start"])
@@ -147,9 +151,9 @@ def weekly(username, week_start, days, episodes, zone_name, disease="ms"):
 
 def crisis(username, episode, days, zone_name, disease="ms"):
     """Informe d'una crisi: l'episode marcat com a brot i l'evolució dels 14 dies anteriors."""
-    labels, signs = _domains(disease)
+    row_ids, labels, signs = _domains(disease)
     zone = ZoneInfo(zone_name)
-    view = _episode_view(episode, zone, labels, signs)
+    view = _episode_view(episode, zone, labels, signs, disease)
     start_day = _local_date(episode["start_at"], zone)
     # 10 dies abans de l'inici i els 4 primers dies de la crisi.
     window = [start_day + timedelta(days=offset) for offset in range(-10, 4)]
@@ -157,7 +161,7 @@ def crisis(username, episode, days, zone_name, disease="ms"):
     baseline_dates = [start_day - timedelta(days=offset) for offset in range(38, 10, -1)]
     by_date = _by_date(days)
     rows = []
-    for item in (CRISIS_FOCUS if disease == "ms" else labels):
+    for item in (CRISIS_FOCUS if disease == "ms" else row_ids):
         recent = _row(item, before, by_date)
         base = _row(item, baseline_dates, by_date)
         values = _row(item, window, by_date)

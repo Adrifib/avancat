@@ -1,6 +1,8 @@
 """Dibuixa un informe (instantània JSON de builder.py) com a PDF amb format d'informe mèdic."""
 from datetime import date, datetime
 
+from backend.core import catalog
+
 from .builder import date_label, scale_value
 from .pdf import INK, MARGIN, MUTED, Document
 
@@ -80,7 +82,7 @@ def _weekly(doc, data):
     if not data["episodes"]:
         doc.paragraph("Cap episodi registrat aquesta setmana.", 10)
     for episode in data["episodes"]:
-        _episode(doc, episode)
+        _episode(doc, episode, catalog.disease_of(data))
 
     doc.heading("4. Factors de context")
     if data["context"]:
@@ -90,7 +92,7 @@ def _weekly(doc, data):
         doc.paragraph("Sense febre, calor extrema ni canvis de medicació declarats.", 10)
 
 
-def _episode(doc, episode):
+def _episode(doc, episode, disease):
     doc.need(60)
     doc.space(4)
     title = f"{episode['start']}" + (f" – {episode['end']}" if episode["end"] else " (en curs)")
@@ -102,18 +104,21 @@ def _episode(doc, episode):
         pairs.append(("Origen del tipus", episode["type_source"]))
     if episode["signs"]:
         pairs.append(("Signes declarats", ", ".join(episode["signs"])))
-    if episode["symptoms"]:
-        pairs.append(("Símptomes", ", ".join(episode["symptoms"])))
+    # Les instantànies antigues poden contenir tant codis com etiquetes.
+    labels = {item["id"]: item["label"] for item in catalog.catalog_for(disease)}
+    symptoms = [labels.get(value, value) for value in episode["symptoms"]
+                if value in labels or value in labels.values()]
+    if symptoms:
+        pairs.append(("Símptomes", ", ".join(symptoms)))
     pairs.append(("Febre o infecció", {True: "Sí", False: "No", None: "No consta"}[episode["infection"]]))
-    if episode["notes"]:
-        pairs.append(("Notes del pacient", episode["notes"]))
+    # El text lliure també pot contenir identificadors privats en instantànies antigues.
     doc.fields(pairs, label_width=130)
 
 
 def _crisis(doc, data):
     episode = data["episode"]
     doc.heading("1. Episodi declarat")
-    _episode(doc, episode)
+    _episode(doc, episode, catalog.disease_of(data))
 
     doc.heading("2. Evolució: 10 dies abans i primers dies de l’episodi")
     if data["rows"]:
