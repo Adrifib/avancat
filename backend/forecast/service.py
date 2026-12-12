@@ -240,21 +240,22 @@ def _window_for(conn, user_id, as_of, features):
 
 def issue(conn, user, as_of, weather=None) -> dict:
     """Emite (o revisa) la predicción para ``as_of``. Sin llamadas de red."""
-    as_of = _as_of(as_of)
+    instant = to_utc(as_of)  # precisión real: el diario guarda microsegundos
+    as_of = _as_of(as_of)    # lo que se persiste va truncado al segundo
     user_id = user["id"]
     profile = _profile(user)
     if weather is None:
         weather = resolve_weather(conn, user, as_of, allow_network=False)
     else:
         weather = normalize_weather(weather)
-    features, meta = build_features(_read_days(conn, user_id), profile, weather, as_of)
+    features, meta = build_features(_read_days(conn, user_id), profile, weather, instant)
     model = ensure_model(conn, user, as_of)
     if not meta["sufficient"]:
         return _build_prediction(None, None, as_of, model, features, meta, weather)
     window = _window_for(conn, user_id, as_of, features)
     if window is None:
         return _build_prediction(None, None, as_of, model, features, meta, weather)
-    fingerprint = _digest([features, model["revision"], weather])
+    fingerprint = _digest([features, model["revision"], weather, meta["coverage"]])
     last = conn.execute(
         "SELECT fingerprint, payload FROM forecast_predictions WHERE window_id = ? AND user_id = ? "
         "ORDER BY generated_at DESC, rowid DESC LIMIT 1",
@@ -331,9 +332,10 @@ def _qualifying_episodes(conn, user_id, as_of):
 
 
 def forecast_state(conn, user, as_of, weather=None) -> dict:
+    instant = to_utc(as_of)
     as_of = _as_of(as_of)
     user_id = user["id"]
-    current = issue(conn, user, as_of, weather)
+    current = issue(conn, user, instant, weather)
     model = ensure_model(conn, user, as_of)
     stamp = iso(as_of)
     rows = conn.execute(
