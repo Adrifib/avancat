@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { ApiError, api, errorMessage, write } from "../../api";
-import type { Consent, Journal, Session } from "../../types";
+import type { CatalogItem, Consent, Journal, Session } from "../../types";
 import "./Profile.css";
 
 const cities = ["Barcelona", "Girona", "Lleida", "Tarragona"];
@@ -105,6 +105,11 @@ export default function Profile({ session, onSessionChange }: {
       </section>
 
       {consents.health && <Streak key={user.id} today={session.today} onUnauthorized={signOut} />}
+
+      {consents.health && (
+        <Personal key={JSON.stringify([user.id, profile.favorites, profile.baseline])} session={session}
+          onSaved={(next) => { onSessionChange(next); setNotice("Símptomes i referència desats."); }} />
+      )}
 
       <section className="profile-section" aria-labelledby="profile-preferences">
         <h2 id="profile-preferences">Preferències</h2>
@@ -227,6 +232,83 @@ function Streak({ today, onUnauthorized }: { today: string; onUnauthorized: () =
           </button>
         </div>
       ) : <p role="status">Carregant la ratxa…</p>}
+    </section>
+  );
+}
+
+const BASELINE_IDS = ["fatigue", "sleep_quality", "activity", "stress", "mood"];
+
+function Personal({ session, onSaved }: { session: Session; onSaved: (session: Session) => void }) {
+  const { profile } = session;
+  const [catalog, setCatalog] = useState<CatalogItem[] | null>(null);
+  const [favorites, setFavorites] = useState<string[]>(profile.favorites ?? []);
+  const [baseline, setBaseline] = useState<Record<string, number | null>>({ ...(profile.baseline ?? {}) });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api<CatalogItem[]>("/catalog", { signal: controller.signal }).then(
+      (items) => { if (!controller.signal.aborted) setCatalog(items); },
+      (failure: unknown) => { if (!controller.signal.aborted) setError(errorMessage(failure)); },
+    );
+    return () => controller.abort();
+  }, []);
+
+  const symptoms = catalog?.filter((item) => item.category === "symptom" && item.id !== "fatigue") ?? [];
+  const reference = (catalog ?? []).filter((item) => [...BASELINE_IDS, ...favorites].includes(item.id) && item.kind === "ordinal");
+
+  function toggle(id: string) {
+    setFavorites((current) => current.includes(id) ? current.filter((value) => value !== id) : current.length < 2 ? [...current, id] : current);
+  }
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    const kept = Object.fromEntries(Object.entries(baseline).filter(([id]) => reference.some((item) => item.id === id)));
+    try {
+      onSaved(await write<Session>("/profile", { ...profile, favorites, baseline: kept }));
+    } catch (failure) {
+      setError(errorMessage(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="profile-section" aria-labelledby="profile-personal">
+      <h2 id="profile-personal">Símptomes favorits i referència</h2>
+      {!catalog && !error && <p role="status">Carregant el catàleg…</p>}
+      {error && <p role="alert">{error}</p>}
+      {catalog && (
+        <form onSubmit={save} className="profile-fields">
+          <fieldset className="profile-field">
+            <legend>Fins a 2 símptomes per afegir al registre diari</legend>
+            {symptoms.map((item) => (
+              <label key={item.id} className="profile-check">
+                <input type="checkbox" checked={favorites.includes(item.id)}
+                  disabled={!favorites.includes(item.id) && favorites.length >= 2} onChange={() => toggle(item.id)} />
+                {item.label}
+              </label>
+            ))}
+          </fieldset>
+          <p>Com et trobes en un dia habitual? La predicció compara cada registre amb aquesta referència.</p>
+          {reference.map((item) => (
+            <label key={item.id} className="profile-field">
+              {item.label} (habitual)
+              <select aria-label={`${item.label} (habitual)`} value={baseline[item.id] ?? ""}
+                onChange={(event) => setBaseline({ ...baseline, [item.id]: event.target.value === "" ? null : Number(event.target.value) })}>
+                <option value="">Sense resposta</option>
+                {item.options.map((option, index) => <option key={index} value={index}>{index} · {option}</option>)}
+              </select>
+            </label>
+          ))}
+          <button type="submit" className="profile-button" disabled={busy} data-testid="profile-personal-save">
+            Desa els símptomes i la referència
+          </button>
+        </form>
+      )}
     </section>
   );
 }
