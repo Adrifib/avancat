@@ -141,14 +141,15 @@ export default function Voice({ session, catalog, existing, status, onSaved, onC
     dialog.current?.querySelector<HTMLElement>("h2")?.focus();
   }, [step.kind, dialog]);
 
+  /** Only what was heard and confirmed: anything not said stays unanswered, never copied from an earlier entry. */
   function draft(): Daily {
     const chosen = Object.fromEntries(Object.entries(answers.values).filter(([, value]) => value != null));
     return {
       date: session.today,
       timezone: session.profile.timezone,
-      values: { ...existing?.values, ...chosen },
-      usual: answers.usual || (existing?.usual ?? false),
-      worsening: answers.worsening ?? existing?.worsening ?? null,
+      values: chosen,
+      usual: answers.usual,
+      worsening: answers.worsening,
       complete: false,
       weather: null,
       updated_at: "",
@@ -220,7 +221,7 @@ export default function Voice({ session, catalog, existing, status, onSaved, onC
           <>
             <ErrorState message={step.message} />
             {voiceSupported() && <Button className="btn-block voice-big" onClick={() => void start()}><Mic size={24} aria-hidden="true" />Torna a parlar</Button>}
-            <Button variant="secondary" className="btn-block voice-big" onClick={() => setStep({ kind: "form", draft: draft() })}>Fes el registre a mà</Button>
+            <Button variant="secondary" className="btn-block voice-big" onClick={() => setStep({ kind: "form", draft: existing ?? draft() })}>Fes el registre a mà</Button>
           </>
         )}
 
@@ -276,7 +277,7 @@ export default function Voice({ session, catalog, existing, status, onSaved, onC
                 </li>
               )}
             </ul>
-            {existing && <p className="note">El que ja havies registrat avui es conserva; només canvia el que veus aquí.</p>}
+            {existing && <p className="note">En desar, se substitueix el registre d’avui: el que no hagis dit quedarà en blanc.</p>}
             {failure && <ErrorState message={failure} />}
             {!nothing && (
               <Button className="btn-block voice-big" disabled={busy} data-testid="voice-confirm" onClick={() => void confirm()}>
