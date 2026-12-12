@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api, errorMessage, write } from "../api";
+import { DISEASE_IDS, DISEASE_LABELS, isDiseaseId, useDiseases } from "../diseases";
 import { approximateLocation } from "../location";
 import type { CatalogItem, Session } from "../types";
 import { Button, ErrorState } from "../ui";
+import "./Onboarding.css";
 
 const sensitivity = ["Gens", "Una mica", "Bastant", "Molt"];
 // Sleep has its own question (typical_sleep).
@@ -24,6 +26,15 @@ export default function Onboarding({ session, onSession, onDone }: { session: Se
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const [usual, setUsual] = useState<Record<string, number | null>>({ ...(session.profile.baseline ?? {}) });
   const [gps, setGps] = useState(session.profile.location?.mode === "gps" ? session.profile.location : null);
+  // La malaltia es tria una sola vegada i sense preselecció: després no es pot canviar.
+  const locked = isDiseaseId(session.profile.disease) ? session.profile.disease : null;
+  const [disease, setDisease] = useState<string>(locked ?? "");
+  const diseases = useDiseases();
+  const ms = disease === "ms";
+  const questions = useMemo(() => {
+    const own = diseases?.find((item) => item.id === disease)?.catalog;
+    return own && own.length ? own : catalog;
+  }, [diseases, disease, catalog]);
 
   useEffect(() => {
     if (step !== "survey") return;
@@ -65,15 +76,21 @@ export default function Onboarding({ session, onSession, onDone }: { session: Se
   }
 
   async function finish(skip: boolean) {
+    if (!disease) {
+      setError("Tria la teva malaltia per continuar: l’app s’hi adapta.");
+      document.getElementById("disease-title")?.scrollIntoView({ block: "center" });
+      return;
+    }
     setBusy(true);
     setError(null);
     const { consents: _ignored, ...current } = session.profile as typeof session.profile & { consents?: unknown };
-    const profile = { ...current, complete: true };
+    const profile = { ...current, complete: true, disease };
     if (!skip) {
       Object.assign(profile, {
-        diagnosis: answers.diagnosis || null,
-        heat_sensitivity: answers.heat_sensitivity,
-        cold_sensitivity: answers.cold_sensitivity,
+        // Subtipus i sensibilitat a la temperatura només tenen sentit en esclerosi múltiple.
+        diagnosis: ms ? answers.diagnosis || null : null,
+        heat_sensitivity: ms ? answers.heat_sensitivity : null,
+        cold_sensitivity: ms ? answers.cold_sensitivity : null,
         typical_sleep: answers.typical_sleep,
         prior_frequency: answers.prior_frequency || null,
         baseline: Object.fromEntries(Object.entries(usual).filter(([, value]) => value !== null)),
@@ -127,8 +144,25 @@ export default function Onboarding({ session, onSession, onDone }: { session: Se
       ) : (
         <section className="stack">
           <h1>Unes preguntes ràpides</h1>
-          <p className="lead">Opcionals. Ajuden a ajustar la referència inicial.</p>
-          <label className="field">Tipus d’esclerosi múltiple
+          <fieldset className="choice disease-choice" data-testid="onboarding-disease" aria-describedby="disease-help">
+            <legend id="disease-title">Quina malaltia tens? <span className="required">(obligatori)</span></legend>
+            <p className="note" id="disease-help" style={{ margin: 0 }}>
+              {locked ? "Ja la vas triar i no es pot canviar." : "L’app adapta els símptomes, els avisos i la previsió a la teva malaltia. Després no es pot canviar."}
+            </p>
+            <div className="disease-options" role="radiogroup" aria-labelledby="disease-title">
+              {DISEASE_IDS.map((id) => {
+                const on = disease === id;
+                const label = diseases?.find((item) => item.id === id)?.label ?? DISEASE_LABELS[id];
+                return (
+                  <button key={id} type="button" role="radio" aria-checked={on} disabled={Boolean(locked) && !on}
+                    className={`disease-option${on ? " disease-option-on" : ""}`} data-testid={`disease-${id}`}
+                    onClick={() => { if (!locked) { setDisease(id); setError(null); } }}>{label}</button>
+                );
+              })}
+            </div>
+          </fieldset>
+          <p className="lead">La resta de preguntes són opcionals. Ajuden a ajustar la referència inicial.</p>
+          {ms && <label className="field">Tipus d’esclerosi múltiple
             <select aria-label="Tipus d’esclerosi múltiple" value={answers.diagnosis} onChange={(event) => setAnswers({ ...answers, diagnosis: event.target.value })}>
               <option value="">Prefereixo no dir-ho</option>
               <option value="rrms">Remitent-recurrent</option>
@@ -136,9 +170,9 @@ export default function Onboarding({ session, onSession, onDone }: { session: Se
               <option value="ppms">Primària progressiva</option>
               <option value="unknown">No ho sé</option>
             </select>
-          </label>
-          {scale("heat_sensitivity", "La calor t’afecta?")}
-          {scale("cold_sensitivity", "El fred t’afecta?")}
+          </label>}
+          {ms && scale("heat_sensitivity", "La calor t’afecta?")}
+          {ms && scale("cold_sensitivity", "El fred t’afecta?")}
           <label className="field">Com dorms normalment?
             <select aria-label="Com dorms normalment?" value={answers.typical_sleep ?? ""} onChange={(event) => setAnswers({ ...answers, typical_sleep: event.target.value === "" ? null : Number(event.target.value) })}>
               <option value="">Sense resposta</option>
@@ -151,11 +185,11 @@ export default function Onboarding({ session, onSession, onDone }: { session: Se
               <option value="never">Mai</option><option value="rare">Rarament</option><option value="monthly">Cada mes</option><option value="weekly">Cada setmana</option><option value="unknown">No ho sé</option>
             </select>
           </label>
-          {catalog.length > 0 && (
+          {questions.length > 0 && disease && (
             <fieldset className="choice stack" data-testid="onboarding-usual">
               <legend>Com és un dia normal per a tu?</legend>
               <p className="note" style={{ margin: 0 }}>Si ara passes una mala ratxa, respon pensant en els teus dies habituals: així la previsió no pren el que és dolent com a normal.</p>
-              {catalog.filter((item) => USUAL_IDS.includes(item.id)).map((item) => (
+              {questions.filter((item) => USUAL_IDS.includes(item.id)).map((item) => (
                 <label key={item.id} className="field">{item.label} en un dia normal
                   <select aria-label={`${item.label} en un dia normal`} value={usual[item.id] ?? ""}
                     onChange={(event) => setUsual({ ...usual, [item.id]: event.target.value === "" ? null : Number(event.target.value) })}>
@@ -180,7 +214,7 @@ export default function Onboarding({ session, onSession, onDone }: { session: Se
               {gps && <p className="note" role="status" style={{ margin: 0 }}>Farem servir la teva ubicació aproximada (uns 10 km).</p>}
             </>
           )}
-          <Button disabled={busy} onClick={() => finish(false)}>Desa i comença</Button>
+          <Button disabled={busy} onClick={() => finish(false)} data-testid="onboarding-save">Desa i comença</Button>
           <Button variant="ghost" disabled={busy} onClick={() => finish(true)}>Salta les preguntes</Button>
         </section>
       )}

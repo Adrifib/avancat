@@ -11,6 +11,7 @@ import { useReminderClick, useReminderOwner } from "./features/reminders/push";
 import Checkin from "./screens/Checkin";
 import Diary from "./screens/Diary";
 import Episodes from "./screens/Episodes";
+import { diseaseOf } from "./diseases";
 import Onboarding from "./screens/Onboarding";
 import Today from "./screens/Today";
 import Voice, { voiceSupported } from "./screens/Voice";
@@ -131,7 +132,7 @@ function Private({ session, onSession }: { session: Session; onSession: (session
           <PendingSheet error={error} onRetry={loadBasics} onClose={() => setOverlay(null)} />
         )
       )}
-      {overlay?.kind === "episodes" && <Episodes catalog={catalog} crisis={overlay.crisis} onClose={() => { setOverlay(null); setVersion((value) => value + 1); }} />}
+      {overlay?.kind === "episodes" && <Episodes catalog={catalog} crisis={overlay.crisis} disease={diseaseOf(session.profile) ?? "ms"} onClose={() => { setOverlay(null); setVersion((value) => value + 1); }} />}
 
       {/* The assistant is always at hand: fixed above the tab bar on every section. */}
       {voiceAvailable && (
