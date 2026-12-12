@@ -35,6 +35,17 @@ La PWA React consume `/api/v1` en su propio origen. En desarrollo Vite reenvía 
 
 `Episode` usa timestamps UTC, `symptoms` arreglo de IDs, `intensity` 1-3, `impact` 0-3, `infection` true/false/null y `classification` self_reported/pending_review. Las operaciones de episodios no generan etiquetas por sí solas.
 
+## Asistente de voz
+
+| Método y ruta | Entrada | Salida |
+|---|---|---|
+| GET /assistant | vacío | `{transcription:boolean,max_seconds}` |
+| POST /assistant/voice | cuerpo binario `audio/*` (webm, ogg, mp4 o wav; máximo 3 MB y 60 s) | `{transcript,values,mentioned,usual,worsening}` |
+
+Ambas exigen sesión y consentimiento de salud; el POST pasa además la comprobación de `Origin`. La voz se transcribe en el propio servidor con Whisper (faster-whisper, CPU, idioma fijo `ca`) y el audio no se guarda. Los síntomas se reconocen con reglas locales (`backend/assistant/rules.py`); no se llama a ningún servicio externo. `values` solo contiene niveles dichos explícitamente; `mentioned` son campos nombrados sin nivel, que la persona elige en la pantalla de confirmación. El endpoint no escribe en el registro: la confirmación usa `PUT /daily/{date}`.
+
+Errores: 413 (tamaño o duración), 422 (no es audio, ilegible o sin voz), 429 (límite de uso por usuario, IP o global diario; variables `DEMA_VOICE_*`), 503 (sin modelo o cola llena). Sin `DEMA_WHISPER_MODEL` el botón no se muestra.
+
 ## Predicción
 
 | Método y ruta | Entrada | Salida |

@@ -88,3 +88,11 @@ export type Forecast = {
   outcomes: Outcome[];
   model: { label_count: number; version: string; revision: string | number };
 };
+export type VoiceStatus = { transcription: boolean; max_seconds: number };
+export type VoiceResult = {
+  transcript: string;
+  values: Record<string, number>;
+  mentioned: string[];
+  usual: boolean;
+  worsening: boolean | null;
+};

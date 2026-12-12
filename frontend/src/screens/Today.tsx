@@ -1,14 +1,16 @@
 import {
-  Activity, CalendarCheck, Cloud, CloudSun, Database, FlaskConical, Flame, HeartPulse, Info, ShieldCheck, Sparkles, Sun,
+  Activity, CalendarCheck, Cloud, CloudSun, Database, FlaskConical, Flame, HeartPulse, Info, Mic, ShieldCheck, Sparkles, Sun,
   ThermometerSun, TrendingDown, TrendingUp,
 } from "lucide-react";
+import { useState } from "react";
 import { api } from "../api";
 import { formatDateTime, formatLongDate, formatNumber, formatSigned, formatTime, plural } from "../format";
-import type { CatalogItem, ConfidenceLevel, Daily, EpisodeType, Forecast, Session, Weather } from "../types";
+import type { CatalogItem, ConfidenceLevel, Daily, EpisodeType, Forecast, Session, VoiceStatus, Weather } from "../types";
 import { Button, ErrorState, Loading } from "../ui";
 import Gauge from "../ui/Gauge";
 import { useLoad } from "../ui/useLoad";
 import CheckinForm from "./CheckinForm";
+import Voice, { voiceSupported } from "./Voice";
 
 const SOURCES: Record<Weather["source"], string> = {
   forecast: "Previsió",
@@ -95,6 +97,11 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
 }) {
   const { data, error, loading, reload } = useLoad(() => api<Forecast>("/predictions"), [entryToday?.updated_at]);
   const prediction = data?.current;
+  const voice = useLoad(() => api<VoiceStatus>("/assistant"), []);
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  // Remounts the inline form after a voice save so it shows the new answers.
+  const [voiceSaves, setVoiceSaves] = useState(0);
+  const assistant = voice.data;
   const firstName = session.user.name && session.user.name !== "Sense nom" ? session.user.name.split(" ")[0] : null;
   const level = prediction?.score != null ? band(prediction.score) : null;
 
@@ -116,6 +123,17 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
           <span className="streak" data-testid="today-streak"><Flame size={18} aria-hidden="true" />{plural(streak, "dia", "dies")}<span className="sr-only"> seguits amb registre</span></span>
         )}
       </div>
+
+      {assistant?.transcription && voiceSupported() && (
+        <button type="button" className="voice-cta" data-testid="voice-open" disabled={catalog.length === 0} onClick={() => setVoiceOpen(true)}>
+          <span className="voice-cta-icon" aria-hidden="true"><Mic size={36} /></span>
+          <span>Explica com et trobes<small>Toca i parla</small></span>
+        </button>
+      )}
+      {voiceOpen && assistant && (
+        <Voice session={session} catalog={catalog} existing={entryToday} status={assistant}
+          onSaved={(entry) => { setVoiceSaves((value) => value + 1); onSaved(entry); }} onClose={() => setVoiceOpen(false)} />
+      )}
 
       {loading && !data && <Loading label="Calculant l’estimació…" />}
       {error && <ErrorState message={error} onRetry={reload} />}
@@ -215,7 +233,7 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
         </div>
         <p className="muted" style={{ marginTop: ".25rem" }}>Toca els símptomes que vulguis registrar.</p>
         {catalog.length > 0
-          ? <CheckinForm key={session.today} session={session} catalog={catalog} date={session.today} existing={entryToday} onSaved={onSaved} />
+          ? <CheckinForm key={`${session.today}:${voiceSaves}`} session={session} catalog={catalog} date={session.today} existing={entryToday} onSaved={onSaved} />
           : <Loading label="Preparant el registre…" />}
       </section>
 
