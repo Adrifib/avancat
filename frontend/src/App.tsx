@@ -64,8 +64,9 @@ function Private({ session, onSession }: { session: Session; onSession: (session
 
   useEffect(() => { void loadBasics(); }, [loadBasics, version]);
 
-  const tabs = health ? TABS : TABS.filter((item) => item.id === "perfil");
-  const active = health ? tab : "perfil";
+  // La comunitat no fa servir dades de salut: es manté encara que es retiri aquest permís.
+  const tabs = health ? TABS : TABS.filter((item) => item.id === "perfil" || item.id === "comunitat");
+  const active = health || tab === "comunitat" ? tab : "perfil";
 
   return (
     <div className={voiceAvailable ? "app has-voice" : "app"}>

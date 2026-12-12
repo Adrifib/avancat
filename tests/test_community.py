@@ -405,6 +405,23 @@ class ProfessionalWebTests(Base):
         with patch.dict("os.environ", {"DEMA_PRO_DEMO": "0"}):
             self.call("POST", "/pro/auth/demo", 404)
 
+    def test_patient_demo_starts_with_fictitious_care_team(self):
+        self.call("POST", "/auth/demo")
+        relations = {item["counterpart"]["username"]: item for item in self.call("GET", "/care/relations").json()}
+        serra, roca = relations["serra_neurologia"], relations["roca_infermeria"]
+        self.assertEqual((serra["status"], serra["unread"]), ("active", 2))
+        self.assertTrue(serra["counterpart"]["fictitious"])
+        self.assertIn("[Fictici]", serra["professional_contact"]["center"])
+        self.assertEqual((roca["status"], roca["can_answer"]), ("pending", True))
+        thread = self.call("GET", f"/care/relations/{serra['id']}/messages").json()
+        self.assertTrue(all(message["body"].startswith("[Fictici]") for message in thread))
+
+    def test_patient_demo_care_team_can_be_disabled(self):
+        from unittest.mock import patch
+        with patch.dict("os.environ", {"DEMA_DEMO_CARE": "0"}):
+            self.call("POST", "/auth/demo")
+        self.assertEqual(self.call("GET", "/care/relations").json(), [])
+
 
 if __name__ == "__main__":
     unittest.main()
