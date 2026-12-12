@@ -82,6 +82,9 @@ def seed_pro_demo(conn, professional_id):
         add_message(conn, row, professional_id, "[Fictici] Gràcies per avisar. Ho comentem a la propera visita.")
         add_medication_request(conn, row["id"], "renewal", "[Fictici] Medicació habitual",
                                "[Fictici] Em queden pastilles per a una setmana.")
+        from backend.reports.demo import seed_history
+
+        seed_history(conn, row["patient_id"])
     request_relation(conn, patient("jordi_demo"), professional_id, "patient")
 
 
@@ -104,6 +107,10 @@ def seed_patient_demo(conn, patient_id):
     active = request_relation(conn, patient_id, serra, "professional")
     if active is not None:
         transition(conn, active["id"], "active", "accepted_at")
+        # A la demo, el pacient comparteix els informes amb la seva neuròloga.
+        conn.execute("UPDATE care_relations SET permissions = ? WHERE id = ?",
+                     (json.dumps({"daily": False, "episodes": False, "predictions": False, "costs": False,
+                                  "reports": True}), active["id"]))
         row = relation(conn, active["id"])
         add_message(conn, row, serra, "[Fictici] Hola! Sóc la teva neuròloga de demo. Per aquí em pots escriure dubtes no urgents.")
         add_message(conn, row, patient_id, "[Fictici] Gràcies! Aquesta setmana he tingut més fatiga a la tarda.")

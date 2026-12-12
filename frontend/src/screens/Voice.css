@@ -45,3 +45,9 @@
 .voice-item-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; margin-bottom: .5rem; }
 .voice-ask { font-weight: 700; color: var(--warn); }
 .voice .chip { min-height: 56px; font-size: 1.125rem; }
+
+/* In a forum channel the message box sits at the bottom: keep the button, smaller and above it. */
+body:has(.forum-composer) .voice-fab {
+  left: auto; right: 12px; transform: none; bottom: calc(194px + env(safe-area-inset-bottom));
+  width: 56px; padding: 0; justify-content: center; gap: 0; font-size: 0;
+}

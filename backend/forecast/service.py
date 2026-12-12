@@ -338,7 +338,10 @@ def _qualifying_episodes(conn, user_id, as_of):
             continue
         intensity = number(episode.get("intensity")) or 0.0
         impact = number(episode.get("impact")) or 0.0
-        if intensity < 2 and impact < 2:
+        # Un brot marcat pel pacient (tipus «relapse» o signes de crisi) compta sempre, sigui quina sigui la
+        # intensitat: suggereix «empitjorament» a les finestres que el cobreixen perquè el pacient ho confirmi.
+        crisis = episode.get("reported_type") == "relapse" or bool(episode.get("crisis_signs"))
+        if intensity < 2 and impact < 2 and not crisis:
             continue
         try:
             start = to_utc(episode["start_at"])

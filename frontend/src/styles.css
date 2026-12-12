@@ -332,3 +332,13 @@ dd { margin: 0; font-weight: 700; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; animation: none !important; }
 }
+
+/* Brot o crisi a l'episodi */
+.crisis-box { border: 1px solid var(--line); border-radius: 18px; padding: .8rem; background: var(--bg-2); display: flex; flex-direction: column; gap: .5rem; }
+.crisis-box legend { float: left; width: 100%; margin-bottom: .25rem; }
+.forecast-what { margin: 0; }
+.forecast-what summary { cursor: pointer; font-weight: 700; }
+.forecast-what ul { margin: .4rem 0 0; padding-left: 1.1rem; }
+.values-quiet { margin-top: .35rem; font-size: .875rem; color: var(--muted); }
+.values-quiet summary { cursor: pointer; font-weight: 600; min-height: 32px; display: flex; align-items: center; }
+.values-quiet .values { margin-top: .35rem; }

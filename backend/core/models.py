@@ -14,7 +14,9 @@ from pydantic import (
     model_validator,
 )
 
-from .catalog import CATALOG_IDS, COMPLETENESS_IDS, FAVORITE_IDS, TERNARY_IDS
+import json
+
+from .catalog import CATALOG_IDS, COMPLETENESS_IDS, CRISIS_SIGN_IDS, FAVORITE_IDS, TERNARY_IDS
 
 
 DEFAULT_TIMEZONE = "Europe/Madrid"
@@ -163,7 +165,7 @@ class DailyInput(Input):
         return self.usual is not None or sum(self.values.get(key) is not None for key in COMPLETENESS_IDS) >= 4
 
 
-PROVENANCE_FIELDS = ("symptom_change", "reported_type", "type_source")
+PROVENANCE_FIELDS = ("symptom_change", "reported_type", "type_source", "crisis_signs")
 SERVER_EPISODE_FIELDS = ("recorded_at", "updated_at")
 
 
@@ -181,10 +183,20 @@ class EpisodeInput(Input):
     symptom_change: Literal["new", "usual_worse", "unknown"] | None = None
     reported_type: Literal["relapse", "pseudo", "fatigue", "other"] | None = None
     type_source: Literal["suspected", "self_reported", "clinician_reported"] | None = None
+    # Signes d'una possible crisi (pèrdua de visió, d'audició...). Llista buida o null: cap. Ometre'l en un
+    # PUT conserva el valor guardat.
+    crisis_signs: list[Literal[CRISIS_SIGN_IDS]] | None = None
     # Atributos de servidor. Se aceptan para que un cliente pueda reenviar el Episode leído, pero se
     # ignoran: el servidor genera siempre los timestamps UTC.
     recorded_at: Annotated[str | None, Field(exclude=True)] = None
     updated_at: Annotated[str | None, Field(exclude=True)] = None
+
+    @field_validator("crisis_signs")
+    @classmethod
+    def check_crisis_signs(cls, values):
+        if values is not None and len(set(values)) != len(values):
+            raise ValueError("Invalid crisis signs")
+        return values or None
 
     @field_validator("symptoms")
     @classmethod
@@ -210,7 +222,10 @@ class EpisodeInput(Input):
 
     def provenance(self):
         """Campos de procedencia presentes en la petición (los omitidos se conservan al editar)."""
-        return {name: getattr(self, name) for name in PROVENANCE_FIELDS if name in self.model_fields_set}
+        values = {name: getattr(self, name) for name in PROVENANCE_FIELDS if name in self.model_fields_set}
+        if values.get("crisis_signs") is not None:
+            values["crisis_signs"] = json.dumps(values["crisis_signs"])
+        return values
 
     def as_record(self):
         record = self.model_dump(exclude=set(PROVENANCE_FIELDS))

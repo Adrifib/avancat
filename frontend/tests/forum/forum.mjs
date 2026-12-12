@@ -66,13 +66,12 @@ async function run(browser, origin) {
       await document.fonts.ready;
       return document.documentElement.scrollWidth;
     });
-    const sheet = await page.getByRole("dialog").evaluate((dialog) => ({ width: dialog.clientWidth, content: dialog.scrollWidth }));
-    assert(width <= viewport.width && sheet.content <= sheet.width, `${where} desborda a ${viewport.width}px`);
+    assert(width <= viewport.width, `${where} desborda a ${viewport.width}px`);
   }
 
   let published;
   const body = "Una publicació fictícia <img src=x alt=HTML-de-prova>";
-  const forum = page.getByRole("dialog", { name: "Comunitat" });
+  const forum = page.getByRole("region", { name: "Fòrum de la comunitat" });
   await step("Crear un compte amb nom públic i obrir General a 390 × 844", async () => {
     await beginRegistration(privateAlias, privateName);
     await typeUsername(username, null);
@@ -83,7 +82,7 @@ async function run(browser, origin) {
     await page.getByText("Dades de salut", { exact: true }).click();
     await button("Continua").click();
     await button("Salta les preguntes").click();
-    await button("Comunitat").click();
+    await page.getByTestId("nav-comunitat").click();
     await forum.getByRole("heading", { name: "Canals", exact: true }).waitFor();
     await noOverflow("Canals");
     const posts = await request("GET", generalPosts, () => forum.getByRole("button", { name: "General", exact: true }).click());
@@ -120,8 +119,8 @@ async function run(browser, origin) {
       readerPage.setDefaultTimeout(10_000);
       await readerPage.goto(origin);
       await readerPage.getByTestId("welcome-demo").click();
-      await readerPage.getByRole("button", { name: "Comunitat", exact: true }).click();
-      const readerForum = readerPage.getByRole("dialog", { name: "Comunitat" });
+      await readerPage.getByTestId("nav-comunitat").click();
+      const readerForum = readerPage.getByRole("region", { name: "Fòrum de la comunitat" });
       await readerForum.getByRole("button", { name: "General", exact: true }).click();
       const article = readerForum.getByRole("article").filter({ hasText: body });
       await article.getByText(username, { exact: true }).waitFor();
@@ -132,7 +131,8 @@ async function run(browser, origin) {
       assert.equal(response.status(), 200);
       const { posts } = await response.json();
       const post = posts.find(({ id }) => id === published.id);
-      assert.deepEqual(Object.keys(post.author).sort(), ["badge", "fictitious", "username"]);
+      assert.deepEqual(Object.keys(post.author).sort(), ["avatar", "badge", "fictitious", "username"]);
+      assert.equal(post.author.avatar, null);
       assert.equal(post.mine, false);
       assert(!JSON.stringify(post).includes(privateAlias) && !JSON.stringify(post).includes(privateName));
     } finally {
@@ -166,9 +166,6 @@ async function run(browser, origin) {
     assert.equal(removed.status(), 204);
     await article.waitFor({ state: "hidden" });
     await forum.getByRole("status").filter({ hasText: "Publicació suprimida." }).waitFor();
-    await button("Tornar").click();
-    await forum.waitFor({ state: "hidden" });
-    assert(await button("Comunitat").evaluate((entry) => entry === document.activeElement));
   });
 
   await step("Rebutjar un nom ocupat i un de reservat sense perdre el formulari", async () => {

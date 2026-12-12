@@ -19,7 +19,7 @@ import { useDialog } from "./ui/useDialog";
 import { useLoad } from "./ui/useLoad";
 
 type Tab = "avui" | "diari" | "comunitat" | "costs" | "progress" | "perfil";
-type Overlay = { kind: "checkin"; date: string; entry: Daily | null } | { kind: "episodes" } | null;
+type Overlay = { kind: "checkin"; date: string; entry: Daily | null } | { kind: "episodes"; crisis: boolean } | null;
 
 const TABS: { id: Tab; label: string; icon: LucideIcon; testId: string }[] = [
   { id: "avui", label: "Avui", icon: House, testId: "nav-avui" },
@@ -80,7 +80,7 @@ function Private({ session, onSession }: { session: Session; onSession: (session
         {active === "avui" && (
           <Today session={session} catalog={catalog} streak={streak} entryToday={todayEntry}
             onSaved={saveToday} formKey={voiceSaves} voiceAvailable={voiceAvailable} listening={voiceOpen}
-            onEpisodes={() => setOverlay({ kind: "episodes" })}
+            onEpisodes={(crisis = false) => setOverlay({ kind: "episodes", crisis })}
             onDiary={() => setTab("diari")} />
         )}
         {active === "diari" && (
@@ -108,7 +108,7 @@ function Private({ session, onSession }: { session: Session; onSession: (session
           <PendingSheet error={error} onRetry={loadBasics} onClose={() => setOverlay(null)} />
         )
       )}
-      {overlay?.kind === "episodes" && <Episodes catalog={catalog} onClose={() => { setOverlay(null); setVersion((value) => value + 1); }} />}
+      {overlay?.kind === "episodes" && <Episodes catalog={catalog} crisis={overlay.crisis} onClose={() => { setOverlay(null); setVersion((value) => value + 1); }} />}
 
       {/* The assistant is always at hand: fixed above the tab bar on every section. */}
       {voiceAvailable && (

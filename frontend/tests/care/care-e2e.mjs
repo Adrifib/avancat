@@ -108,9 +108,67 @@ async function run(browser, origin) {
     await p("care-chat-roca_infermeria").waitFor();
   });
 
+  await step("Avui explica què prediu i permet marcar un brot amb els seus signes", async () => {
+    await p("nav-avui").click();
+    await p("prediction-what-short").getByText("un brot, un pseudobrot o una fatiga extrema", { exact: false }).waitFor();
+    await p("prediction-what").locator("summary").click();
+    await p("prediction-what").getByText("Pseudobrot:", { exact: true }).waitFor();
+    await p("crisis-open").click();
+    await p("episode-crisis").waitFor();
+    assert.equal(await p("episode-crisis-yes").getAttribute("aria-pressed"), "true");
+    await p("sign-hearing_loss").click();
+    await p("sign-double_vision").click();
+    await noOverflow("Marcar un brot");
+    const [saved] = await Promise.all([
+      patient.waitForResponse((response) => response.url() === apiUrl("/episodes") && response.request().method() === "POST"),
+      patient.getByRole("button", { name: "Desa l’episodi", exact: true }).click(),
+    ]);
+    assert.equal(saved.status(), 200);
+    const episode = await saved.json();
+    assert.deepEqual(episode.crisis_signs, ["hearing_loss", "double_vision"]);
+    assert.equal(episode.reported_type, "relapse");
+    await p(`episode-signs-${episode.id}`).getByText("Pèrdua d’audició, Visió doble", { exact: false }).waitFor();
+    await patient.getByRole("button", { name: "Tanca", exact: true }).click();
+  });
+
+  await step("Diari: informes en PDF del més recent al més antic, amb la crisi nova", async () => {
+    await p("nav-diari").click();
+    const list = p("reports");
+    await list.scrollIntoViewIfNeeded();
+    await p("reports-sharing").getByText("Els veu: serra_neurologia.", { exact: true }).waitFor();
+    const links = list.locator("a.report");
+    await links.first().waitFor();
+    const ids = await links.evaluateAll((nodes) => nodes.map((node) => node.dataset.testid));
+    assert(ids.filter((id) => id.startsWith("report-weekly-")).length >= 3, `Falten informes setmanals: ${ids}`);
+    assert.equal(ids.filter((id) => id.startsWith("report-crisis-")).length, 2, `Calen dues crisis: ${ids}`);
+    const ends = ids.map((id) => id.slice(-10));
+    assert.deepEqual(ends, [...ends].sort().reverse(), "Del més recent al més antic");
+    const response = await patient.request.get(new URL(await links.first().getAttribute("href"), origin).href);
+    assert.equal(response.headers()["content-type"], "application/pdf");
+    await noOverflow("Diari amb informes");
+  });
+
+  await step("Foto de perfil pujada i fòrum tipus xat amb avatars", async () => {
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGNwqtmKFTEMLQkAISRcwdF07R4AAAAASUVORK5CYII=", "base64");
+    await p("nav-perfil").click();
+    await p("avatar-input").setInputFiles({ name: "foto.png", mimeType: "image/png", buffer: png });
+    await p("avatar-picker").getByText("Foto de perfil desada.", { exact: true }).waitFor();
+    await p("avatar-picker").locator("img.avatar").waitFor();
+    await p("nav-comunitat").click();
+    await patient.getByRole("button", { name: "General", exact: true }).click();
+    const stream = patient.getByRole("list", { name: "Publicacions" });
+    await stream.locator(".avatar-generated").first().waitFor();
+    await patient.getByLabel("Escriu una publicació", { exact: true }).fill("Hola a tothom! (missatge fictici)");
+    await patient.getByRole("button", { name: "Publica", exact: true }).click();
+    const mine = stream.getByRole("article").filter({ hasText: "Hola a tothom! (missatge fictici)" });
+    await mine.locator("img.avatar").waitFor();
+    await noOverflow("Fòrum tipus xat");
+    await patient.getByRole("button", { name: "Torna als canals", exact: true }).click();
+  });
+
   await step("Pestanya Fòrum a la barra inferior, sense desbordar a 360 px", async () => {
     await patient.setViewportSize({ width: 360, height: 780 });
-    await p("nav-forum").click();
+    await p("nav-comunitat").click();
     await patient.getByRole("heading", { name: "Canals", exact: true }).waitFor();
     await patient.getByRole("button", { name: "Informació de professionals", exact: true }).waitFor();
     const nav = await patient.locator(".tabbar").evaluate((node) => ({ width: node.clientWidth, content: node.scrollWidth }));
@@ -144,7 +202,7 @@ async function run(browser, origin) {
   await step("Xat en les dues direccions", async () => {
     await p(`care-relation-${proName}`).getByTestId("care-open").click();
     await sheet.waitFor();
-    await sheet.getByTestId("care-reports").getByText("Pendent", { exact: true }).waitFor();
+    await p("care-reports-locked").waitFor();
     await p("care-chat-body").fill("Hola, aquesta setmana he dormit malament. (missatge fictici)");
     await p("care-chat-send").click();
     await p("care-chat").getByText("aquesta setmana he dormit malament", { exact: false }).waitFor();

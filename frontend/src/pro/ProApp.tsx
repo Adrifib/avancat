@@ -1,3 +1,4 @@
+import Avatar from "../features/forum/Avatar";
 import { BadgeCheck, HeartPulse, LogOut, MessagesSquare, Stethoscope, Users } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
@@ -12,6 +13,7 @@ type Tab = "forum" | "patients";
 export function Identity({ me }: { me: ProMe }) {
   return (
     <span className="pro-identity" data-testid="pro-identity">
+      {me.username && <Avatar username={me.username} avatar={me.avatar} size={34} />}
       <strong>{me.username}</strong>
       {me.badge === "verified_professional" && (
         <span className="pro-badge"><BadgeCheck size={16} aria-hidden="true" />Professional verificat</span>
@@ -111,23 +113,23 @@ export default function ProApp() {
   return (
     <div className="pro-shell">
       <header className="pro-header">
-        <div className="welcome-brand">
-          <span className="brand-mark" aria-hidden="true" style={{ width: 36, height: 36, borderRadius: 12 }}><HeartPulse size={20} /></span>
-          <p className="brand">demà, millor<span className="brand-dot">.</span> <span className="pro-brand-tag">Professionals</span></p>
+        <div className="pro-header-brand">
+          <span className="pro-mark" aria-hidden="true"><HeartPulse size={20} /></span>
+          <p className="pro-brand">demà, millor<span className="brand-dot">.</span> <span className="pro-brand-tag">Panell professional</span></p>
         </div>
-        <div className="row">
+        <nav className="pro-tabs" aria-label="Seccions">
+          {tabs.map(({ id, label, Icon }) => (
+            <button key={id} type="button" className={tab === id ? "pro-tab pro-tab-on" : "pro-tab"} data-testid={`pro-tab-${id}`}
+              aria-current={tab === id ? "page" : undefined} onClick={() => setTab(id)}>
+              <Icon size={18} aria-hidden="true" />{label}
+            </button>
+          ))}
+        </nav>
+        <div className="pro-header-user">
           <Identity me={me} />
-          <Button variant="ghost" onClick={() => void logout()} data-testid="pro-logout"><LogOut size={18} aria-hidden="true" />Surt</Button>
+          <button type="button" className="pro-logout" onClick={() => void logout()} data-testid="pro-logout"><LogOut size={18} aria-hidden="true" />Surt</button>
         </div>
       </header>
-      <nav className="pro-tabs" aria-label="Seccions">
-        {tabs.map(({ id, label, Icon }) => (
-          <button key={id} type="button" className={tab === id ? "pro-tab pro-tab-on" : "pro-tab"} data-testid={`pro-tab-${id}`}
-            aria-current={tab === id ? "page" : undefined} onClick={() => setTab(id)}>
-            <Icon size={18} aria-hidden="true" />{label}
-          </button>
-        ))}
-      </nav>
       <main className="pro-main">
         {tab === "forum"
           ? <div className="pro-forum"><ForumScreen /></div>

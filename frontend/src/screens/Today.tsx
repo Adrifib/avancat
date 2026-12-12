@@ -1,6 +1,6 @@
 import {
   Activity, CalendarCheck, Cloud, CloudSun, Database, FlaskConical, Flame, HeartPulse, Info, ShieldCheck, Sparkles, Sun,
-  ThermometerSun, TrendingDown, TrendingUp,
+  ThermometerSun, TrendingDown, TrendingUp, Zap,
 } from "lucide-react";
 import { useEffect } from "react";
 import { api } from "../api";
@@ -22,6 +22,11 @@ const SOURCES: Record<Weather["source"], string> = {
 const LEVELS = { insufficient: "Dades insuficients", preliminary: "Estimació preliminar", personal: "Ajustada a tu" };
 
 const CONFIDENCE: Record<ConfidenceLevel, string> = { low: "baixa", medium: "mitjana", high: "alta" };
+function derivedConfidence(data: { level: string; coverage: number; label_count: number }): { level: ConfidenceLevel } {
+  if (data.level === "personal" && data.coverage >= 0.7) return { level: "high" };
+  if (data.level !== "insufficient" && data.coverage >= 0.5) return { level: "medium" };
+  return { level: "low" };
+}
 const CONFIDENCE_DOTS: Record<ConfidenceLevel, number> = { low: 1, medium: 2, high: 3 };
 const CONFIDENCE_HELP: Record<ConfidenceLevel, string> = {
   low: "Encara tenim poques dades teves: pren la xifra com una orientació aproximada.",
@@ -118,7 +123,7 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
   session: Session;
   catalog: CatalogItem[];
   streak: number | null;
-  onEpisodes: () => void;
+  onEpisodes: (crisis?: boolean) => void;
   onDiary: () => void;
   onSaved: (entry: Daily) => void;
   entryToday: Daily | null;
@@ -135,6 +140,8 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
   }, [listening, prediction]);
   const firstName = session.user.name && session.user.name !== "Sense nom" ? session.user.name.split(" ")[0] : null;
   const level = prediction?.score != null ? band(prediction.score) : null;
+  // La confiança es mostra sempre: si el servidor no l'envia, es deriva de la suficiència de dades.
+  const confidence = prediction ? prediction.confidence ?? derivedConfidence(prediction.data_sufficiency) : null;
 
   return (
     <div className={`screen today${listening ? " today-listening" : ""}`}>
@@ -155,8 +162,6 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
         )}
       </div>
 
-      <CareCard />
-
       {loading && !data && <Loading label="Calculant l’estimació…" />}
       {error && <ErrorState message={error} onRetry={reload} />}
 
@@ -172,6 +177,18 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
                 )}
               </div>
             </div>
+            <p className="forecast-window" style={{ margin: 0 }} data-testid="prediction-what-short">
+              Probabilitat que demà estiguis <strong>clarament pitjor que un dia habitual</strong>: un brot, un pseudobrot o una fatiga extrema.
+            </p>
+            <details className="forecast-what" data-testid="prediction-what">
+              <summary>Què predim exactament?</summary>
+              <ul>
+                <li><strong>Brot:</strong> signes neurològics nous o molt més forts durant més de 24 h (pèrdua de visió, de força, d’equilibri, formigueig…).</li>
+                <li><strong>Pseudobrot:</strong> els símptomes de sempre empitjoren unes hores per calor, febre, infecció o estrès.</li>
+                <li><strong>Fatiga extrema o empitjorament general:</strong> més fatiga, dolor, rigidesa o dificultat per concentrar-te del que és habitual per a tu.</li>
+              </ul>
+              <p style={{ margin: ".4rem 0 0" }}>La xifra no diu quin dels tres serà. El tipus només es mostra a sota quan es pot estimar. L’estimació aprèn de les finestres que confirmes a Diari i dels brots que marques.</p>
+            </details>
             {prediction.score == null || !level ? (
               <p className="forecast-empty" data-testid="prediction-empty"><strong>Sense estimació.</strong> Encara no hi ha prou registres; això no vol dir un risc del 0&nbsp;%. Continua amb el registre diari.</p>
             ) : (
@@ -183,12 +200,12 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
                   <span className="level-pill"><level.Icon size={18} aria-hidden="true" />Probabilitat {level.word}</span>
                   <p style={{ margin: ".5rem 0 0", fontSize: ".9375rem" }}>{level.hint}</p>
                 </div>
-                {prediction.confidence && (
+                {confidence && (
                   <p className="confidence" data-testid="prediction-confidence">
                     <ShieldCheck size={18} aria-hidden="true" />
-                    <span>Evidència {CONFIDENCE[prediction.confidence.level]}</span>
+                    <span>Evidència {CONFIDENCE[confidence.level]}</span>
                     <span className="confidence-dots" aria-hidden="true">
-                      {[1, 2, 3].map((dot) => <i key={dot} className={dot <= CONFIDENCE_DOTS[prediction.confidence!.level] ? "on" : ""} />)}
+                      {[1, 2, 3].map((dot) => <i key={dot} className={dot <= CONFIDENCE_DOTS[confidence!.level] ? "on" : ""} />)}
                     </span>
                   </p>
                 )}
@@ -202,6 +219,9 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
 
         </>
       )}
+
+      {/* Equip sanitari: després de la previsió, abans del registre. */}
+      <CareCard />
 
       {/* 7–8. Registre diari per categories i botó de desar */}
       <section className="log" aria-labelledby="log-title" id="registre">
@@ -241,7 +261,7 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
             <h2 className="section-title" id="uncertainty-title" style={{ marginBottom: ".25rem" }}><FlaskConical size={20} aria-hidden="true" />Com llegir aquesta estimació</h2>
             <div className="uncertainty-row">
               <span className="icon-bubble" aria-hidden="true"><ShieldCheck size={18} /></span>
-              <p>{prediction.confidence ? CONFIDENCE_HELP[prediction.confidence.level] : "És una orientació aproximada, no una certesa."}</p>
+              <p>{confidence ? CONFIDENCE_HELP[confidence.level] : "És una orientació aproximada, no una certesa."}</p>
             </div>
             <div className="uncertainty-row">
               <span className="icon-bubble" aria-hidden="true"><FlaskConical size={18} /></span>
@@ -265,7 +285,10 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
       )}
 
       {/* 9. Episodis d'empitjorament */}
-      <Button variant="secondary" data-testid="episodes-open" onClick={onEpisodes}><Activity size={20} aria-hidden="true" />Registrar un empitjorament</Button>
+      <div className="row">
+        <Button variant="secondary" data-testid="episodes-open" onClick={() => onEpisodes()}><Activity size={20} aria-hidden="true" />Registrar un empitjorament</Button>
+        <Button variant="secondary" data-testid="crisis-open" onClick={() => onEpisodes(true)}><Zap size={20} aria-hidden="true" />Crec que tinc un brot</Button>
+      </div>
 
       {data && data.pending.length > 0 && (
         <section className="card">

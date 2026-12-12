@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { api, errorMessage } from "../../api";
+import AvatarPicker from "../forum/AvatarPicker";
 import { CommunityBadges, UsernameForm } from "../forum/CommunityIdentity";
 import type { Me, Verification } from "../../types";
 import { Button, ErrorState, Loading } from "../../ui";
@@ -49,6 +50,7 @@ export default function CommunityProfile() {
               )}
               {account.fictitious && !account.badge && <><dt>Demostració</dt><dd>Compte fictici</dd></>}
             </dl>
+            <AvatarPicker account={account} onSaved={(next) => setData((current) => current ? { ...current, avatar: next.avatar } : next)} />
             <UsernameForm username={account.username}
               onSaved={(next) => setData((current) => current ? { ...current, username: next.username } : next)} />
             {(account.role === "patient" || account.verification !== "verified") && (

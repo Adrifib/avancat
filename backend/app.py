@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from backend import assistant, community, core, costs, forecast, games
+from backend import assistant, community, core, costs, forecast, games, reports
 from backend.assistant import transcribe
 
 
@@ -57,6 +57,9 @@ def valid_mutation_origin(request):
 
 def create_app(db_path: Path | str | None = None) -> FastAPI:
     path = Path(db_path or os.environ.get("DEMA_DB_PATH", ROOT / "data/dema.db"))
+    # La població fictícia (30 pacients, 10 professionals) només es crea al servidor real, no quan un test passa
+    # una base de dades pròpia. DEMA_SEED_POPULATION=0 la desactiva.
+    seed_population = db_path is None
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -72,7 +75,13 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
             forecast.schema(conn)
             assistant.schema(conn)
             community.schema(conn)
+            reports.schema(conn)
             conn.commit()
+            if seed_population:
+                from backend import population
+
+                with conn:
+                    population.seed(conn)
         finally:
             conn.close()
         if os.environ.get("DEMA_WHISPER_PRELOAD") == "1" and transcribe.available():
@@ -114,7 +123,7 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
             response = JSONResponse({"detail": "Origen de la petició no permès."}, status_code=403)
         else:
             response = await call_next(request)
-        if is_api:
+        if is_api and not request.url.path.startswith("/api/v1/community/avatars/"):
             response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -128,6 +137,7 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
     app.include_router(assistant.router, prefix="/api/v1")
     app.include_router(community.router, prefix="/api/v1")
     app.include_router(community.pro_router, prefix="/api/v1")
+    app.include_router(reports.router, prefix="/api/v1")
 
     static_dir = Path(os.environ.get("DEMA_FRONTEND_PATH", ROOT / "frontend/dist"))
     if static_dir.is_dir():

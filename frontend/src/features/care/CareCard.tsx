@@ -1,10 +1,10 @@
-import { ChevronRight, Stethoscope } from "lucide-react";
+import { ChevronRight, ShieldCheck, Stethoscope } from "lucide-react";
 import { useState } from "react";
 import { api, errorMessage, write } from "../../api";
 import type { RelationDetail } from "../../types";
 import { Button, ErrorState } from "../../ui";
 import { useLoad } from "../../ui/useLoad";
-import { CommunityAuthor } from "../forum/CommunityIdentity";
+import Avatar from "../forum/Avatar";
 import CareSheet from "./CareSheet";
 import "./care.css";
 
@@ -44,9 +44,16 @@ export default function CareCard() {
             <li key={relation.id}>
               <button type="button" className="care-team-item" onClick={() => setOpen(relation.id)}
                 data-testid={`care-chat-${relation.counterpart.username}`}>
+                <Avatar username={relation.counterpart.username} avatar={relation.counterpart.avatar} size={44} />
                 <span className="care-team-who">
-                  <CommunityAuthor author={relation.counterpart} />
-                  <span className="note">{relation.unread > 0 ? `${relation.unread} missatges nous` : "Obre el xat"}</span>
+                  <strong className="care-team-name">{relation.counterpart.username}</strong>
+                  <span className="care-team-meta">
+                    {relation.counterpart.badge === "verified_professional" && <><ShieldCheck size={14} aria-hidden="true" />Professional verificat</>}
+                    {relation.counterpart.fictitious && <span className="care-team-fict">· fictici</span>}
+                  </span>
+                  <span className={relation.unread > 0 ? "care-team-news" : "note"}>
+                    {relation.unread > 0 ? (relation.unread === 1 ? "1 missatge nou" : `${relation.unread} missatges nous`) : "Obre el xat"}
+                  </span>
                 </span>
                 {relation.unread > 0 && <span className="care-badge" aria-hidden="true">{relation.unread}</span>}
                 <ChevronRight size={20} aria-hidden="true" />

@@ -4,10 +4,16 @@ import type { FormEvent } from "react";
 import { errorMessage, write } from "../../api";
 import type { Author, Me } from "../../types";
 import { Button, ErrorState, Field } from "../../ui";
+import Avatar from "./Avatar";
 import "./forum.css";
 
-export function CommunityAuthor({ author }: { author: Author }) {
-  return <span className="community-author"><strong>{author.username}</strong><CommunityBadges {...author} /></span>;
+export function CommunityAuthor({ author, withAvatar = false, size = 36 }: { author: Author; withAvatar?: boolean; size?: number }) {
+  return (
+    <span className="community-author">
+      {withAvatar && <Avatar username={author.username} avatar={author.avatar} size={size} />}
+      <strong>{author.username}</strong><CommunityBadges {...author} />
+    </span>
+  );
 }
 
 export function CommunityBadges({ badge, fictitious }: Pick<Me, "badge" | "fictitious">) {

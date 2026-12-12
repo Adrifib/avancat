@@ -41,7 +41,7 @@ export default function CareSheet({ id, onClose, onChange }: { id: string; onClo
     <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="care-title" ref={dialog} data-testid="care-sheet">
       <div className="sheet-body stack">
         <header className="sheet-head">
-          <h2 id="care-title" tabIndex={-1}>{relation ? <CommunityAuthor author={relation.counterpart} /> : "Professional"}</h2>
+          <h2 id="care-title" tabIndex={-1}>{relation ? <CommunityAuthor author={relation.counterpart} withAvatar size={44} /> : "Professional"}</h2>
           <Button variant="ghost" className="btn-icon" onClick={onClose} aria-label="Torna"><X size={22} aria-hidden="true" /></Button>
         </header>
         {loading && !relation && <Loading />}
@@ -52,13 +52,15 @@ export default function CareSheet({ id, onClose, onChange }: { id: string; onClo
         )}
         {relation && relation.status === "active" && (
           <>
-            <p className="note">Aquest professional no veu el teu diari, episodis, prediccions ni costos. Només el que escriguis aquí.</p>
+            <p className="note">Aquest professional no veu el teu diari, episodis, prediccions ni costos: només el que escriguis aquí{relation.reports.shared ? " i els informes setmanals i de crisi que comparteixes" : ""}.</p>
             <Chat relation={relation} />
             <Requests relation={relation} onChange={onChange} />
             <Contact relation={relation} onSaved={() => void reload()} />
             <section className="card stack" aria-labelledby="care-reports-title" data-testid="care-reports">
               <h3 id="care-reports-title"><FileText size={18} aria-hidden="true" /> Informes</h3>
-              <p><span className="care-pill">Pendent</span> Els informes per compartir amb el teu equip encara no estan disponibles.</p>
+              {relation.reports.shared
+                ? <p data-testid="care-reports-shared">{relation.counterpart.username} pot veure els teus informes setmanals i de crisi. Els tens tots a Diari → «Informes mèdics».</p>
+                : <p data-testid="care-reports-locked"><span className="care-pill">No compartits</span> Si vols que {relation.counterpart.username} vegi els teus informes, activa «Informes» als permisos d’aquesta relació a Perfil.</p>}
             </section>
             {confirm ? (
               <div className="stack">

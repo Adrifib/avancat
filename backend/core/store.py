@@ -65,10 +65,11 @@ EPISODE_PROVENANCE_COLUMNS = (
     ("symptom_change", "TEXT CHECK (symptom_change IN ('new', 'usual_worse', 'unknown'))"),
     ("reported_type", "TEXT CHECK (reported_type IN ('relapse', 'pseudo', 'fatigue', 'other'))"),
     ("type_source", "TEXT CHECK (type_source IN ('suspected', 'self_reported', 'clinician_reported'))"),
+    ("crisis_signs", "TEXT"),
     ("recorded_at", "TEXT"),
     ("updated_at", "TEXT"),
 )
-PROVENANCE_FIELDS = ("symptom_change", "reported_type", "type_source")
+PROVENANCE_FIELDS = ("symptom_change", "reported_type", "type_source", "crisis_signs")
 EDITABLE_EPISODE_FIELDS = (
     "start_at", "end_at", "symptoms", "intensity", "impact", "notes", "infection", "classification",
 ) + PROVENANCE_FIELDS
@@ -98,9 +99,12 @@ def db(request: Request):
     try:
         conn.execute("PRAGMA foreign_keys = ON")
         # Forecast reads can persist issued snapshots and weather cache entries.
-        write = request.method not in {"GET", "HEAD", "OPTIONS"} or request.url.path in {
-            "/api/v1/predictions", "/api/v1/weather",
-        }
+        # Algunes lectures escriuen (instantànies de predicció, memòria cau del temps, informes que es generen
+        # en consultar-los): obren la transacció com a escriptura per evitar «database is locked».
+        path = request.url.path
+        write = request.method not in {"GET", "HEAD", "OPTIONS"} or path in {
+            "/api/v1/predictions", "/api/v1/weather", "/api/v1/reports",
+        } or path.startswith(("/api/v1/pro/patients", "/api/v1/care/relations"))
         with conn:
             conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             yield conn
@@ -198,6 +202,7 @@ def episode_from_row(row):
         "symptom_change": row["symptom_change"],
         "reported_type": row["reported_type"],
         "type_source": row["type_source"],
+        "crisis_signs": json.loads(row["crisis_signs"]) if row["crisis_signs"] else [],
         "recorded_at": row["recorded_at"],
         "updated_at": row["updated_at"],
     }
@@ -220,11 +225,11 @@ def insert_episode(conn, user_id, episode_id, entry, now=None):
     row = conn.execute("""
         INSERT INTO episodes (
             id, user_id, start_at, end_at, symptoms, intensity, impact, notes, infection, classification,
-            symptom_change, reported_type, type_source, recorded_at, updated_at
+            symptom_change, reported_type, type_source, crisis_signs, recorded_at, updated_at
         )
         VALUES (
             :id, :user_id, :start_at, :end_at, :symptoms, :intensity, :impact, :notes, :infection, :classification,
-            :symptom_change, :reported_type, :type_source, :recorded_at, :updated_at
+            :symptom_change, :reported_type, :type_source, :crisis_signs, :recorded_at, :updated_at
         )
         RETURNING *
     """, params).fetchone()
@@ -257,7 +262,7 @@ def update_episode(conn, user_id, episode_id, entry, now=None):
             start_at = :start_at, end_at = :end_at, symptoms = :symptoms, intensity = :intensity,
             impact = :impact, notes = :notes, infection = :infection, classification = :classification,
             symptom_change = :symptom_change, reported_type = :reported_type, type_source = :type_source,
-            updated_at = :updated_at
+            crisis_signs = :crisis_signs, updated_at = :updated_at
         WHERE id = :id AND user_id = :user_id
         RETURNING *
     """, params).fetchone()

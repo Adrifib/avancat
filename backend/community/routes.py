@@ -72,6 +72,55 @@ def put_me(body: UsernameInput, user: User, conn: Db):
     return store.me(conn, user["id"])
 
 
+class AvatarInput(Input):
+    # data URL d'una imatge ja retallada i reduïda al navegador (quadrada, ~256 px).
+    image: Annotated[str, StringConstraints(max_length=400_000)]
+
+
+AVATAR_TYPES = {"image/png": b"\x89PNG\r\n\x1a\n", "image/jpeg": b"\xff\xd8\xff", "image/webp": b"RIFF"}
+AVATAR_MAX_BYTES = 200_000
+
+
+@router.put("/community/me/avatar")
+def put_avatar(body: AvatarInput, user: User, conn: Db):
+    import base64
+    import binascii
+
+    if store.username_of(conn, user["id"]) is None:
+        return fail(403, "Tria un nom d’usuari públic abans de posar una foto de perfil.", "username_required")
+    header, _, encoded = body.image.partition(",")
+    mime = header.removeprefix("data:").removesuffix(";base64")
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError):
+        data = b""
+    signature = AVATAR_TYPES.get(mime)
+    if not signature or not header.endswith(";base64") or not data.startswith(signature) \
+            or (mime == "image/webp" and data[8:12] != b"WEBP"):
+        return fail(422, "La foto ha de ser una imatge PNG, JPEG o WebP.", "avatar_format")
+    if len(data) > AVATAR_MAX_BYTES:
+        return fail(422, "La foto és massa gran (màxim 200 kB).", "avatar_size")
+    store.set_avatar(conn, user["id"], mime, data)
+    return store.me(conn, user["id"])
+
+
+@router.delete("/community/me/avatar")
+def delete_avatar(user: User, conn: Db):
+    conn.execute("DELETE FROM avatars WHERE user_id = ?", (user["id"],))
+    return store.me(conn, user["id"])
+
+
+@router.get("/community/avatars/{username}")
+def get_avatar(username: str, user: User, conn: Db):
+    from fastapi import Response
+
+    row = store.avatar_of(conn, username)
+    if row is None:
+        raise HTTPException(404, "Sense foto de perfil.")
+    return Response(bytes(row["data"]), media_type=row["mime"],
+                    headers={"Cache-Control": "private, max-age=86400", "Content-Security-Policy": "default-src 'none'"})
+
+
 def optional_user(request: Request, conn: Db):
     """La comprobación también se usa en el registro, antes de tener sesión."""
     try:

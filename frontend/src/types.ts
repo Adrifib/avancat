@@ -58,7 +58,25 @@ export type EpisodeInput = {
   symptom_change?: SymptomChange | null;
   reported_type?: ReportedType | null;
   type_source?: TypeSource | null;
+  /** Signes d'una possible crisi (pèrdua de visió, d'audició...). */
+  crisis_signs?: CrisisSign[] | null;
 };
+export type CrisisSign =
+  | "vision_loss" | "double_vision" | "hearing_loss" | "speech" | "balance" | "numbness"
+  | "limb_weakness" | "facial" | "bladder" | "cognitive" | "other";
+export const CRISIS_SIGNS: [CrisisSign, string][] = [
+  ["vision_loss", "Pèrdua de visió o visió borrosa"],
+  ["double_vision", "Visió doble"],
+  ["hearing_loss", "Pèrdua d’audició"],
+  ["speech", "Dificultat per parlar o empassar"],
+  ["balance", "Vertigen o pèrdua d’equilibri"],
+  ["numbness", "Formigueig o pèrdua de sensibilitat"],
+  ["limb_weakness", "Pèrdua de força en braços o cames"],
+  ["facial", "Debilitat o dolor a la cara"],
+  ["bladder", "Pèrdua de control de la bufeta o l’intestí"],
+  ["cognitive", "Confusió o problemes de memòria"],
+  ["other", "Altres signes nous"],
+];
 export type Episode = EpisodeInput & { id: string; recorded_at?: string | null; updated_at?: string | null };
 export type Window = { id: string; start_at: string; end_at: string; episode_suggested?: boolean };
 export type Outcome = Window & { worsening: boolean | null; updated_at: string };
@@ -112,13 +130,14 @@ export type Verification = "pending" | "verified" | "rejected";
 export type Badge = "verified_professional" | null;
 export type Me = {
   username: string | null;
+  avatar?: string | null;
   role: AccountRole;
   verification: Verification | null;
   badge: Badge;
   fictitious: boolean;
   can_post_professional: boolean;
 };
-export type Author = { username: string; badge: Badge; fictitious: boolean };
+export type Author = { username: string; badge: Badge; fictitious: boolean; avatar?: string | null };
 export type Channel = {
   id: "general" | "consells" | "experiencies" | "professionals" | "fora-de-context";
   name: string;
@@ -165,7 +184,7 @@ export type RelationDetail = Relation & {
   can_answer: boolean;
   unread: number;
   open_medication_requests: number;
-  reports: { available: boolean };
+  reports: ReportStatus;
   professional_contact?: ProfessionalContact | null;
   my_contact?: PatientContact | null;
 };
@@ -176,3 +195,22 @@ export type MedicationRequest = {
   status: "pending" | "accepted" | "rejected" | "needs_visit" | "cancelled"; response: string | null;
   created_at: string; answered_at: string | null;
 };
+
+export type ReportStatus = {
+  available: boolean;
+  shared: boolean;
+  reason: "relation_inactive" | "reports_not_shared" | "health_consent_revoked" | null;
+  total?: number;
+  unread?: number;
+};
+export type ReportSummary = {
+  id: string;
+  kind: "weekly" | "crisis";
+  title: string;
+  period_start: string;
+  period_end: string;
+  created_at: string;
+  highlight: string | null;
+  read_at?: string | null;
+};
+export type ReportList = { reports: ReportSummary[]; shared_with: string[] };
