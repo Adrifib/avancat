@@ -58,6 +58,13 @@ PROFESSIONALS = [
     ("psico_vila", "psicologia", "Servei de psicologia clínica fictici"),
 ]
 
+# Comptes de professional amb contrasenya pròpia, demanats per a la demo (ficticis, verificats).
+# (username, identificador, contrasenya, especialitat, centre, pacients associats)
+EXTRA_PROFESSIONALS = [
+    ("dr.mijo", "DEMO-DRMIJO", "mijomijo", "neurologia", "Consulta de neurologia fictícia · Demo",
+     ["lluna_mar", "pol_runner", "aina.tarda", "marc_bcn"]),
+]
+
 SIGNS_BY_DIAGNOSIS = {
     "rrms": [["vision_loss"], ["numbness", "limb_weakness"], ["double_vision", "balance"], ["numbness"],
              ["vision_loss", "numbness"], ["balance", "limb_weakness"], ["hearing_loss", "balance"]],
@@ -452,9 +459,46 @@ class Builder:
             reports.mark_read(self.conn, row[0], row[1])
 
 
+def extra_professionals(conn):
+    """Idempotent: crea els professionals d'EXTRA_PROFESSIONALS que faltin, també en una BD ja poblada."""
+    from backend.community.store import set_professional_contact
+    from backend.core.auth import derive_password
+    from backend.core.store import user_from_row
+
+    builder = Builder(conn)
+    rows = conn.execute("SELECT u.*, p.username FROM users u JOIN public_profiles p ON p.user_id = u.id").fetchall()
+    for row in rows:
+        builder.ids[row["username"]] = row["id"]
+        builder.users[row["username"]] = user_from_row(row)
+    created = 0
+    for index, (username, alias, password, specialty, center, patients) in enumerate(EXTRA_PROFESSIONALS):
+        if username in builder.ids or conn.execute("SELECT 1 FROM users WHERE alias = ?", (alias,)).fetchone():
+            continue
+        builder.salt = secrets.token_bytes(16)
+        builder.hash = derive_password(password, builder.salt)
+        user_id = builder.account(alias, username, {"complete": False, "timezone": TZ}, False, "professional", "verified")
+        set_professional_contact(conn, user_id, {
+            "center": center, "phone": f"+34 900 000 {200 + index:03d}", "email": None,
+            "hours": ["De dilluns a divendres de 9 a 14"],
+        })
+        for number, patient in enumerate(name for name in patients if name in builder.ids):
+            relation = builder.relation(patient, username, 20 + number * 3, reports=True)
+            start = builder.now - timedelta(days=12 - number)
+            builder.message(relation, username, start, f"Hola, {patient}. Soc el teu neuròleg a la consulta de demostració. "
+                                                       "Per aquí em pots escriure dubtes no urgents; si tens signes nous de cop, "
+                                                       "truca al centre o al 112.")
+            builder.message(relation, patient, start + timedelta(hours=3), "Gràcies! Aniré omplint el diari cada dia.",
+                            read=number % 2 == 0)
+        created += 1
+    return created
+
+
 def seed(conn):
-    """Idempotent: si la població ja existeix no fa res."""
-    if not enabled() or conn.execute("SELECT 1 FROM users WHERE alias = ?", (FIRST_ALIAS,)).fetchone():
+    """Idempotent: si la població ja existeix només afegeix els professionals extra que faltin."""
+    if not enabled():
+        return False
+    if conn.execute("SELECT 1 FROM users WHERE alias = ?", (FIRST_ALIAS,)).fetchone():
+        extra_professionals(conn)
         return False
     from backend.community import seed as community_seed
 
@@ -466,4 +510,5 @@ def seed(conn):
     builder.care()
     builder.forum()
     builder.reports()
+    extra_professionals(conn)
     return True

@@ -9,6 +9,8 @@
 
 Tot és fictici i marcat com a tal: sense noms reals, DNI, correus ni fotos de persones. És determinista (llavor fixa) i les dates són relatives al dia d’avui. La contrasenya de tots els comptes és `demo1234`.
 
+A més, `dr.mijo` (contrasenya `mijomijo`) és un neuròleg fictici verificat amb 4 pacients associats (`lluna_mar`, `pol_runner`, `aina.tarda`, `marc_bcn`) i un xat inicial amb cadascun. Es crea també en una BD ja poblada en el següent arrencada (`EXTRA_PROFESSIONALS` a `backend/population.py`).
+
 - Desactivar-la: `DEMA_SEED_POPULATION=0`.
 - És idempotent: si `DEMO-PAC01` ja existeix no fa res.
 - Tests: `tests/test_population.py` (volum, rols, informes = diari, coherència temporal i clínica dels xats, fòrum, permisos de lectura, login i mateix xat vist pel pacient i pel professional).
