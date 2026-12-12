@@ -1,0 +1,53 @@
+/* Assistent de veu: controls grans i text llegible per a qui es troba malament. */
+.voice-fab {
+  position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(78px + env(safe-area-inset-bottom)); z-index: 15;
+  min-height: 56px; padding: 0 1.4rem; border: 3px solid #fff; border-radius: 999px; cursor: pointer;
+  display: flex; align-items: center; gap: .5rem; background: var(--grad-ocean); color: #fff;
+  font-size: 1.125rem; font-weight: 800; box-shadow: 0 8px 24px rgba(36, 70, 109, .4);
+}
+.voice-fab:disabled { opacity: .6; cursor: progress; }
+.voice-fab-hidden { visibility: hidden; }
+.has-voice .content { padding-bottom: calc(156px + env(safe-area-inset-bottom)); }
+@media (min-width: 600px) { .voice-fab { bottom: 96px; } }
+
+.voice { font-size: 1.125rem; }
+.voice h2 { font-size: 1.5rem; }
+.voice .note { font-size: 1rem; }
+.voice-big { min-height: 64px; font-size: 1.25rem; flex: none; }
+.voice-dock {
+  position: fixed; left: 0; right: 0; bottom: calc(68px + env(safe-area-inset-bottom)); z-index: 15;
+  display: flex; justify-content: center; padding: 0 .5rem; animation: rise 250ms var(--ease);
+}
+.voice-dock-body {
+  width: 100%; max-width: 544px; max-height: 45dvh; overflow-y: auto; gap: .35rem; padding: .4rem .8rem .55rem;
+  background: var(--surface); border: 2px solid var(--primary); border-radius: 22px; box-shadow: 0 -8px 30px rgba(36, 70, 109, .25);
+}
+.voice-dock-body .sheet-head h2 { flex: 1; font-size: 1.25rem; }
+.voice-meter { display: flex; align-items: center; gap: 4px; height: 36px; --level: 0; }
+.voice-meter i { width: 6px; border-radius: 3px; background: var(--danger); height: calc(8px + var(--level) * 28px); transition: height 80ms linear; }
+.voice-meter i:nth-child(odd) { height: calc(8px + var(--level) * 16px); }
+.voice-topics { margin: 0; font-size: .875rem; line-height: 1.35; }
+.voice-stop {
+  flex: none; width: 100%; min-height: 52px; border-radius: 999px; border: 0; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; gap: .6rem;
+  background: var(--danger); color: #fff; font-size: 1.375rem; font-weight: 800;
+}
+.voice-dock-body::before { display: none; }
+.voice-time { margin: 0; text-align: center; font-size: .75rem; color: var(--muted); }
+.voice-sheet .sheet-body { max-height: 80dvh; }
+.today-listening { padding-bottom: 260px; }
+@media (min-width: 600px) { .voice-dock { bottom: 92px; } }
+.voice-none { margin: 0; padding: .9rem 1rem; border-radius: var(--radius); background: var(--warn-soft); border: 2px solid var(--warn); }
+.voice-quote { margin: 0; padding: .9rem 1rem; border-radius: var(--radius); background: var(--bg-2); border-left: 5px solid var(--primary); overflow-wrap: anywhere; }
+.voice-list { list-style: none; padding: 0; margin: 0; display: grid; gap: .75rem; }
+.voice-item { border: 2px solid var(--line); border-radius: 18px; padding: .75rem; background: var(--surface); }
+.voice-missing { border-color: var(--warn); background: var(--warn-soft); }
+.voice-item-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; margin-bottom: .5rem; }
+.voice-ask { font-weight: 700; color: var(--warn); }
+.voice .chip { min-height: 56px; font-size: 1.125rem; }
+
+/* In a forum channel the message box sits at the bottom: keep the button, smaller and above it. */
+body:has(.forum-composer) .voice-fab {
+  left: auto; right: 12px; transform: none; bottom: calc(194px + env(safe-area-inset-bottom));
+  width: 56px; padding: 0; justify-content: center; gap: 0; font-size: 0;
+}

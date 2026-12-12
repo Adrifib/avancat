@@ -2,9 +2,9 @@ import {
   Activity, CalendarCheck, Cloud, CloudSun, Database, FlaskConical, Flame, HeartPulse, Info, ShieldCheck, Sparkles, Sun,
   ThermometerSun, TrendingDown, TrendingUp, Zap,
 } from "lucide-react";
+import { useEffect } from "react";
 import { api } from "../api";
 import CareCard from "../features/care/CareCard";
-import { ForumEntry } from "../features/forum/ForumScreen";
 import { formatDateTime, formatLongDate, formatNumber, formatSigned, formatTime, plural } from "../format";
 import type { CatalogItem, ConfidenceLevel, Daily, EpisodeType, Forecast, Session, TypeScope, Weather } from "../types";
 import { Button, ErrorState, Loading } from "../ui";
@@ -119,7 +119,7 @@ function greeting() {
   return hour < 6 ? "Bona nit" : hour < 14 ? "Bon dia" : hour < 21 ? "Bona tarda" : "Bona nit";
 }
 
-export default function Today({ session, catalog, streak, onEpisodes, onDiary, onSaved, entryToday }: {
+export default function Today({ session, catalog, streak, onEpisodes, onDiary, onSaved, entryToday, formKey, voiceAvailable, listening }: {
   session: Session;
   catalog: CatalogItem[];
   streak: number | null;
@@ -127,16 +127,24 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
   onDiary: () => void;
   onSaved: (entry: Daily) => void;
   entryToday: Daily | null;
+  formKey: number;
+  voiceAvailable: boolean;
+  listening: boolean;
 }) {
   const { data, error, loading, reload } = useLoad(() => api<Forecast>("/predictions"), [entryToday?.updated_at]);
   const prediction = data?.current;
+  // While the assistant listens, keep the daily options in view: they tell what can be said.
+  // Runs again when the forecast arrives, because it pushes the options down.
+  useEffect(() => {
+    if (listening) document.getElementById("registre")?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, [listening, prediction]);
   const firstName = session.user.name && session.user.name !== "Sense nom" ? session.user.name.split(" ")[0] : null;
   const level = prediction?.score != null ? band(prediction.score) : null;
   // La confiança es mostra sempre: si el servidor no l'envia, es deriva de la suficiència de dades.
   const confidence = prediction ? prediction.confidence ?? derivedConfidence(prediction.data_sufficiency) : null;
 
   return (
-    <div className="screen today">
+    <div className={`screen today${listening ? " today-listening" : ""}`}>
       {/* 1. Identitat */}
       <header className="today-top">
         <div className="welcome-brand">
@@ -209,7 +217,34 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
             </p>
           </section>
 
-          {/* 5. Factors explicatius */}
+        </>
+      )}
+
+      {/* Equip sanitari: després de la previsió, abans del registre. */}
+      {/* Marcar un possible brot: visible sempre, just després de la previsió. */}
+      <section className="card brot-card" aria-labelledby="brot-card-title" data-testid="brot-card">
+        <h2 id="brot-card-title" className="section-title"><Zap size={20} aria-hidden="true" />Tens signes nous?</h2>
+        <p style={{ margin: 0 }}>Si notes alguna cosa nova o molt més forta que dura més de 24 hores (visió, força, equilibri, formigueig…), marca-ho com a possible brot. Hi indiques els signes i què et passa; es genera un informe del brot i pots avisar el teu equip pel xat.</p>
+        <Button data-testid="crisis-open" onClick={() => onEpisodes(true)}><Zap size={20} aria-hidden="true" />Crec que tinc un brot</Button>
+      </section>
+
+      <CareCard />
+
+      {/* 7–8. Registre diari per categories i botó de desar */}
+      <section className="log" aria-labelledby="log-title" id="registre">
+        <div className="log-head">
+          <h2 id="log-title">Com et trobes avui?</h2>
+          {entryToday ? <span className="log-done"><CalendarCheck size={18} aria-hidden="true" />Fet avui</span> : <span className="muted">20–30 s</span>}
+        </div>
+        <p className="muted" style={{ marginTop: ".25rem" }}>Toca els símptomes que vulguis registrar.</p>
+        {catalog.length > 0
+          ? <CheckinForm key={`${session.today}:${formKey}`} session={session} catalog={catalog} date={session.today} existing={entryToday} onSaved={onSaved} textAssistant={!voiceAvailable} />
+          : <Loading label="Preparant el registre…" />}
+      </section>
+
+      {prediction && (
+        <>
+          {/* 6. Factors explicatius */}
           {prediction.factors.length > 0 && (
             <section className="card" aria-labelledby="factors-title">
               <h2 className="section-title" id="factors-title"><Info size={20} aria-hidden="true" />Què hi influeix</h2>
@@ -255,29 +290,6 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
           </section>
         </>
       )}
-
-      {/* Marcar un possible brot: visible sempre, just després de la previsió. */}
-      <section className="card brot-card" aria-labelledby="brot-card-title" data-testid="brot-card">
-        <h2 id="brot-card-title" className="section-title"><Zap size={20} aria-hidden="true" />Tens signes nous?</h2>
-        <p style={{ margin: 0 }}>Si notes alguna cosa nova o molt més forta que dura més de 24 hores (visió, força, equilibri, formigueig…), marca-ho com a possible brot. Hi indiques els signes i què et passa; es genera un informe del brot i pots avisar el teu equip pel xat.</p>
-        <Button data-testid="crisis-open" onClick={() => onEpisodes(true)}><Zap size={20} aria-hidden="true" />Crec que tinc un brot</Button>
-      </section>
-
-      {/* Equip sanitari i comunitat: després de la previsió, abans del registre (ordre de la direcció d'art). */}
-      <CareCard />
-      <ForumEntry />
-
-      {/* 7–8. Registre diari per categories i botó de desar */}
-      <section className="log" aria-labelledby="log-title" id="registre">
-        <div className="log-head">
-          <h2 id="log-title">Com et trobes avui?</h2>
-          {entryToday ? <span className="log-done"><CalendarCheck size={18} aria-hidden="true" />Fet avui</span> : <span className="muted">20–30 s</span>}
-        </div>
-        <p className="muted" style={{ marginTop: ".25rem" }}>Toca els símptomes que vulguis registrar.</p>
-        {catalog.length > 0
-          ? <CheckinForm key={session.today} session={session} catalog={catalog} date={session.today} existing={entryToday} onSaved={onSaved} />
-          : <Loading label="Preparant el registre…" />}
-      </section>
 
       {/* 9. Episodis d'empitjorament */}
       <div className="row">

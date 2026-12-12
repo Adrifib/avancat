@@ -1,0 +1,98 @@
+.runner.card {
+  padding: 0;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.runner-head, .runner-head h2, .runner-head span {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  margin: 0;
+}
+.runner-head {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 1rem;
+}
+.runner-head span {
+  font-size: .82rem;
+  font-weight: 700;
+}
+.runner-stage { position: relative; }
+.runner canvas {
+  display: block;
+  width: 100%;
+  image-rendering: pixelated;
+  touch-action: manipulation;
+}
+.runner-score, .runner-pause, .runner-message:not(:empty) {
+  position: absolute;
+  background: #192944e8;
+  color: white;
+  border-radius: 12px;
+  padding: .35rem .7rem;
+  font-variant-numeric: tabular-nums;
+}
+.runner-score { left: 10px; top: 10px; pointer-events: none; }
+.runner-pause {
+  display: grid;
+  place-items: center;
+  top: 8px;
+  right: 8px;
+  width: 44px;
+  height: 44px;
+  cursor: pointer;
+  border: 1px solid #ffffff99;
+}
+.runner-message:not(:empty) {
+  top: 46%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-weight: 800;
+  white-space: nowrap;
+}
+.runner p {
+  margin: .85rem 1rem;
+  color: var(--muted);
+  font-size: .925rem;
+}
+.runner-modes, .runner-goal {
+  display: flex;
+  margin: 0 1rem .75rem;
+  padding: 4px;
+  background: var(--bg-2);
+  border-radius: 14px;
+}
+.runner-goal {
+  min-height: 52px;
+  align-items: center;
+  padding-inline: .75rem;
+  gap: .6rem;
+  font-size: .85rem;
+  font-weight: 700;
+}
+.runner-goal progress {
+  min-width: 0;
+  flex: 1;
+  accent-color: var(--primary-dark);
+}
+.runner-modes button {
+  flex: 1;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  min-height: 44px;
+  border-radius: 11px;
+  font-weight: 700;
+}
+.runner-modes button[aria-pressed="true"] {
+  background: white;
+  box-shadow: var(--shadow);
+  outline: 1px solid var(--primary-light);
+}
+.runner button:focus-visible { outline: 3px solid var(--primary-dark); outline-offset: 2px; }
+.runner .btn-block {
+  width: calc(100% - 2rem);
+  margin: 0 1rem 1rem;
+  touch-action: manipulation;
+}

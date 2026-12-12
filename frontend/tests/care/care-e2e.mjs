@@ -167,7 +167,7 @@ async function run(browser, origin) {
     await p("avatar-input").setInputFiles({ name: "foto.png", mimeType: "image/png", buffer: png });
     await p("avatar-picker").getByText("Foto de perfil desada.", { exact: true }).waitFor();
     await p("avatar-picker").locator("img.avatar").waitFor();
-    await p("nav-forum").click();
+    await p("nav-comunitat").click();
     await patient.getByRole("button", { name: "General", exact: true }).click();
     const stream = patient.getByRole("list", { name: "Publicacions" });
     await stream.locator(".avatar-generated").first().waitFor();
@@ -181,7 +181,7 @@ async function run(browser, origin) {
 
   await step("Pestanya Fòrum a la barra inferior, sense desbordar a 360 px", async () => {
     await patient.setViewportSize({ width: 360, height: 780 });
-    await p("nav-forum").click();
+    await p("nav-comunitat").click();
     await patient.getByRole("heading", { name: "Canals", exact: true }).waitFor();
     await patient.getByRole("button", { name: "Informació de professionals", exact: true }).waitFor();
     const nav = await patient.locator(".tabbar").evaluate((node) => ({ width: node.clientWidth, content: node.scrollWidth }));

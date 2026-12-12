@@ -1,5 +1,6 @@
 import os
 import sqlite3
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -10,7 +11,8 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from backend import community, core, costs, forecast, reports
+from backend import assistant, community, core, costs, forecast, games, reports
+from backend.assistant import transcribe
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -68,8 +70,10 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
             conn.execute("PRAGMA journal_mode = WAL")
             conn.execute("PRAGMA foreign_keys = ON")
             core.schema(conn)
+            games.schema(conn)
             costs.schema(conn)
             forecast.schema(conn)
+            assistant.schema(conn)
             community.schema(conn)
             reports.schema(conn)
             conn.commit()
@@ -80,6 +84,8 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
                     population.seed(conn)
         finally:
             conn.close()
+        if os.environ.get("DEMA_WHISPER_PRELOAD") == "1" and transcribe.available():
+            threading.Thread(target=transcribe.load, daemon=True).start()
         yield
 
     app = FastAPI(title="Demà, millor", version="1", lifespan=lifespan, docs_url=None,
@@ -125,8 +131,10 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
         return response
 
     app.include_router(core.router, prefix="/api/v1")
+    app.include_router(games.router, prefix="/api/v1")
     app.include_router(costs.router, prefix="/api/v1")
     app.include_router(forecast.router, prefix="/api/v1")
+    app.include_router(assistant.router, prefix="/api/v1")
     app.include_router(community.router, prefix="/api/v1")
     app.include_router(community.pro_router, prefix="/api/v1")
     app.include_router(reports.router, prefix="/api/v1")

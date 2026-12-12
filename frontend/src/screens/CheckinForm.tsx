@@ -28,13 +28,15 @@ function Tile({ item, value, active, onPick }: { item: CatalogItem; value: numbe
  * Daily log organised by category. Used inline on Avui and inside the edit sheet from Diari.
  * A tile is "selected" once it has an answer; an unanswered tile is saved as "no answer", never as 0.
  */
-export default function CheckinForm({ session, catalog, date, existing, onSaved, submitLabel = "Desar el registre" }: {
+export default function CheckinForm({ session, catalog, date, existing, onSaved, submitLabel = "Desar el registre", textAssistant = true }: {
   session: Session;
   catalog: CatalogItem[];
   date: string;
   existing: Daily | null;
   onSaved: (entry: Daily) => void;
   submitLabel?: string;
+  /** Off inside the voice sheet, which already is an assistant. */
+  textAssistant?: boolean;
 }) {
   const core = useMemo(() => {
     const ids = [...CORE, ...(session.profile.favorites ?? []).filter((id) => !CORE.includes(id))].slice(0, 6);
@@ -127,7 +129,7 @@ export default function CheckinForm({ session, catalog, date, existing, onSaved,
   const extra = sections(false);
   return (
     <form className="checkin" onSubmit={submit} data-testid="checkin-form">
-      {assistant ? (
+      {!textAssistant ? null : assistant ? (
         <Assistant catalog={catalog} values={values} date={date} today={session.today} onApply={applyAssistant} onClose={closeAssistant} />
       ) : (
         <button type="button" ref={assistantButton} className="btn btn-secondary btn-block" data-testid="assistant-open"

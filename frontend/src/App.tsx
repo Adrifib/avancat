@@ -1,28 +1,32 @@
-import { BookHeart, House, MessagesSquare, UserRound, WalletCards } from "lucide-react";
+import { BookHeart, Flag, House, MessagesSquare, Mic, UserRound, WalletCards } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, UNAUTHORIZED_EVENT, api, errorMessage } from "./api";
 import Costs from "./features/costs/Costs";
 import { ForumScreen } from "./features/forum/ForumScreen";
+import Progress from "./features/gamification/Progress";
 import Profile from "./features/profile/Profile";
 import Checkin from "./screens/Checkin";
 import Diary from "./screens/Diary";
 import Episodes from "./screens/Episodes";
 import Onboarding from "./screens/Onboarding";
 import Today from "./screens/Today";
+import Voice, { voiceSupported } from "./screens/Voice";
 import Welcome from "./screens/Welcome";
-import type { CatalogItem, Daily, Journal, Session } from "./types";
+import type { CatalogItem, Daily, Journal, Session, VoiceStatus } from "./types";
 import { Button, ErrorState, Loading } from "./ui";
 import { useDialog } from "./ui/useDialog";
+import { useLoad } from "./ui/useLoad";
 
-type Tab = "avui" | "diari" | "costs" | "forum" | "perfil";
+type Tab = "avui" | "diari" | "comunitat" | "costs" | "progress" | "perfil";
 type Overlay = { kind: "checkin"; date: string; entry: Daily | null } | { kind: "episodes"; crisis: boolean } | null;
 
 const TABS: { id: Tab; label: string; icon: LucideIcon; testId: string }[] = [
   { id: "avui", label: "Avui", icon: House, testId: "nav-avui" },
   { id: "diari", label: "Diari", icon: BookHeart, testId: "nav-diari" },
+  { id: "comunitat", label: "Comunitat", icon: MessagesSquare, testId: "nav-comunitat" },
   { id: "costs", label: "Cost ocult", icon: WalletCards, testId: "nav-costs" },
-  { id: "forum", label: "Fòrum", icon: MessagesSquare, testId: "nav-forum" },
+  { id: "progress", label: "Progrés", icon: Flag, testId: "nav-progress" },
   { id: "perfil", label: "Perfil", icon: UserRound, testId: "nav-perfil" },
 ];
 
@@ -35,6 +39,16 @@ function Private({ session, onSession }: { session: Session; onSession: (session
   const [streak, setStreak] = useState<number | null>(null);
   const [version, setVersion] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const voice = useLoad(() => api<VoiceStatus>("/assistant"), []);
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  // Remounts the form on Avui after a voice save so it shows the new answers.
+  const [voiceSaves, setVoiceSaves] = useState(0);
+  const voiceAvailable = health && Boolean(voice.data?.transcription) && voiceSupported();
+
+  const saveToday = (entry: Daily) => {
+    setTodayEntry(entry);
+    void api<Journal>("/daily").then((journal) => setStreak(journal.streak.current)).catch(() => undefined);
+  };
 
   const loadBasics = useCallback(async () => {
     if (!health) return;
@@ -52,28 +66,31 @@ function Private({ session, onSession }: { session: Session; onSession: (session
 
   useEffect(() => { void loadBasics(); }, [loadBasics, version]);
 
-  // El fòrum no fa servir dades de salut: es manté encara que es retiri aquest permís.
-  const tabs = health ? TABS : TABS.filter((item) => item.id === "perfil" || item.id === "forum");
-  const active = health || tab === "forum" ? tab : "perfil";
+  // La comunitat no fa servir dades de salut: es manté encara que es retiri aquest permís.
+  const tabs = health ? TABS : TABS.filter((item) => item.id === "perfil" || item.id === "comunitat");
+  const active = health || tab === "comunitat" ? tab : "perfil";
 
   return (
-    <div className="app">
+    <div className={voiceAvailable ? "app has-voice" : "app"}>
       <main className="content" id="contingut">
         {!health && (
           <p className="banner" role="status">Has retirat el permís de salut. El diari, la predicció i el cost ocult estan bloquejats; pots reactivar-lo a Perfil.</p>
         )}
-        {error && <ErrorState message={error} onRetry={loadBasics} />}
+        {error && active !== "progress" && <ErrorState message={error} onRetry={loadBasics} />}
         {active === "avui" && (
           <Today session={session} catalog={catalog} streak={streak} entryToday={todayEntry}
-            onSaved={(entry) => { setTodayEntry(entry); void api<Journal>("/daily").then((journal) => setStreak(journal.streak.current)).catch(() => undefined); }}
+            onSaved={saveToday} formKey={voiceSaves} voiceAvailable={voiceAvailable} listening={voiceOpen}
             onEpisodes={(crisis = false) => setOverlay({ kind: "episodes", crisis })}
             onDiary={() => setTab("diari")} />
         )}
         {active === "diari" && (
           <Diary catalog={catalog} version={version} today={session.today} onEdit={(date, entry) => setOverlay({ kind: "checkin", date, entry })} />
         )}
+        {active === "comunitat" && <ForumScreen />}
         {active === "costs" && <Costs />}
-        {active === "forum" && <ForumScreen />}
+        {active === "progress" && (
+          <Progress today={session.today} onJournal={() => setTab("avui")} key={`${session.today}:${version}:${todayEntry?.updated_at ?? ""}`} />
+        )}
         {active === "perfil" && <Profile session={session} onSessionChange={onSession} />}
       </main>
 
@@ -93,10 +110,23 @@ function Private({ session, onSession }: { session: Session; onSession: (session
       )}
       {overlay?.kind === "episodes" && <Episodes catalog={catalog} crisis={overlay.crisis} onClose={() => { setOverlay(null); setVersion((value) => value + 1); }} />}
 
-      <nav className="tabbar" aria-label="Seccions">
+      {/* The assistant is always at hand: fixed above the tab bar on every section. */}
+      {voiceAvailable && (
+        <button type="button" className={`voice-fab${voiceOpen ? " voice-fab-hidden" : ""}`} data-testid="voice-open"
+          aria-label="Explica com et trobes" disabled={catalog.length === 0}
+          onClick={() => { setOverlay(null); setTab("avui"); setVoiceOpen(true); }}>
+          <Mic size={26} aria-hidden="true" />Parla
+        </button>
+      )}
+      {voiceOpen && voice.data && (
+        <Voice session={session} catalog={catalog} existing={todayEntry} status={voice.data}
+          onSaved={(entry) => { setVoiceSaves((value) => value + 1); saveToday(entry); }} onClose={() => setVoiceOpen(false)} />
+      )}
+
+      <nav className={health ? "tabbar tabbar-with-progress" : "tabbar"} aria-label="Seccions">
         {tabs.map((item) => (
           <button key={item.id} type="button" data-testid={item.testId} aria-current={active === item.id ? "page" : undefined}
-            className={active === item.id ? "tab tab-on" : "tab"} onClick={() => { setOverlay(null); setTab(item.id); }}>
+            className={active === item.id ? "tab tab-on" : "tab"} onClick={() => { setOverlay(null); setVoiceOpen(false); setTab(item.id); }}>
             <span aria-hidden="true" className="tab-icon"><item.icon size={22} strokeWidth={active === item.id ? 2.4 : 2} /></span>
             <span>{item.label}</span>
           </button>
