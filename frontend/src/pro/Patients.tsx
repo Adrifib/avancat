@@ -25,6 +25,8 @@ function shortRange(start: string, end: string) {
   return `${day(start)} – ${day(end)}`;
 }
 
+const plain = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+
 const PREFERRED = { chat: "Xat", phone: "Telèfon", email: "Correu" };
 const PERMISSIONS = { daily: "Diari", episodes: "Episodis", predictions: "Predicció", costs: "Costos", reports: "Informes" };
 
@@ -34,6 +36,7 @@ function Who({ relation }: { relation: RelationDetail }) {
       <Avatar username={relation.counterpart.username} avatar={relation.counterpart.avatar} size={36} />
       <strong>{relation.counterpart.username}</strong>
       {relation.counterpart.fictitious && <span className="pro-fictitious">fictici</span>}
+      {relation.disease_label && <span className="note">{relation.disease_label}</span>}
     </span>
   );
 }
@@ -436,7 +439,7 @@ export default function Patients({ me, onMe }: { me: ProMe; onMe: (me: ProMe) =>
     );
   }
 
-  const visible = (data ?? []).filter((item) => item.counterpart.username.toLowerCase().includes(query.trim().toLowerCase()));
+  const visible = (data ?? []).filter((item) => plain(`${item.counterpart.username} ${item.disease_label ?? ""}`).includes(plain(query.trim())));
   const groups: [string, RelationDetail[]][] = [
     ["Actius", visible.filter((item) => item.status === "active")],
     ["Pendents", visible.filter((item) => item.status === "pending")],
@@ -453,7 +456,7 @@ export default function Patients({ me, onMe }: { me: ProMe; onMe: (me: ProMe) =>
         {data && data.length > 4 && (
           <label className="pro-search">
             <Search size={18} aria-hidden="true" />
-            <input type="search" value={query} placeholder="Cerca un pacient" aria-label="Cerca un pacient"
+            <input type="search" value={query} placeholder="Cerca per nom o malaltia" aria-label="Cerca per nom o malaltia"
               onChange={(event) => setQuery(event.target.value)} data-testid="pro-search" />
           </label>
         )}
