@@ -51,8 +51,11 @@ async function run() {
   }
 
   async function fillFatigue(value) {
-    const field = page.getByLabel("Fatiga", { exact: true });
-    await field.selectOption(String(value));
+    const levels = ["Cap", "Lleu", "Moderat", "Intens"];
+    await target("tile-fatigue").click();
+    await page.getByRole("radiogroup", { name: "Fatiga", exact: true })
+      .getByRole("radio", { name: levels[value], exact: true }).click();
+    await target("tile-fatigue").filter({ hasText: levels[value] }).waitFor();
   }
 
   let session;
@@ -63,6 +66,8 @@ async function run() {
     session = await mutation("POST", "/auth/demo", () => target("welcome-demo").click());
     assert.equal(session.user.demo, true);
     await target("prediction-card").waitFor();
+    await target("prediction-gauge").locator("svg[role=img]").waitFor();
+    await target("prediction-uncertainty").waitFor();
     await target("prediction-disclaimer").filter({
       hasText: "Estimació experimental — model simulat, no validat clínicament",
     }).waitFor();
@@ -80,10 +85,9 @@ async function run() {
   });
 
 
-  await step("Desar un check-in i comprovar que un zero es conserva", async () => {
-    await target("checkin-open").click();
-    const visibleFields = await page.locator("[role=dialog] select:visible").count();
-    assert(visibleFields >= 4 && visibleFields <= 6, `El check-in mostra ${visibleFields} camps; n’han de ser entre 4 i 6`);
+  await step("Desar el registre d’Avui per categories i comprovar que un zero es conserva", async () => {
+    const visibleFields = await target("checkin-core").locator(".tile:visible").count();
+    assert(visibleFields >= 4 && visibleFields <= 6, `El registre mostra ${visibleFields} símptomes principals; n’han de ser entre 4 i 6`);
     await fillFatigue(0);
     const saved = await mutation("PUT", `/daily/${session.today}`, () => target("checkin-save").click());
     assert.equal(saved.values.fatigue, 0);

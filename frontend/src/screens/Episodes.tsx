@@ -1,3 +1,4 @@
+import { Plus, X } from "lucide-react";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { api, errorMessage, write } from "../api";
@@ -57,8 +58,8 @@ export default function Episodes({ catalog, onClose }: { catalog: CatalogItem[];
     <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="episodes-title" ref={dialog}>
       <div className="sheet-body stack">
         <header className="sheet-head">
-          <h2 id="episodes-title" tabIndex={-1}>Episodis</h2>
-          <Button variant="ghost" onClick={onClose} aria-label="Tanca">✕</Button>
+          <h2 id="episodes-title" tabIndex={-1}>Episodis d’empitjorament</h2>
+          <Button variant="ghost" className="btn-icon" onClick={onClose} aria-label="Tanca"><X size={22} aria-hidden="true" /></Button>
         </header>
         <p className="note safety">Si l’episodi és important o persisteix, contacta amb el teu equip sanitari. En una emergència a Espanya, truca al 112.</p>
         {value ? (
@@ -110,7 +111,7 @@ export default function Episodes({ catalog, onClose }: { catalog: CatalogItem[];
           </form>
         ) : (
           <>
-            <Button onClick={() => setEditing({ id: null, value: blank() })}>Registra un episodi</Button>
+            <Button onClick={() => setEditing({ id: null, value: blank() })}><Plus size={20} aria-hidden="true" />Registra un episodi</Button>
             {loading && !data && <Loading />}
             {error && <ErrorState message={error} onRetry={reload} />}
             {formError && <ErrorState message={formError} />}

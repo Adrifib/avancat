@@ -1,8 +1,14 @@
+import {
+  Activity, CalendarCheck, Cloud, CloudSun, Database, FlaskConical, Flame, HeartPulse, Info, ShieldCheck, Sparkles, Sun,
+  ThermometerSun, TrendingDown, TrendingUp,
+} from "lucide-react";
 import { api } from "../api";
-import { formatDate, formatDateTime, formatNumber, formatSigned, formatTime, plural } from "../format";
-import type { ConfidenceLevel, Daily, EpisodeType, Forecast, Weather } from "../types";
-import { Button, Card, ErrorState, Loading } from "../ui";
+import { formatDateTime, formatLongDate, formatNumber, formatSigned, formatTime, plural } from "../format";
+import type { CatalogItem, ConfidenceLevel, Daily, EpisodeType, Forecast, Session, Weather } from "../types";
+import { Button, ErrorState, Loading } from "../ui";
+import Gauge from "../ui/Gauge";
 import { useLoad } from "../ui/useLoad";
+import CheckinForm from "./CheckinForm";
 
 const SOURCES: Record<Weather["source"], string> = {
   forecast: "Previsió",
@@ -14,41 +20,48 @@ const SOURCES: Record<Weather["source"], string> = {
 const LEVELS = { insufficient: "Dades insuficients", preliminary: "Estimació preliminar", personal: "Ajustada a tu" };
 
 const CONFIDENCE: Record<ConfidenceLevel, string> = { low: "baixa", medium: "mitjana", high: "alta" };
+const CONFIDENCE_DOTS: Record<ConfidenceLevel, number> = { low: 1, medium: 2, high: 3 };
+const CONFIDENCE_HELP: Record<ConfidenceLevel, string> = {
+  low: "Encara tenim poques dades teves: pren la xifra com una orientació aproximada.",
+  medium: "La xifra és orientativa: pot variar uns quants punts amb nous registres.",
+  high: "Hi ha prou registres teus, però continua sent una estimació, no una certesa.",
+};
 
 export function EpisodeTypes({ types }: { types: EpisodeType[] }) {
   if (types.length === 0) return null;
   const [main, ...rest] = types;
   return (
-    <section className="types" data-testid="prediction-types" aria-labelledby="types-title">
-      <h3 id="types-title">Tipus d’episodi més probable</h3>
+    <section className="card types" data-testid="prediction-types" aria-labelledby="types-title">
+      <h2 className="section-title" id="types-title"><Sparkles size={20} aria-hidden="true" />Tipus d’episodi més probable</h2>
       <div className="type-main" data-testid={`type-${main.id}`}>
         <p className="type-name"><strong>{main.label}</strong></p>
         <p>
-          <span className="type-share">{main.share} %</span> dels empitjoraments previstos
-          · {main.probability} % en 24 h
+          <span className="type-share">{main.share} %</span> dels empitjoraments previstos · {main.probability} % en 24 h
         </p>
-        <p className="muted">Confiança {CONFIDENCE[main.confidence_level]} ({main.confidence}/100)</p>
+        <p>Confiança {CONFIDENCE[main.confidence_level]} ({main.confidence}/100)</p>
       </div>
       <ul className="type-others">
         {rest.map((item) => (
           <li key={item.id} data-testid={`type-${item.id}`}>
-            {item.label}: {item.share} % · {item.probability} % en 24 h · confiança {CONFIDENCE[item.confidence_level]} ({item.confidence}/100)
+            <strong>{item.label}</strong>: {item.share} % · {item.probability} % en 24 h · confiança {CONFIDENCE[item.confidence_level]} ({item.confidence}/100)
           </li>
         ))}
       </ul>
-      <p className="note">Tipus segons la literatura clínica sobre EM; s’ajusta amb la teva enquesta inicial i els episodis del teu diari. No és un diagnòstic.</p>
+      <p className="note" style={{ margin: 0 }}>Tipus segons la literatura clínica sobre EM; s’ajusta amb la teva enquesta inicial i els episodis del teu diari. No és un diagnòstic.</p>
     </section>
   );
 }
 
+/** Words for the estimate. Calm wording: no alarm colours, no false precision. */
 function band(score: number) {
-  const tone = score >= 67 ? "high" : score >= 34 ? "mid" : "low";
-  return { label: "Estimació de probabilitat d’un empitjorament autodeclarat en les pròximes 24 h", tone };
+  if (score >= 67) return { word: "elevada", Icon: Cloud, hint: "Pot ser un bon dia per planificar amb calma i reservar estones de descans." };
+  if (score >= 34) return { word: "moderada", Icon: CloudSun, hint: "Escolta el teu cos i dosifica l’energia." };
+  return { word: "baixa", Icon: Sun, hint: "Tot apunta a un dia semblant al teu habitual." };
 }
 
 export function WeatherBlock({ weather }: { weather: Weather | null }) {
   if (!weather || weather.source === "missing") {
-    return <p className="note">Sense dades meteorològiques. Pots activar-les a Perfil amb una ciutat.</p>;
+    return <p className="note" style={{ margin: 0 }}>Sense dades meteorològiques. Pots activar-les a Perfil amb una ciutat.</p>;
   }
   return (
     <div className="weather">
@@ -58,7 +71,7 @@ export function WeatherBlock({ weather }: { weather: Weather | null }) {
         <div><dt>Pressió (nivell del mar)</dt><dd>{formatNumber(weather.pressure_hpa, "hPa", 0)}</dd></div>
         <div><dt>Canvi tèrmic</dt><dd>{formatSigned(weather.temperature_change_c, "°C")}</dd></div>
       </dl>
-      <p className="note">
+      <p className="note" style={{ margin: 0 }}>
         Origen: {SOURCES[weather.source]}{weather.provider ? ` · ${weather.provider}` : ""}.
         {weather.valid_from && <> Vigència: {formatDateTime(weather.valid_from)} – {formatDateTime(weather.valid_to)}.</>}
       </p>
@@ -66,85 +79,157 @@ export function WeatherBlock({ weather }: { weather: Weather | null }) {
   );
 }
 
-export default function Today({ today, onCheckin, onEpisodes, onDiary, entryToday }: {
-  today: string;
-  onCheckin: () => void;
+function greeting() {
+  const hour = new Date().getHours();
+  return hour < 6 ? "Bona nit" : hour < 14 ? "Bon dia" : hour < 21 ? "Bona tarda" : "Bona nit";
+}
+
+export default function Today({ session, catalog, streak, onEpisodes, onDiary, onSaved, entryToday }: {
+  session: Session;
+  catalog: CatalogItem[];
+  streak: number | null;
   onEpisodes: () => void;
   onDiary: () => void;
+  onSaved: (entry: Daily) => void;
   entryToday: Daily | null;
 }) {
   const { data, error, loading, reload } = useLoad(() => api<Forecast>("/predictions"), [entryToday?.updated_at]);
   const prediction = data?.current;
+  const firstName = session.user.name && session.user.name !== "Sense nom" ? session.user.name.split(" ")[0] : null;
+  const level = prediction?.score != null ? band(prediction.score) : null;
 
   return (
-    <div className="screen">
-      <header className="screen-head">
-        <h1>Avui</h1>
-        <p className="muted">{formatDate(today)}</p>
+    <div className="screen today">
+      {/* 1. Identitat */}
+      <header className="today-top">
+        <div className="welcome-brand">
+          <span className="brand-mark" aria-hidden="true" style={{ width: 40, height: 40, borderRadius: 13 }}><HeartPulse size={22} /></span>
+          <p className="brand">demà, millor<span className="brand-dot">.</span></p>
+        </div>
+        <p className="today-date">{formatLongDate(session.today)}</p>
       </header>
 
-      <Card className="cta">
-        <p>{entryToday ? "Ja tens el registre d’avui. El pots revisar quan vulguis." : "Encara no has fet el registre d’avui. Són entre 4 i 6 preguntes."}</p>
-        <div className="row">
-          <Button data-testid="checkin-open" onClick={onCheckin}>{entryToday ? "Revisa el registre" : "Fes el registre"}</Button>
-          <Button variant="secondary" onClick={onEpisodes}>Episodis</Button>
-        </div>
-      </Card>
+      {/* 2. Salutació i ratxa */}
+      <div className="greeting">
+        <h1>{greeting()}{firstName ? `, ${firstName}` : ""}!</h1>
+        {streak != null && streak > 0 && (
+          <span className="streak" data-testid="today-streak"><Flame size={18} aria-hidden="true" />{plural(streak, "dia", "dies")}<span className="sr-only"> seguits amb registre</span></span>
+        )}
+      </div>
 
       {loading && !data && <Loading label="Calculant l’estimació…" />}
       {error && <ErrorState message={error} onRetry={reload} />}
+
       {prediction && (
-        <Card className="prediction" testId="prediction-card" title="Pròximes 24 hores">
-          <p className="disclaimer" data-testid="prediction-disclaimer">{prediction.disclaimer || "Estimació experimental — model simulat, no validat clínicament"}</p>
-          {prediction.score == null ? (
-            <p data-testid="prediction-empty"><strong>Sense estimació.</strong> Encara no hi ha prou registres; això no vol dir un risc del 0 %. Continua amb el registre diari.</p>
-          ) : (
-            <div className={`score score-${band(prediction.score).tone}`}>
-              <span className="score-value" aria-label={`${prediction.score} per cent`}>{prediction.score}<small> %</small></span>
-              <span className="score-label">{band(prediction.score).label}</span>
-              <div className="meter" role="img" aria-label={`Puntuació ${prediction.score} de 100`}>
-                <span style={{ width: `${prediction.score}%` }} />
+        <>
+          {/* 3–4. Targeta Blue Serenity amb l'indicador semicircular */}
+          <section className="forecast" data-testid="prediction-card" aria-labelledby="forecast-title">
+            <div className="forecast-head">
+              <div>
+                <h2 className="forecast-title" id="forecast-title">La teva previsió per demà</h2>
+                {prediction.target_window && (
+                  <p className="forecast-window">Pròximes 24 h · fins {formatDateTime(prediction.target_window.end_at)}</p>
+                )}
               </div>
-              {prediction.confidence && (
-                <span className="score-confidence" data-testid="prediction-confidence">
-                  Confiança {CONFIDENCE[prediction.confidence.level]} ({prediction.confidence.value}/100)
-                </span>
-              )}
             </div>
+            {prediction.score == null || !level ? (
+              <p className="forecast-empty" data-testid="prediction-empty"><strong>Sense estimació.</strong> Encara no hi ha prou registres; això no vol dir un risc del 0&nbsp;%. Continua amb el registre diari.</p>
+            ) : (
+              <>
+                <Gauge value={prediction.score}
+                  label={`Probabilitat estimada d’empitjorament en les pròximes 24 hores: ${prediction.score} per cent, ${level.word}.`}
+                  caption="probabilitat estimada" />
+                <div style={{ textAlign: "center" }}>
+                  <span className="level-pill"><level.Icon size={18} aria-hidden="true" />Probabilitat {level.word}</span>
+                  <p style={{ margin: ".5rem 0 0", fontSize: ".9375rem" }}>{level.hint}</p>
+                </div>
+                {prediction.confidence && (
+                  <p className="confidence" data-testid="prediction-confidence">
+                    <ShieldCheck size={18} aria-hidden="true" />
+                    <span>Confiança {CONFIDENCE[prediction.confidence.level]} ({prediction.confidence.value}/100)</span>
+                    <span className="confidence-dots" aria-hidden="true">
+                      {[1, 2, 3].map((dot) => <i key={dot} className={dot <= CONFIDENCE_DOTS[prediction.confidence!.level] ? "on" : ""} />)}
+                    </span>
+                  </p>
+                )}
+              </>
+            )}
+            <p style={{ textAlign: "center", margin: 0 }}>
+              <span className="disclaimer" data-testid="prediction-disclaimer"><FlaskConical size={14} aria-hidden="true" />
+                {prediction.disclaimer || "Estimació experimental — model simulat, no validat clínicament"}</span>
+            </p>
+          </section>
+
+          {/* 5. Factors explicatius */}
+          {prediction.factors.length > 0 && (
+            <section className="card" aria-labelledby="factors-title">
+              <h2 className="section-title" id="factors-title"><Info size={20} aria-hidden="true" />Què hi influeix</h2>
+              <ul className="factors">
+                {prediction.factors.map((factor) => {
+                  const up = factor.contribution >= 0;
+                  return (
+                    <li key={factor.id} className="factor">
+                      <span className="icon-bubble" aria-hidden="true">{up ? <TrendingUp size={18} /> : <TrendingDown size={18} />}</span>
+                      <span className="factor-text"><strong>{factor.label}</strong><span>{up ? "augmenta l’estimació" : "redueix l’estimació"}</span></span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
           )}
           {prediction.score != null && <EpisodeTypes types={prediction.episode_types ?? []} />}
-          <dl className="facts">
-            <div><dt>Finestra</dt><dd>{prediction.target_window ? `${formatDateTime(prediction.target_window.start_at)} – ${formatDateTime(prediction.target_window.end_at)}` : "—"}</dd></div>
-            <div><dt>Emesa</dt><dd>{formatTime(prediction.generated_at)}</dd></div>
-            <div><dt>Dades</dt><dd>{LEVELS[prediction.data_sufficiency.level]} · {Math.round(prediction.data_sufficiency.coverage * 100)}% dels últims 7 dies amb registre · {plural(prediction.data_sufficiency.label_count, "confirmació", "confirmacions")}</dd></div>
-          </dl>
-          {prediction.factors.length > 0 && (
-            <>
-              <h3>Què hi influeix</h3>
-              <ul className="factors">
-                {prediction.factors.map((factor) => (
-                  <li key={factor.id}>
-                    <span aria-hidden="true" className={factor.contribution >= 0 ? "up" : "down"}>{factor.contribution >= 0 ? "▲" : "▼"}</span>
-                    {factor.label} <span className="muted">({factor.contribution >= 0 ? "augmenta l’estimació" : "redueix l’estimació"})</span>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-          {prediction.missing_inputs.length > 0 && <p className="note">{plural(prediction.missing_inputs.length, "entrada", "entrades")} sense dades recents.</p>}
-          <h3>Meteorologia</h3>
-          <WeatherBlock weather={prediction.weather} />
-        </Card>
+
+          {/* 6. Incertesa i caràcter experimental */}
+          <section className="card uncertainty" aria-labelledby="uncertainty-title" data-testid="prediction-uncertainty">
+            <h2 className="section-title" id="uncertainty-title" style={{ marginBottom: ".25rem" }}><FlaskConical size={20} aria-hidden="true" />Com llegir aquesta estimació</h2>
+            <div className="uncertainty-row">
+              <span className="icon-bubble" aria-hidden="true"><ShieldCheck size={18} /></span>
+              <p>{prediction.confidence ? CONFIDENCE_HELP[prediction.confidence.level] : "És una orientació aproximada, no una certesa."}</p>
+            </div>
+            <div className="uncertainty-row">
+              <span className="icon-bubble" aria-hidden="true"><FlaskConical size={18} /></span>
+              <p>Model experimental amb dades simulades. No fa diagnòstics ni substitueix el teu equip sanitari.</p>
+            </div>
+            <div className="uncertainty-row">
+              <span className="icon-bubble" aria-hidden="true"><Database size={18} /></span>
+              <p>{LEVELS[prediction.data_sufficiency.level]} · {Math.round(prediction.data_sufficiency.coverage * 100)} % dels últims 7 dies amb registre · {plural(prediction.data_sufficiency.label_count, "confirmació", "confirmacions")}.</p>
+            </div>
+            <details className="more">
+              <summary><ThermometerSun size={18} aria-hidden="true" />Meteorologia i detalls</summary>
+              <WeatherBlock weather={prediction.weather} />
+              <dl className="facts">
+                <div><dt>Finestra</dt><dd>{prediction.target_window ? `${formatDateTime(prediction.target_window.start_at)} – ${formatDateTime(prediction.target_window.end_at)}` : "—"}</dd></div>
+                <div><dt>Emesa</dt><dd>{formatTime(prediction.generated_at)}</dd></div>
+              </dl>
+              {prediction.missing_inputs.length > 0 && <p className="note" style={{ margin: 0 }}>{plural(prediction.missing_inputs.length, "entrada", "entrades")} sense dades recents.</p>}
+            </details>
+          </section>
+        </>
       )}
+
+      {/* 7–8. Registre diari per categories i botó de desar */}
+      <section className="log" aria-labelledby="log-title" id="registre">
+        <div className="log-head">
+          <h2 id="log-title">Com et trobes avui?</h2>
+          {entryToday ? <span className="log-done"><CalendarCheck size={18} aria-hidden="true" />Fet avui</span> : <span className="muted">20–30 s</span>}
+        </div>
+        <p className="muted" style={{ marginTop: ".25rem" }}>Toca els símptomes que vulguis registrar.</p>
+        {catalog.length > 0
+          ? <CheckinForm key={session.today} session={session} catalog={catalog} date={session.today} existing={entryToday} onSaved={onSaved} />
+          : <Loading label="Preparant el registre…" />}
+      </section>
+
+      {/* 9. Episodis d'empitjorament */}
+      <Button variant="secondary" data-testid="episodes-open" onClick={onEpisodes}><Activity size={20} aria-hidden="true" />Registrar un empitjorament</Button>
 
       {data && data.pending.length > 0 && (
-        <Card className="cta">
+        <section className="card">
           <p>Tens {data.pending.length === 1 ? "una finestra tancada" : `${data.pending.length} finestres tancades`} per confirmar. Així el model aprèn de tu.</p>
           <Button variant="secondary" onClick={onDiary}>Confirma-ho a Diari</Button>
-        </Card>
+        </section>
       )}
 
-      <p className="note safety">Si notes un empitjorament important o que no passa, contacta amb el teu equip sanitari. En una emergència a Espanya, truca al 112.</p>
+      <p className="note safety"><Info size={18} aria-hidden="true" /><span>Si notes un empitjorament important o que no passa, contacta amb el teu equip sanitari. En una emergència a Espanya, truca al 112.</span></p>
     </div>
   );
 }

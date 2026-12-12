@@ -1,4 +1,6 @@
+import { CalendarDays, CheckCircle2, Flame, Pencil, TrendingUp } from "lucide-react";
 import { useState } from "react";
+import { EMOJI, valueLabel } from "../symptoms";
 import { api, errorMessage, write } from "../api";
 import { EMPTY, formatDateTime, formatShortDate, plural } from "../format";
 import type { CatalogItem, Daily, Forecast, Journal, Outcome, Window } from "../types";
@@ -83,13 +85,18 @@ export default function Diary({ catalog, onEdit, version, today }: { catalog: Ca
   const journal = useLoad(() => api<Journal>("/daily"), [version]);
   const forecast = useLoad(() => api<Forecast>("/predictions"), [version]);
   const label = (id: string) => catalog.find((item) => item.id === id)?.label ?? id;
+  const answer = (id: string, value: number | null) => {
+    const item = catalog.find((entry) => entry.id === id);
+    return item ? valueLabel(item, value) ?? EMPTY : value ?? EMPTY;
+  };
+  const [shown, setShown] = useState(7);
   const closed = forecast.data?.pending.filter((window) => Date.parse(window.end_at) <= Date.now()) ?? [];
 
   return (
     <div className="screen">
       <header className="screen-head">
         <h1>Diari</h1>
-        {journal.data && <p className="muted">Ratxa: {plural(journal.data.streak.current, "dia", "dies")} · millor {plural(journal.data.streak.best, "dia", "dies")}</p>}
+        {journal.data && <p className="streak"><Flame size={18} aria-hidden="true" />Ratxa: {plural(journal.data.streak.current, "dia", "dies")} · millor {plural(journal.data.streak.best, "dia", "dies")}</p>}
       </header>
 
       {forecast.error && <ErrorState message={forecast.error} onRetry={forecast.reload} />}
@@ -114,28 +121,32 @@ export default function Diary({ catalog, onEdit, version, today }: { catalog: Ca
       {journal.error && <ErrorState message={journal.error} onRetry={journal.reload} />}
       {journal.data && (
         <>
-          <Card title="Tendència de fatiga"><Trend entries={journal.data.entries} today={today} /></Card>
+          <Card title="Tendència de fatiga" className="trend-card"><Trend entries={journal.data.entries} today={today} /></Card>
           <Card title="Registres">
             {journal.data.entries.length === 0 ? <Empty>Encara no hi ha registres.</Empty> : (
               <ul className="entries">
-                {journal.data.entries.map((entry) => (
+                {journal.data.entries.slice(0, shown).map((entry) => (
                   <li key={entry.date} className="entry" data-testid={`diary-entry-${entry.date}`}>
                     <div className="entry-head">
-                      <strong>{formatShortDate(entry.date)}</strong>
-                      <Button variant="ghost" onClick={() => onEdit(entry.date, entry)} aria-label={`Edita el registre del ${formatShortDate(entry.date)}`}>Edita</Button>
+                      <strong className="row" style={{ gap: ".4rem" }}><CalendarDays size={18} aria-hidden="true" />{formatShortDate(entry.date)}</strong>
+                      <Button variant="ghost" onClick={() => onEdit(entry.date, entry)} aria-label={`Edita el registre del ${formatShortDate(entry.date)}`}><Pencil size={16} aria-hidden="true" />Edita</Button>
                     </div>
-                    <p className="muted">
+                    <p className="muted row" style={{ gap: ".35rem" }}>
+                      {entry.worsening ? <TrendingUp size={16} aria-hidden="true" /> : <CheckCircle2 size={16} aria-hidden="true" />}
                       {entry.usual ? "Com sempre" : entry.worsening ? "Empitjorament indicat" : entry.worsening === false ? "Sense empitjorament" : "Empitjorament: no ho sé"}
                       {!entry.complete && " · incomplet"}
                     </p>
                     <ul className="values">
                       {Object.entries(entry.values).map(([id, value]) => (
-                        <li key={id}><span>{label(id)}</span> <strong>{value ?? EMPTY}</strong></li>
+                        <li key={id}><span aria-hidden="true">{EMOJI[id] ?? "•"} </span><span>{label(id)}</span> <strong>{answer(id, value)}</strong></li>
                       ))}
                     </ul>
                   </li>
                 ))}
               </ul>
+            )}
+            {journal.data.entries.length > shown && (
+              <Button variant="secondary" className="btn-block" style={{ marginTop: ".75rem" }} onClick={() => setShown(shown + 14)}>Mostra’n més</Button>
             )}
           </Card>
         </>

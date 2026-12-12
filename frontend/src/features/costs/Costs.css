@@ -1,18 +1,18 @@
 /* Mòdul Cost ocult. Totes les classes porten el prefix `costs-`. */
 
 .costs {
-  --costs-ink: #1b2430;
-  --costs-muted: #4a5563;
-  --costs-line: #c9d1db;
+  --costs-ink: var(--ink, #24466d);
+  --costs-muted: var(--muted, #526b85);
+  --costs-line: var(--line, #dce5f0);
   --costs-surface: #ffffff;
-  --costs-soft: #f2f5f8;
-  --costs-accent: #0b5d6b;
+  --costs-soft: var(--bg-2, #f0f6fc);
+  --costs-accent: var(--primary-dark, #24466d);
   --costs-accent-ink: #ffffff;
-  --costs-danger: #a3231f;
+  --costs-danger: var(--danger, #9b3346);
   --costs-focus: var(--focus, #1b4fd1); /* mateix focus que el shell; ≈6,9:1 sobre #fff i ≈6,4:1 sobre #f9f7f3 */
   display: grid;
   gap: 1rem;
-  padding: 1rem;
+  padding: 0;
   color: var(--costs-ink);
   max-width: 40rem;
   margin: 0 auto;
@@ -39,8 +39,8 @@
   padding: 0.75rem;
   border: 2px solid var(--costs-danger);
   border-radius: 0.5rem;
-  background: #fdeceb;
-  color: #5c1210;
+  background: var(--danger-soft, #fbeef1);
+  color: var(--ink);
 }
 
 .costs-summary { display: grid; gap: 1rem; }
@@ -52,13 +52,15 @@
   display: grid;
   gap: 0.25rem;
   padding: 1rem;
-  border-radius: 0.75rem;
-  background: var(--costs-accent);
+  padding: 1.25rem;
+  border-radius: 24px;
+  background: var(--grad-ocean, #24466d);
   color: var(--costs-accent-ink);
+  box-shadow: 0 12px 28px rgba(36, 70, 109, .22);
 }
 .costs-hero .costs-note { color: #e3f2f4; }
 .costs-hero-label { font-weight: 600; }
-.costs-hero-value { font-size: 2rem; font-weight: 700; line-height: 1.1; }
+.costs-hero-value { font-size: 2.5rem; letter-spacing: -.02em; font-weight: 700; line-height: 1.1; }
 
 .costs-cards {
   display: grid;
@@ -71,8 +73,9 @@
   gap: 0.25rem;
   padding: 0.75rem;
   border: 1px solid var(--costs-line);
-  border-radius: 0.5rem;
+  border-radius: 18px;
   background: var(--costs-surface);
+  box-shadow: var(--shadow-soft);
 }
 .costs-card dt { font-size: 0.85rem; color: var(--costs-muted); }
 .costs-card dd { margin: 0; font-size: 1.15rem; font-weight: 700; }
@@ -90,18 +93,19 @@
 .costs-bar-value { font-weight: 600; }
 .costs-bar-track {
   grid-column: 1 / -1;
-  height: 0.5rem;
-  border-radius: 0.25rem;
+  height: 0.625rem;
+  border-radius: 999px;
   background: var(--costs-soft);
   overflow: hidden;
 }
-.costs-bar-fill { display: block; height: 100%; background: var(--costs-accent); }
+.costs-bar-fill { display: block; height: 100%; border-radius: 999px; background: var(--grad-lavender, #a8c9ed); }
 
 .costs-aid, .costs-item, .costs-form {
   padding: 0.75rem;
   border: 1px solid var(--costs-line);
-  border-radius: 0.5rem;
+  border-radius: 18px;
   background: var(--costs-surface);
+  box-shadow: var(--shadow-soft);
 }
 .costs-aid { display: grid; gap: 0.5rem; }
 .costs-aid-title { font-weight: 700; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
@@ -115,7 +119,7 @@
 }
 .costs-aid-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
   gap: 0.25rem 0.75rem;
   margin: 0;
   font-size: 0.95rem;
@@ -177,9 +181,10 @@
 .costs-field input, .costs-field select {
   min-height: 44px;
   padding: 0.5rem 0.75rem;
-  border: 1px solid #6b7684;
-  border-radius: 0.5rem;
+  border: 1.5px solid var(--costs-line);
+  border-radius: 18px;
   background: var(--costs-surface);
+  box-shadow: var(--shadow-soft);
   color: var(--costs-ink);
   font: inherit;
   font-weight: 400;
@@ -202,3 +207,15 @@
   outline: 3px solid var(--costs-focus);
   outline-offset: 2px;
 }
+
+/* Sistema de disseny Demà, millor */
+.costs-title { font-size: 1.625rem; font-weight: 800; }
+.costs-button { min-height: 48px; border-radius: 15px; font-weight: 700; border-width: 1.5px; }
+.costs-button:not(.costs-button-secondary):not(.costs-button-danger) { background: var(--grad-ocean, #24466d); border-color: transparent; }
+.costs-button-secondary { border-color: var(--costs-line); box-shadow: var(--shadow-soft); }
+.costs-field input, .costs-field select { min-height: 48px; border-radius: 14px; }
+.costs-tabs { border-radius: 16px; padding: 4px; }
+.costs-tab { min-height: 48px; border-radius: 12px; }
+.costs-tab[aria-pressed="true"] { box-shadow: var(--shadow-soft), inset 0 0 0 1.5px var(--costs-accent); }
+.costs-card { border-radius: 18px; padding: .85rem 1rem; }
+.costs-hero .costs-note { color: #eef5fc; }

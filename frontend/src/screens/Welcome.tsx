@@ -1,3 +1,4 @@
+import { HeartPulse, LineChart, ShieldCheck, WalletCards } from "lucide-react";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { api, errorMessage, write } from "../api";
@@ -46,15 +47,21 @@ export default function Welcome({ onSession }: { onSession: (session: Session, f
 
   return (
     <main className="welcome">
-      <div className="welcome-brand" aria-hidden="true">
-        <span className="brand-mark">D</span>
+      <div className="welcome-inner">
+      <div className="welcome-brand">
+        <span className="brand-mark" aria-hidden="true"><HeartPulse size={30} /></span>
+        <p className="brand">demà, millor<span className="brand-dot">.</span></p>
       </div>
-      <h1>Demà, millor</h1>
+      <h1 className="welcome-hero">Saber avui com estaràs demà.</h1>
       <p className="lead">Un diari breu per conèixer els teus patrons, anticipar un dia més difícil i veure el cost ocult de l’espera.</p>
-      <p className="note">No fa diagnòstics ni substitueix el teu equip sanitari. Totes les dades d’aquesta versió són fictícies.</p>
-
+      <ul className="welcome-points">
+        <li><span className="icon-bubble" aria-hidden="true"><LineChart size={20} /></span>Previsió per a les pròximes 24 h, amb la seva confiança</li>
+        <li><span className="icon-bubble" aria-hidden="true" style={{ background: "#E3E4F8" }}><ShieldCheck size={20} /></span>Les teves dades són teves: exporta-les o esborra-les</li>
+        <li><span className="icon-bubble" aria-hidden="true" style={{ background: "#F6ECD9" }}><WalletCards size={20} /></span>El cost ocult mentre esperes ajudes</li>
+      </ul>
       {error && <ErrorState message={error} />}
 
+      <div className="welcome-card">
       {mode === "start" ? (
         <div className="stack">
           <Button data-testid="welcome-demo" disabled={busy} onClick={() => run(() => api<Session>("/auth/demo", { method: "POST" }))}>
@@ -82,6 +89,9 @@ export default function Welcome({ onSession }: { onSession: (session: Session, f
           <Button variant="ghost" onClick={() => { setMode("start"); setError(null); }}>Torna</Button>
         </form>
       )}
+      </div>
+      <p className="note" style={{ textAlign: "center" }}>No fa diagnòstics ni substitueix el teu equip sanitari. Totes les dades d’aquesta versió són fictícies.</p>
+      </div>
     </main>
   );
 }

@@ -1,3 +1,5 @@
+import { BookHeart, House, UserRound, WalletCards } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, UNAUTHORIZED_EVENT, api, errorMessage } from "./api";
 import Costs from "./features/costs/Costs";
@@ -15,11 +17,11 @@ import { useDialog } from "./ui/useDialog";
 type Tab = "avui" | "diari" | "costs" | "perfil";
 type Overlay = { kind: "checkin"; date: string; entry: Daily | null } | { kind: "episodes" } | null;
 
-const TABS: { id: Tab; label: string; icon: string; testId: string }[] = [
-  { id: "avui", label: "Avui", icon: "☀", testId: "nav-avui" },
-  { id: "diari", label: "Diari", icon: "✎", testId: "nav-diari" },
-  { id: "costs", label: "Cost ocult", icon: "€", testId: "nav-costs" },
-  { id: "perfil", label: "Perfil", icon: "☺", testId: "nav-perfil" },
+const TABS: { id: Tab; label: string; icon: LucideIcon; testId: string }[] = [
+  { id: "avui", label: "Avui", icon: House, testId: "nav-avui" },
+  { id: "diari", label: "Diari", icon: BookHeart, testId: "nav-diari" },
+  { id: "costs", label: "Cost ocult", icon: WalletCards, testId: "nav-costs" },
+  { id: "perfil", label: "Perfil", icon: UserRound, testId: "nav-perfil" },
 ];
 
 function Private({ session, onSession }: { session: Session; onSession: (session: Session | null) => void }) {
@@ -28,6 +30,7 @@ function Private({ session, onSession }: { session: Session; onSession: (session
   const [overlay, setOverlay] = useState<Overlay>(null);
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const [todayEntry, setTodayEntry] = useState<Daily | null>(null);
+  const [streak, setStreak] = useState<number | null>(null);
   const [version, setVersion] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
@@ -38,6 +41,7 @@ function Private({ session, onSession }: { session: Session; onSession: (session
       const [items, journal] = await Promise.all([api<CatalogItem[]>("/catalog"), api<Journal>("/daily")]);
       setCatalog(items);
       setTodayEntry(journal.entries.find((entry) => entry.date === session.today) ?? null);
+      setStreak(journal.streak.current);
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 401) onSession(null);
       else setError(errorMessage(failure));
@@ -57,8 +61,8 @@ function Private({ session, onSession }: { session: Session; onSession: (session
         )}
         {error && <ErrorState message={error} onRetry={loadBasics} />}
         {active === "avui" && (
-          <Today today={session.today} entryToday={todayEntry}
-            onCheckin={() => setOverlay({ kind: "checkin", date: session.today, entry: todayEntry })}
+          <Today session={session} catalog={catalog} streak={streak} entryToday={todayEntry}
+            onSaved={(entry) => { setTodayEntry(entry); void api<Journal>("/daily").then((journal) => setStreak(journal.streak.current)).catch(() => undefined); }}
             onEpisodes={() => setOverlay({ kind: "episodes" })}
             onDiary={() => setTab("diari")} />
         )}
@@ -76,6 +80,7 @@ function Private({ session, onSession }: { session: Session; onSession: (session
             onSaved={(entry) => {
               if (entry.date === session.today) setTodayEntry(entry);
               setOverlay(null);
+              void api<Journal>("/daily").then((journal) => setStreak(journal.streak.current)).catch(() => undefined);
               setVersion((value) => value + 1);
             }} />
         ) : (
@@ -88,7 +93,7 @@ function Private({ session, onSession }: { session: Session; onSession: (session
         {tabs.map((item) => (
           <button key={item.id} type="button" data-testid={item.testId} aria-current={active === item.id ? "page" : undefined}
             className={active === item.id ? "tab tab-on" : "tab"} onClick={() => { setOverlay(null); setTab(item.id); }}>
-            <span aria-hidden="true" className="tab-icon">{item.icon}</span>
+            <span aria-hidden="true" className="tab-icon"><item.icon size={22} strokeWidth={active === item.id ? 2.4 : 2} /></span>
             <span>{item.label}</span>
           </button>
         ))}

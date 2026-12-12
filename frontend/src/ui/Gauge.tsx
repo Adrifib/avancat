@@ -1,0 +1,38 @@
+import { useEffect, useId, useState } from "react";
+
+/**
+ * Semicircular, dynamic SVG gauge for the estimated probability (0–100).
+ * Calm blue gradient (no traffic-light colours); the number and the words carry the meaning.
+ */
+export default function Gauge({ value, label, caption }: { value: number; label: string; caption: string }) {
+  const id = useId().replace(/:/g, "");
+  const clamped = Math.max(0, Math.min(100, value));
+  const [shown, setShown] = useState(0);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => setShown(clamped));
+    return () => cancelAnimationFrame(frame);
+  }, [clamped]);
+  // Arc from (24,120) over the top to (216,120); pathLength=100 maps the dash to a percentage.
+  const arc = "M 24 120 A 96 96 0 0 1 216 120";
+  return (
+    <div className="gauge" data-testid="prediction-gauge">
+      <svg viewBox="0 0 240 132" role="img" aria-label={label}>
+        <defs>
+          <linearGradient id={`g-${id}`} x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor="#83B9E6" />
+            <stop offset="55%" stopColor="#427CB5" />
+            <stop offset="100%" stopColor="#24466D" />
+          </linearGradient>
+        </defs>
+        <path d={arc} className="gauge-track" fill="none" strokeWidth="20" strokeLinecap="round" />
+        <path d={arc} className="gauge-value" fill="none" stroke={`url(#g-${id})`} strokeWidth="20" strokeLinecap="round"
+          pathLength={100} strokeDasharray="100 100" strokeDashoffset={100 - Math.max(shown, 0.5)} />
+      </svg>
+      <div className="gauge-center" aria-hidden="true">
+        <span className="gauge-number">{clamped}<small>%</small></span>
+        <span className="gauge-caption">{caption}</span>
+      </div>
+      <div className="gauge-scale" aria-hidden="true"><span>0</span><span>100</span></div>
+    </div>
+  );
+}

@@ -101,7 +101,7 @@ def demo(conn: Db, request: Request, response: Response):
     user = None
     while user is None:
         user = insert_user(
-            conn, "DEMO-" + secrets.token_hex(8).upper(), "Perfil de demostració", profile,
+            conn, "DEMO-" + secrets.token_hex(8).upper(), "Júlia", profile,
             {"health": True, "weather": True, "research": False},
         )
     seed_user(conn, user)

@@ -72,7 +72,7 @@ export default function Onboarding({ session, onSession, onDone }: { session: Se
   );
 
   return (
-    <main className="onboarding">
+    <main className="onboarding"><div className="onboarding-inner">
       {error && <ErrorState message={error} />}
       {step === "consent" ? (
         <section className="stack">
@@ -132,6 +132,6 @@ export default function Onboarding({ session, onSession, onDone }: { session: Se
           <Button variant="ghost" disabled={busy} onClick={() => finish(true)}>Salta les preguntes</Button>
         </section>
       )}
-    </main>
+    </div></main>
   );
 }

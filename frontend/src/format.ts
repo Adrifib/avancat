@@ -1,5 +1,6 @@
 const dateFormat = new Intl.DateTimeFormat("ca-ES", { day: "numeric", month: "short", year: "numeric" });
 const shortDate = new Intl.DateTimeFormat("ca-ES", { weekday: "short", day: "numeric", month: "short" });
+const longDate = new Intl.DateTimeFormat("ca-ES", { weekday: "long", day: "numeric", month: "long" });
 const timeFormat = new Intl.DateTimeFormat("ca-ES", { hour: "2-digit", minute: "2-digit" });
 const dateTime = new Intl.DateTimeFormat("ca-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
@@ -49,4 +50,10 @@ export function localDateTimeInput(date = new Date()) {
 
 export function fromLocalInput(value: string) {
   return value ? new Date(value).toISOString() : null;
+}
+
+export function formatLongDate(date?: string | null) {
+  if (!date) return EMPTY;
+  const text = longDate.format(parseLocal(date));
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
