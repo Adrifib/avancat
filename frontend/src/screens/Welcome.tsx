@@ -1,4 +1,4 @@
-import { HeartPulse, LineChart, ShieldCheck, WalletCards } from "lucide-react";
+import { LineChart, ShieldCheck, WalletCards } from "lucide-react";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { api, errorMessage, write } from "../api";
@@ -56,7 +56,7 @@ export default function Welcome({ onSession }: { onSession: (session: Session, f
     <main className="welcome">
       <div className="welcome-inner">
       <div className="welcome-brand">
-        <span className="brand-mark" aria-hidden="true"><HeartPulse size={30} /></span>
+        <span className="brand-mark" aria-hidden="true"><img src="/logo.png" width="56" height="56" alt="" /></span>
         <p className="brand">demà, millor<span className="brand-dot">.</span></p>
       </div>
       <h1 className="welcome-hero">Saber avui com estaràs demà.</h1>
