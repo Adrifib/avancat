@@ -4,7 +4,7 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.net.Uri;
-import android.provider.DocumentsContract;
+
 import android.util.Base64;
 import androidx.activity.result.ActivityResult;
 import androidx.core.content.FileProvider;
@@ -26,6 +26,10 @@ public class ReportFilesPlugin extends Plugin {
     private static final String PDF_TYPE = "application/pdf";
     private static final int MAX_BASE64_LENGTH = 24 * 1024 * 1024;
     private boolean saving;
+
+    // El PDF no ha d’anar al Bundle d’Android ni persistir després de tancar el procés.
+    @Override
+    protected android.os.Bundle saveInstanceState() { return null; }
 
     @PluginMethod
     public void present(PluginCall call) {
@@ -56,7 +60,7 @@ public class ReportFilesPlugin extends Plugin {
             } else if (action.equals("save")) {
                 save(call, name);
             } else {
-                getBridge().execute(() -> open(call, name, pdf));
+                getBridge().execute(() -> open(call, pdf));
             }
         });
     }
@@ -73,7 +77,7 @@ public class ReportFilesPlugin extends Plugin {
         try {
             saving = true;
             startActivityForResult(call, intent, "documentSelected");
-        } catch (ActivityNotFoundException error) {
+        } catch (ActivityNotFoundException | SecurityException error) {
             saving = false;
             call.reject("No s’ha trobat cap gestor de fitxers per desar l’informe.", "NO_FILE_MANAGER");
         }
@@ -89,16 +93,15 @@ public class ReportFilesPlugin extends Plugin {
             finish(call, "cancelled");
             return;
         }
+        if (!AppOrigin.isCurrent(getBridge()) || !"content".equals(destination.getScheme())) {
+            call.reject("Destinació no disponible.");
+            return;
+        }
         getBridge().execute(() -> {
             try (OutputStream output = getContext().getContentResolver().openOutputStream(destination, "w")) {
                 if (output == null) throw new IOException();
                 output.write(Base64.decode(call.getString("data", ""), Base64.NO_WRAP));
             } catch (IOException | RuntimeException error) {
-                try {
-                    DocumentsContract.deleteDocument(getContext().getContentResolver(), destination);
-                } catch (Exception ignored) {
-                    // Alguns proveïdors no permeten eliminar un document des d’una altra aplicació.
-                }
                 call.reject("No s’ha pogut escriure el PDF. Tria una altra carpeta i torna-ho a provar.", "WRITE_FAILED");
                 return;
             }
@@ -106,7 +109,7 @@ public class ReportFilesPlugin extends Plugin {
         });
     }
 
-    private void open(PluginCall call, String name, byte[] pdf) {
+    private void open(PluginCall call, byte[] pdf) {
         File directory = new File(getContext().getCacheDir(), "report-previews");
         File[] previews = directory.listFiles();
         long cutoff = System.currentTimeMillis() - TimeUnit.HOURS.toMillis(1);
@@ -115,7 +118,7 @@ public class ReportFilesPlugin extends Plugin {
                 if (preview.lastModified() < cutoff) preview.delete();
             }
         }
-        File file = new File(directory, name);
+        File file = new File(directory, java.util.UUID.randomUUID() + ".pdf");
         try {
             if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException();
             try (FileOutputStream stream = new FileOutputStream(file)) {
@@ -133,7 +136,7 @@ public class ReportFilesPlugin extends Plugin {
                     }
                     getActivity().startActivity(intent);
                     finish(call, "opened");
-                } catch (ActivityNotFoundException error) {
+                } catch (ActivityNotFoundException | SecurityException error) {
                     file.delete();
                     call.reject("No hi ha cap aplicació per obrir PDF. Pots desar l’informe.", "NO_PDF_VIEWER");
                 }

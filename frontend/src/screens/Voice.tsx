@@ -72,7 +72,7 @@ export default function Voice({ session, catalog, existing, status, onSaved, onC
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch {
       if (mine === attempt.current) {
-        setStep({ kind: "error", message: "No puc fer servir el micròfon. Dona permís al navegador o fes el registre a mà." });
+        setStep({ kind: "error", message: "No puc fer servir el micròfon. Revisa el permís de l’aplicació o del navegador o fes el registre a mà." });
       }
       return;
     }
@@ -81,16 +81,28 @@ export default function Voice({ session, catalog, existing, status, onSaved, onC
       return;
     }
     const chunks: Blob[] = [];
-    const next = new MediaRecorder(stream, { audioBitsPerSecond: 32_000 });
-    next.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
-    next.onstop = () => {
+    const failed = () => {
       stream.getTracks().forEach((track) => track.stop());
+      if (mine !== attempt.current) return;
+      if (recorder.current) recorder.current.onstop = null;
       recorder.current = null;
-      void send(new Blob(chunks, { type: next.mimeType || chunks[0]?.type || "audio/webm" }), mine);
+      setStep({ kind: "error", message: "No s’ha pogut gravar. Torna-ho a provar o fes el registre a mà." });
     };
-    recorder.current = next;
-    next.start();
-    setStep({ kind: "recording" });
+    try {
+      const next = new MediaRecorder(stream, { audioBitsPerSecond: 32_000 });
+      next.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
+      next.onstop = () => {
+        stream.getTracks().forEach((track) => track.stop());
+        recorder.current = null;
+        void send(new Blob(chunks, { type: next.mimeType || chunks[0]?.type || "audio/webm" }), mine);
+      };
+      recorder.current = next;
+      next.onerror = failed;
+      next.start();
+      setStep({ kind: "recording" });
+    } catch {
+      failed();
+    }
   }
 
   function stop() {

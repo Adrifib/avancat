@@ -30,7 +30,11 @@ type RecognitionLike = {
 type RecognitionClass = (new () => RecognitionLike) & {
   available?: (options: { langs: string[]; processLocally: boolean }) => Promise<string>;
 };
-type Host = { SpeechRecognition?: RecognitionClass; webkitSpeechRecognition?: RecognitionClass };
+type SpeechPort = {
+  onmessage: ((event: { data: string }) => void) | null;
+  postMessage(lang: VoiceLang): void;
+};
+type Host = { DemaSpeech?: SpeechPort; SpeechRecognition?: RecognitionClass; webkitSpeechRecognition?: RecognitionClass };
 
 function recognitionClass(host: Host | undefined): RecognitionClass | null {
   return host?.SpeechRecognition ?? host?.webkitSpeechRecognition ?? null;
@@ -40,11 +44,12 @@ const defaultHost = (): Host | undefined => (typeof window === "undefined" ? und
 
 /** Synchronous presence check: no engine calls, safe to run when the panel opens. */
 export function hasSpeech(host: Host | undefined = defaultHost()): boolean {
-  return recognitionClass(host) != null;
+  return !!host?.DemaSpeech || recognitionClass(host) != null;
 }
 
 /** Which route dictation would take for this language. Never throws. */
 export async function voiceRoute(lang: VoiceLang, host: Host | undefined = defaultHost()): Promise<VoiceRoute> {
+  if (host?.DemaSpeech) return "remote"; // El servei del sistema pot utilitzar la xarxa.
   const Recognition = recognitionClass(host);
   if (!Recognition) return "unsupported";
   if (typeof Recognition.available !== "function") return "remote";
@@ -78,7 +83,32 @@ export function startDictation(options: {
   onEnd: () => void;
   host?: Host;
 }): Dictation | null {
-  const Recognition = recognitionClass(options.host ?? defaultHost());
+  const host = options.host ?? defaultHost();
+  const speech = host?.DemaSpeech;
+  if (speech && options.route === "remote") {
+    let ended = false;
+    const finish = () => {
+      if (ended) return;
+      ended = true;
+      speech.onmessage = null;
+      options.onEnd();
+    };
+    speech.onmessage = ({ data }) => {
+      if (ended) return;
+      if (data.trim()) options.onText(data.trim());
+      else options.onError("no-speech");
+      finish();
+    };
+    try {
+      speech.postMessage(options.lang);
+    } catch {
+      options.onError("unsupported");
+      finish();
+      return null;
+    }
+    return { stop: finish, cancel: finish };
+  }
+  const Recognition = recognitionClass(host);
   if (!Recognition) {
     options.onError("unsupported");
     options.onEnd();
@@ -98,7 +128,7 @@ export function startDictation(options: {
     options.onEnd();
   };
   recognition.onresult = (event) => {
-    if (cancelled) return;
+    if (cancelled || ended) return;
     let interim = "";
     for (let index = event.resultIndex; index < event.results.length; index += 1) {
       const result = event.results[index];
@@ -108,7 +138,8 @@ export function startDictation(options: {
     options.onText(`${finalText}${interim}`.trim());
   };
   recognition.onerror = (event) => {
-    if (!cancelled) options.onError(errorKind(event.error));
+    if (!cancelled && !ended) options.onError(errorKind(event.error));
+    end();
   };
   recognition.onend = end;
   try {
@@ -119,8 +150,9 @@ export function startDictation(options: {
     return null;
   }
   return {
-    stop: () => recognition.stop(),
+    stop: () => { if (!ended) recognition.stop(); },
     cancel: () => {
+      if (ended) return;
       cancelled = true;
       recognition.abort();
       end();
