@@ -2,7 +2,7 @@ import {
   Activity, CalendarCheck, Cloud, CloudSun, Database, FlaskConical, Flame, HeartPulse, Info, ShieldCheck, Sparkles, Sun,
   ThermometerSun, TrendingDown, TrendingUp, Zap,
 } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../api";
 import CareCard from "../features/care/CareCard";
 import { formatDateTime, formatLongDate, formatNumber, formatSigned, formatTime, plural } from "../format";
@@ -145,6 +145,7 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
   }, [listening, prediction]);
   const firstName = session.user.name && session.user.name !== "Sense nom" ? session.user.name.split(" ")[0] : null;
   const disease = diseaseOf(session.profile) ?? "ms";
+  const [accessible, setAccessible] = useState(false);
   const ms = disease === "ms";
   const words = eventWords(disease);
   // Fora de l'EM la xifra és un índex experimental de tendència (mai una probabilitat) i s'amaga si falten dades.
@@ -154,19 +155,25 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
   const confidence = prediction ? prediction.confidence ?? derivedConfidence(prediction.data_sufficiency) : null;
 
   return (
-    <div className={`screen today${listening ? " today-listening" : ""}`}>
+    <div className={`screen today${listening ? " today-listening" : ""}${accessible ? " today-accessible" : ""}`}>
       {/* 1. Identitat */}
       <header className="today-top">
         <div className="welcome-brand">
           <span className="brand-mark" aria-hidden="true" style={{ width: 40, height: 40, borderRadius: 13 }}><HeartPulse size={22} /></span>
           <p className="brand">demà, millor<span className="brand-dot">.</span></p>
         </div>
-        <p className="today-date">{formatLongDate(session.today)}</p>
+        <button type="button" className="reading-toggle" aria-pressed={accessible}
+          data-testid="reading-toggle" onClick={() => setAccessible((active) => !active)}>
+          <span aria-hidden="true">{accessible ? "✓" : "Aa"}</span> Mode accessible
+        </button>
       </header>
 
       {/* 2. Salutació i ratxa */}
       <div className="greeting">
-        <h1>{greeting()}{firstName ? `, ${firstName}` : ""}!</h1>
+        <div>
+          <p className="today-date">{formatLongDate(session.today)}</p>
+          <h1>{greeting()}{firstName ? `, ${firstName}` : ""}!</h1>
+        </div>
         {streak != null && streak > 0 && (
           <span className="streak" data-testid="today-streak"><Flame size={18} aria-hidden="true" />{plural(streak, "dia", "dies")}<span className="sr-only"> seguits amb registre</span></span>
         )}

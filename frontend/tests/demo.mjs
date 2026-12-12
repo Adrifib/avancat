@@ -74,6 +74,20 @@ async function run() {
     await noOverflow("Avui");
   });
 
+  await step("Activar i desactivar el mode accessible a Avui", async () => {
+    const toggle = target("reading-toggle");
+    const size = () => page.locator("#forecast-title").evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+    const original = await size();
+    assert.equal(await toggle.getAttribute("aria-pressed"), "false");
+    await toggle.click();
+    assert.equal(await toggle.getAttribute("aria-pressed"), "true");
+    assert(await size() > original);
+    await noOverflow("Mode accessible");
+    await toggle.press("Enter");
+    assert.equal(await toggle.getAttribute("aria-pressed"), "false");
+    assert.equal(await size(), original);
+  });
+
   await step("Veure el tipus d’episodi (simulació de demo) i el nivell d’evidència", async () => {
     const { current } = await successful(await api("/predictions"));
     assert.equal(typeof current.score, "number", "El score global ha de ser numèric en una resposta autoritzada");
