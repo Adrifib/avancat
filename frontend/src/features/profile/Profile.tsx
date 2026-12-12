@@ -221,8 +221,8 @@ function Streak({ today, onUnauthorized }: { today: string; onUnauthorized: () =
       <h2 id="profile-streak-title">Ratxa de registres</h2>
       {streak ? (
         <dl className="profile-details">
-          <dt>Actual</dt><dd>{streak.current} dies</dd>
-          <dt>Més llarga</dt><dd>{streak.best} dies</dd>
+          <dt>Actual</dt><dd>{streak.current} {streak.current === 1 ? "dia" : "dies"}</dd>
+          <dt>Més llarga</dt><dd>{streak.best} {streak.best === 1 ? "dia" : "dies"}</dd>
         </dl>
       ) : error ? (
         <div role="alert">

@@ -4,6 +4,7 @@ import { errorMessage, write } from "../api";
 import { formatDate } from "../format";
 import type { CatalogItem, Daily, Session, Values } from "../types";
 import { Button, ErrorState } from "../ui";
+import { useDialog } from "../ui/useDialog";
 
 const CORE = ["fatigue", "sleep_quality", "activity", "stress"];
 const EXTRA = ["mood", "infection"];
@@ -26,6 +27,7 @@ export default function Checkin({ session, catalog, date, existing, onSaved, onC
   const [worsening, setWorsening] = useState<boolean | null>(existing?.worsening ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const dialog = useDialog<HTMLDivElement>(onClose);
 
   const renderField = (item: CatalogItem) => (
           <div className="field" key={item.id}>
@@ -56,10 +58,10 @@ export default function Checkin({ session, catalog, date, existing, onSaved, onC
   }
 
   return (
-    <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="checkin-title">
+    <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="checkin-title" ref={dialog}>
       <form className="sheet-body stack" onSubmit={submit}>
         <header className="sheet-head">
-          <h2 id="checkin-title">Registre del {formatDate(date)}</h2>
+          <h2 id="checkin-title" tabIndex={-1}>Registre del {formatDate(date)}</h2>
           <Button variant="ghost" onClick={onClose} aria-label="Tanca">✕</Button>
         </header>
         <label className="toggle">

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, errorMessage, write } from "../api";
-import { EMPTY, formatDateTime, formatShortDate } from "../format";
+import { EMPTY, formatDateTime, formatShortDate, plural } from "../format";
 import type { CatalogItem, Daily, Forecast, Journal, Outcome, Window } from "../types";
 import { Button, Card, Empty, ErrorState, Loading } from "../ui";
 import { useLoad } from "../ui/useLoad";
@@ -89,7 +89,7 @@ export default function Diary({ catalog, onEdit, version, today }: { catalog: Ca
     <div className="screen">
       <header className="screen-head">
         <h1>Diari</h1>
-        {journal.data && <p className="muted">Ratxa: {journal.data.streak.current} dies · millor {journal.data.streak.best}</p>}
+        {journal.data && <p className="muted">Ratxa: {plural(journal.data.streak.current, "dia", "dies")} · millor {plural(journal.data.streak.best, "dia", "dies")}</p>}
       </header>
 
       {forecast.error && <ErrorState message={forecast.error} onRetry={forecast.reload} />}

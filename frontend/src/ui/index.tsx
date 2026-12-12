@@ -11,7 +11,7 @@ export function Field({ label, hint, children, htmlFor }: { label: string; hint?
     <div className="field">
       <label htmlFor={htmlFor}>{label}</label>
       {children}
-      {hint && <p className="field-hint">{hint}</p>}
+      {hint && <p className="field-hint" id={htmlFor ? `${htmlFor}-hint` : undefined}>{hint}</p>}
     </div>
   );
 }

@@ -5,6 +5,10 @@ const dateTime = new Intl.DateTimeFormat("ca-ES", { day: "numeric", month: "shor
 
 export const EMPTY = "—";
 
+export function plural(count: number, one: string, many: string) {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
 function parseLocal(date: string) {
   const [year, month, day] = date.split("-").map(Number);
   return new Date(year, month - 1, day);

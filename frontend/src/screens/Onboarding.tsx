@@ -98,7 +98,7 @@ export default function Onboarding({ session, onSession, onDone }: { session: Se
           <h1>Unes preguntes ràpides</h1>
           <p className="lead">Opcionals. Ajuden a ajustar la referència inicial.</p>
           <label className="field">Tipus d’esclerosi múltiple
-            <select value={answers.diagnosis} onChange={(event) => setAnswers({ ...answers, diagnosis: event.target.value })}>
+            <select aria-label="Tipus d’esclerosi múltiple" value={answers.diagnosis} onChange={(event) => setAnswers({ ...answers, diagnosis: event.target.value })}>
               <option value="">Prefereixo no dir-ho</option>
               <option value="rrms">Remitent-recurrent</option>
               <option value="spms">Secundària progressiva</option>
@@ -109,20 +109,20 @@ export default function Onboarding({ session, onSession, onDone }: { session: Se
           {scale("heat_sensitivity", "La calor t’afecta?")}
           {scale("cold_sensitivity", "El fred t’afecta?")}
           <label className="field">Com dorms normalment?
-            <select value={answers.typical_sleep ?? ""} onChange={(event) => setAnswers({ ...answers, typical_sleep: event.target.value === "" ? null : Number(event.target.value) })}>
+            <select aria-label="Com dorms normalment?" value={answers.typical_sleep ?? ""} onChange={(event) => setAnswers({ ...answers, typical_sleep: event.target.value === "" ? null : Number(event.target.value) })}>
               <option value="">Sense resposta</option>
               <option value="0">Molt malament</option><option value="1">Malament</option><option value="2">Bé</option><option value="3">Molt bé</option>
             </select>
           </label>
           <label className="field">Amb quina freqüència notes empitjoraments?
-            <select value={answers.prior_frequency} onChange={(event) => setAnswers({ ...answers, prior_frequency: event.target.value })}>
+            <select aria-label="Amb quina freqüència notes empitjoraments?" value={answers.prior_frequency} onChange={(event) => setAnswers({ ...answers, prior_frequency: event.target.value })}>
               <option value="">Sense resposta</option>
               <option value="never">Mai</option><option value="rare">Rarament</option><option value="monthly">Cada mes</option><option value="weekly">Cada setmana</option><option value="unknown">No ho sé</option>
             </select>
           </label>
           {consents.weather && (
             <label className="field">Ciutat per a la meteorologia
-              <select value={answers.city} onChange={(event) => setAnswers({ ...answers, city: event.target.value })}>
+              <select aria-label="Ciutat per a la meteorologia" value={answers.city} onChange={(event) => setAnswers({ ...answers, city: event.target.value })}>
                 <option value="">Cap</option>
                 {["Barcelona", "Girona", "Lleida", "Tarragona"].map((city) => <option key={city}>{city}</option>)}
               </select>

@@ -111,13 +111,13 @@ dd { margin: 0; font-weight: 600; }
 .bar-slot { flex: 1; height: 100%; display: flex; align-items: flex-end; }
 .bar { display: block; width: 100%; border-radius: 4px 4px 0 0; background: var(--accent); }
 .bar-worse { background: #b3541e; }
-.bar-missing { height: 8px; background: repeating-linear-gradient(45deg, #bbb 0 3px, transparent 3px 6px); }
+.bar-missing { height: 8px; background: repeating-linear-gradient(45deg, #6f7682 0 3px, transparent 3px 6px); }
 .trend figcaption { margin-top: .5rem; }
 .legend { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; font-size: .85rem; color: var(--muted); }
 .key { display: inline-block; width: 12px; height: 12px; border-radius: 3px; }
 .key-bar { background: var(--accent); }
 .key-worse { background: #b3541e; }
-.key-missing { background: repeating-linear-gradient(45deg, #bbb 0 3px, transparent 3px 6px); }
+.key-missing { background: repeating-linear-gradient(45deg, #6f7682 0 3px, transparent 3px 6px); }
 
 .entries, .outcomes, .values { list-style: none; margin: 0; padding: 0; }
 .entries, .outcomes { display: grid; gap: .6rem; }
@@ -142,5 +142,5 @@ dd { margin: 0; font-weight: 600; }
 .more { border: 1px solid var(--line); border-radius: 12px; padding: .2rem .8rem; }
 .more summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
 .more[open] { padding-bottom: .8rem; }
-.bar-none { height: 4px; background: var(--line); }
-.key-none { background: var(--line); }
+.bar-none { height: 4px; background: #7b818c; }
+.key-none { background: #7b818c; }

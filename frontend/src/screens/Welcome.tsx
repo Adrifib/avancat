@@ -67,7 +67,7 @@ export default function Welcome({ onSession }: { onSession: (session: Session, f
         <form className="stack" onSubmit={submit} noValidate>
           <h2>{mode === "register" ? "Compte fictici" : "Accés"}</h2>
           <Field label="Identificador" htmlFor="alias" hint="Format DEMO-XXXX. No facis servir el DNI/NIE ni dades reals.">
-            <input id="alias" autoComplete="username" value={alias} onChange={(event) => setAlias(event.target.value)} />
+            <input id="alias" aria-describedby="alias-hint" autoComplete="username" value={alias} onChange={(event) => setAlias(event.target.value)} />
           </Field>
           {mode === "register" && (
             <Field label="Nom o àlies" htmlFor="name">
@@ -75,7 +75,7 @@ export default function Welcome({ onSession }: { onSession: (session: Session, f
             </Field>
           )}
           <Field label="Contrasenya" htmlFor="password" hint="Mínim 8 caràcters.">
-            <input id="password" type="password" autoComplete={mode === "register" ? "new-password" : "current-password"}
+            <input id="password" aria-describedby="password-hint" type="password" autoComplete={mode === "register" ? "new-password" : "current-password"}
               value={password} onChange={(event) => setPassword(event.target.value)} />
           </Field>
           <Button type="submit" disabled={busy}>{mode === "register" ? "Crea el compte" : "Entra"}</Button>

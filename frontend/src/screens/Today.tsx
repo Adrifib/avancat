@@ -1,5 +1,5 @@
 import { api } from "../api";
-import { formatDate, formatDateTime, formatNumber, formatSigned, formatTime } from "../format";
+import { formatDate, formatDateTime, formatNumber, formatSigned, formatTime, plural } from "../format";
 import type { Daily, Forecast, Weather } from "../types";
 import { Button, Card, ErrorState, Loading } from "../ui";
 import { useLoad } from "../ui/useLoad";
@@ -72,7 +72,7 @@ export default function Today({ today, onCheckin, onEpisodes, onDiary, entryToda
             <p>Encara no hi ha prou registres per fer una estimació. Continua amb el registre diari.</p>
           ) : (
             <div className={`score score-${band(prediction.score).tone}`}>
-              <span className="score-value">{prediction.score}<small>/100</small></span>
+              <span className="score-value" aria-label={`${prediction.score} per cent`}>{prediction.score}<small> %</small></span>
               <span className="score-label">{band(prediction.score).label}</span>
               <div className="meter" role="img" aria-label={`Puntuació ${prediction.score} de 100`}>
                 <span style={{ width: `${prediction.score}%` }} />
@@ -82,7 +82,7 @@ export default function Today({ today, onCheckin, onEpisodes, onDiary, entryToda
           <dl className="facts">
             <div><dt>Finestra</dt><dd>{prediction.target_window ? `${formatDateTime(prediction.target_window.start_at)} – ${formatDateTime(prediction.target_window.end_at)}` : "—"}</dd></div>
             <div><dt>Emesa</dt><dd>{formatTime(prediction.generated_at)}</dd></div>
-            <div><dt>Dades</dt><dd>{LEVELS[prediction.data_sufficiency.level]} · {Math.round(prediction.data_sufficiency.coverage * 100)}% de cobertura · {prediction.data_sufficiency.label_count} confirmacions</dd></div>
+            <div><dt>Dades</dt><dd>{LEVELS[prediction.data_sufficiency.level]} · {Math.round(prediction.data_sufficiency.coverage * 100)}% dels últims 7 dies amb registre · {plural(prediction.data_sufficiency.label_count, "confirmació", "confirmacions")}</dd></div>
           </dl>
           {prediction.factors.length > 0 && (
             <>
@@ -91,13 +91,13 @@ export default function Today({ today, onCheckin, onEpisodes, onDiary, entryToda
                 {prediction.factors.map((factor) => (
                   <li key={factor.id}>
                     <span aria-hidden="true" className={factor.contribution >= 0 ? "up" : "down"}>{factor.contribution >= 0 ? "▲" : "▼"}</span>
-                    {factor.label} <span className="muted">({factor.contribution >= 0 ? "augmenta" : "redueix"})</span>
+                    {factor.label} <span className="muted">({factor.contribution >= 0 ? "augmenta l’estimació" : "redueix l’estimació"})</span>
                   </li>
                 ))}
               </ul>
             </>
           )}
-          {prediction.missing_inputs.length > 0 && <p className="note">Falten dades: {prediction.missing_inputs.length} variables sense resposta recent.</p>}
+          {prediction.missing_inputs.length > 0 && <p className="note">{plural(prediction.missing_inputs.length, "entrada", "entrades")} sense dades recents.</p>}
           <h3>Meteorologia</h3>
           <WeatherBlock weather={prediction.weather} />
         </Card>
