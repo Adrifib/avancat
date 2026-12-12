@@ -65,6 +65,21 @@ def validate_values(values):
     return values
 
 
+def check_day(values, disease):
+    if not values.keys() <= ids_for(disease):
+        raise ValueError("Hi ha símptomes que no són d’aquesta patologia.")
+
+
+def check_episode(symptoms, signs, reported_type, disease):
+    if not set(symptoms) <= ids_for(disease):
+        raise ValueError("Hi ha símptomes que no són d’aquesta patologia.")
+    if not set(signs or ()) <= dict(signs_for(disease)).keys():
+        raise ValueError("Hi ha signes que no són d’aquesta patologia.")
+    # Brot i pseudobrot són termes de l'EM: no descriuen una fluctuació ni una progressió.
+    if disease != "ms" and reported_type not in (None, "other"):
+        raise ValueError("Aquest tipus d’episodi només existeix a l’esclerosi múltiple.")
+
+
 LocalDate = Annotated[date, BeforeValidator(parse_date)]
 Timestamp = Annotated[datetime, BeforeValidator(parse_timestamp)]
 Alias = Annotated[str, BeforeValidator(validate_alias)]
@@ -191,8 +206,7 @@ class DailyInput(Input):
         return values
 
     def check_disease(self, disease):
-        if not self.values.keys() <= ids_for(disease):
-            raise ValueError("Hi ha símptomes que no són d’aquesta patologia.")
+        check_day(self.values, disease)
 
     @property
     def complete(self):
@@ -255,13 +269,7 @@ class EpisodeInput(Input):
         return self
 
     def check_disease(self, disease):
-        if not set(self.symptoms) <= ids_for(disease):
-            raise ValueError("Hi ha símptomes que no són d’aquesta patologia.")
-        if not set(self.crisis_signs or ()) <= dict(signs_for(disease)).keys():
-            raise ValueError("Hi ha signes que no són d’aquesta patologia.")
-        # Brot i pseudobrot són termes de l'EM: no descriuen una fluctuació ni una progressió.
-        if disease != "ms" and self.reported_type not in (None, "other"):
-            raise ValueError("Aquest tipus d’episodi només existeix a l’esclerosi múltiple.")
+        check_episode(self.symptoms, self.crisis_signs, self.reported_type, disease)
 
     def provenance(self):
         """Campos de procedencia presentes en la petición (los omitidos se conservan al editar)."""
