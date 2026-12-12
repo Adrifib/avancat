@@ -21,17 +21,17 @@ const SOURCES: Record<TypeSource, string> = {
   clinician_reported: "M’ho ha dit un professional sanitari",
 };
 
-/** Only the input fields go back to the server (it rejects unknown ones such as id or timestamps).
- * Provenance travels only when set, so older rows and servers keep working. */
+/** Only the input fields go back to the server (never id or server timestamps). Provenance is always
+ * sent, with explicit nulls, so that choosing «Sense tipus» really clears a stored type. */
 function payload(value: EpisodeInput): EpisodeInput {
   const { start_at, end_at, symptoms, intensity, impact, infection, classification, notes } = value;
-  const body: EpisodeInput = { start_at, end_at, symptoms, intensity, impact, infection, classification, notes };
-  if (value.symptom_change) body.symptom_change = value.symptom_change;
-  if (value.reported_type && value.type_source) {
-    body.reported_type = value.reported_type;
-    body.type_source = value.type_source;
-  }
-  return body;
+  const paired = Boolean(value.reported_type && value.type_source);
+  return {
+    start_at, end_at, symptoms, intensity, impact, infection, classification, notes,
+    symptom_change: value.symptom_change ?? null,
+    reported_type: paired ? value.reported_type : null,
+    type_source: paired ? value.type_source : null,
+  };
 }
 
 export default function Episodes({ catalog, onClose }: { catalog: CatalogItem[]; onClose: () => void }) {

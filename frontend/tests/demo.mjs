@@ -138,23 +138,24 @@ async function run() {
     const row = target(`episode-${created.id}`);
     await row.getByRole("button", { name: "Edita", exact: true }).click();
     await page.getByLabel("Intensitat", { exact: true }).selectOption("2");
-    const supportsProvenance = "type_source" in created;
-    if (supportsProvenance) {
-      await page.getByLabel("Canvi en els símptomes (opcional)", { exact: true }).selectOption("usual_worse");
-      await page.getByLabel("Tipus d’episodi", { exact: true }).selectOption("pseudo");
-      await page.getByLabel("D’on ve aquest tipus", { exact: true }).selectOption("clinician_reported");
-    }
+    assert("type_source" in created, "El backend ha de retornar la procedència de l’episodi");
+    await page.getByLabel("Canvi en els símptomes (opcional)", { exact: true }).selectOption("usual_worse");
+    await page.getByLabel("Tipus d’episodi", { exact: true }).selectOption("pseudo");
+    await page.getByLabel("D’on ve aquest tipus", { exact: true }).selectOption("clinician_reported");
     const edited = await mutation("PUT", `/episodes/${created.id}`, () => button("Desa l’episodi").click());
     assert.equal(edited.id, created.id);
     assert.equal(edited.intensity, 2);
-    if (supportsProvenance) {
-      assert.equal(edited.symptom_change, "usual_worse");
-      assert.equal(edited.reported_type, "pseudo");
-      assert.equal(edited.type_source, "clinician_reported");
-      await target(`episode-type-${created.id}`).waitFor();
-    } else {
-      console.log("  (el backend encara no accepta la procedència: s’ha comprovat l’edició sense tipus)");
-    }
+    assert.equal(edited.symptom_change, "usual_worse");
+    assert.equal(edited.reported_type, "pseudo");
+    assert.equal(edited.type_source, "clinician_reported");
+    await target(`episode-type-${created.id}`).waitFor();
+    // «Sense tipus» clears both fields of the pair.
+    await row.getByRole("button", { name: "Edita", exact: true }).click();
+    await page.getByLabel("Tipus d’episodi", { exact: true }).selectOption("");
+    const cleared = await mutation("PUT", `/episodes/${created.id}`, () => button("Desa l’episodi").click());
+    assert.equal(cleared.reported_type, null);
+    assert.equal(cleared.type_source, null);
+    assert.equal(cleared.symptom_change, "usual_worse");
     await page.getByRole("dialog").getByRole("button", { name: "Tanca", exact: true }).click();
   });
 
