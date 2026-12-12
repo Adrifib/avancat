@@ -385,7 +385,7 @@ async function run(browser, origin, database) {
       await noOverflow("Canals");
       for (const channel of channels) {
         const path = `/forum/channels/${channel.id}/posts`;
-        const body = `Missatge fictici de prova ${stamp} a ${channel.id}`;
+        const body = `Missatge fictici de prova [${code}-${stamp}] de ${username} a [${channel.id}]`;
         const [read] = await Promise.all([
           page.waitForResponse((item) => item.request().method() === "GET" && item.url() === apiUrl(path)),
           page.locator(`button[aria-labelledby="forum-channel-${channel.id}"]`).click(),
@@ -398,7 +398,12 @@ async function run(browser, origin, database) {
           await composer.fill(body);
           const created = await mutation("POST", path, () => button("Publica").click());
           assert.equal(created.channel_id, channel.id);
-          await page.getByRole("article").filter({ hasText: body }).waitFor();
+          assert.equal(created.body, body);
+          assert.equal(created.author.username, username);
+          const published = page.getByRole("article", { name: `Publicació de ${username}`, exact: true })
+            .filter({ has: page.locator(".forum-post-body").getByText(body, { exact: true }) });
+          await published.waitFor();
+          assert.equal(await published.count(), 1, `${channel.id}: la publicació de ${username} no és única`);
           await noOverflow(`Canal ${channel.id}`);
         } else {
           await page.locator(".forum-locked").waitFor();
