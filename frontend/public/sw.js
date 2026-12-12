@@ -74,23 +74,25 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  event.waitUntil(openToday());
+  // A message leads to the list of professionals, never to a chat: the app itself checks the session and shows what it may.
+  event.waitUntil(openApp(event.notification.tag === NOTICES.message.tag ? "contacte" : "avui"));
 });
 
 // Only windows of the patient app count: /pro/ shares the origin and must not be taken over.
-async function openToday() {
+async function openApp(to) {
   const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
   const open = windows.find((client) => ["/", "/index.html"].includes(new URL(client.url).pathname));
-  if (!open) return self.clients.openWindow("/#/avui");
+  if (!open) return self.clients.openWindow(`/#/${to}`);
   await open.focus().catch(() => undefined);
-  // A page that is still loading, signed out or from an older build cannot answer: load Avui instead.
+  // A page that is still loading, signed out or from an older build cannot answer: load the address instead.
   const answered = await new Promise((resolve) => {
     const { port1, port2 } = new MessageChannel();
     port1.onmessage = () => resolve(true);
     setTimeout(resolve, 1000, false);
-    open.postMessage({ type: "dema:open-today" }, [port2]);
+    // `to` was added later (docs/notificacions.md): a build that does not read it answers too, and opens Avui.
+    open.postMessage({ type: "dema:open-today", to }, [port2]);
   });
-  if (!answered) await open.navigate("/?avis#/avui").catch(() => undefined);
+  if (!answered) await open.navigate(`/?avis#/${to}`).catch(() => undefined);
 }
 
 // The browser replaced the subscription on its own. The server only accepts it in place of that same one.

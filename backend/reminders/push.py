@@ -22,6 +22,7 @@ PROVIDERS = ("fcm.googleapis.com",)
 PROVIDER_SUFFIXES = (".push.services.mozilla.com", ".notify.windows.com", ".push.apple.com")
 TIMEOUT_SECONDS = 5
 MAX_ADDRESSES = 2
+MAX_WAIT_SECONDS = 24 * 3600  # per sobre, cap avís no tindria sentit; i un número enorme no es podria desar
 RECORD_SIZE = 4096
 
 
@@ -121,13 +122,13 @@ def wait_seconds(header, now):
     if not header:
         return None
     if header.isdecimal():
-        return int(header)
+        return min(int(header[:9]), MAX_WAIT_SECONDS)
     try:
         moment = parsedate_to_datetime(header)
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
     moment = moment if moment.tzinfo else moment.replace(tzinfo=UTC)
-    return max(0, math.ceil((moment - datetime.fromtimestamp(now, UTC)).total_seconds()))
+    return min(MAX_WAIT_SECONDS, max(0, math.ceil((moment - datetime.fromtimestamp(now, UTC)).total_seconds())))
 
 
 def interpret(status, retry_after=None, now=0):
