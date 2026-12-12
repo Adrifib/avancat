@@ -1,9 +1,12 @@
-import { useState } from "react";
-import { errorMessage, write } from "../api";
-import type { Session } from "../types";
+import { useEffect, useState } from "react";
+import { api, errorMessage, write } from "../api";
+import { approximateLocation } from "../location";
+import type { CatalogItem, Session } from "../types";
 import { Button, ErrorState } from "../ui";
 
 const sensitivity = ["Gens", "Una mica", "Bastant", "Molt"];
+// Sleep has its own question (typical_sleep).
+const USUAL_IDS = ["fatigue", "activity", "stress", "mood"];
 
 export default function Onboarding({ session, onSession, onDone }: { session: Session; onSession: (session: Session) => void; onDone: () => void }) {
   const [step, setStep] = useState<"consent" | "survey">(session.consents.health ? "survey" : "consent");
@@ -18,6 +21,33 @@ export default function Onboarding({ session, onSession, onDone }: { session: Se
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [catalog, setCatalog] = useState<CatalogItem[]>([]);
+  const [usual, setUsual] = useState<Record<string, number | null>>({ ...(session.profile.baseline ?? {}) });
+  const [gps, setGps] = useState(session.profile.location?.mode === "gps" ? session.profile.location : null);
+
+  useEffect(() => {
+    if (step !== "survey") return;
+    const controller = new AbortController();
+    // Optional questions: without the catalog they are simply not shown.
+    api<CatalogItem[]>("/catalog", { signal: controller.signal }).then(
+      (items) => { if (!controller.signal.aborted) setCatalog(items); },
+      () => {},
+    );
+    return () => controller.abort();
+  }, [step]);
+
+  async function useLocation() {
+    setBusy(true);
+    setError(null);
+    try {
+      setGps(await approximateLocation());
+      setAnswers((current) => ({ ...current, city: "" }));
+    } catch (failure) {
+      setError(errorMessage(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function saveConsents() {
     setBusy(true);
@@ -46,7 +76,8 @@ export default function Onboarding({ session, onSession, onDone }: { session: Se
         cold_sensitivity: answers.cold_sensitivity,
         typical_sleep: answers.typical_sleep,
         prior_frequency: answers.prior_frequency || null,
-        location: consents.weather && answers.city ? { mode: "city", city: answers.city } : null,
+        baseline: Object.fromEntries(Object.entries(usual).filter(([, value]) => value !== null)),
+        location: !consents.weather ? null : gps ?? (answers.city ? { mode: "city", city: answers.city } : null),
       });
     }
     try {
@@ -120,13 +151,34 @@ export default function Onboarding({ session, onSession, onDone }: { session: Se
               <option value="never">Mai</option><option value="rare">Rarament</option><option value="monthly">Cada mes</option><option value="weekly">Cada setmana</option><option value="unknown">No ho sé</option>
             </select>
           </label>
+          {catalog.length > 0 && (
+            <fieldset className="choice stack" data-testid="onboarding-usual">
+              <legend>Com és un dia normal per a tu?</legend>
+              <p className="note" style={{ margin: 0 }}>Si ara passes una mala ratxa, respon pensant en els teus dies habituals: així la previsió no pren el que és dolent com a normal.</p>
+              {catalog.filter((item) => USUAL_IDS.includes(item.id)).map((item) => (
+                <label key={item.id} className="field">{item.label} en un dia normal
+                  <select aria-label={`${item.label} en un dia normal`} value={usual[item.id] ?? ""}
+                    onChange={(event) => setUsual({ ...usual, [item.id]: event.target.value === "" ? null : Number(event.target.value) })}>
+                    <option value="">Sense resposta</option>
+                    {item.options.map((option, index) => <option key={index} value={index}>{option}</option>)}
+                  </select>
+                </label>
+              ))}
+            </fieldset>
+          )}
           {consents.weather && (
             <label className="field">Ciutat per a la meteorologia
-              <select aria-label="Ciutat per a la meteorologia" value={answers.city} onChange={(event) => setAnswers({ ...answers, city: event.target.value })}>
+              <select aria-label="Ciutat per a la meteorologia" value={answers.city} onChange={(event) => { setGps(null); setAnswers({ ...answers, city: event.target.value }); }}>
                 <option value="">Cap</option>
                 {["Barcelona", "Girona", "Lleida", "Tarragona"].map((city) => <option key={city}>{city}</option>)}
               </select>
             </label>
+          )}
+          {consents.weather && (
+            <>
+              <Button variant="ghost" disabled={busy} onClick={useLocation}>Usa la meva ubicació aproximada</Button>
+              {gps && <p className="note" role="status" style={{ margin: 0 }}>Farem servir la teva ubicació aproximada (uns 10 km).</p>}
+            </>
           )}
           <Button disabled={busy} onClick={() => finish(false)}>Desa i comença</Button>
           <Button variant="ghost" disabled={busy} onClick={() => finish(true)}>Salta les preguntes</Button>

@@ -31,6 +31,8 @@ export type Weather = {
   valid_from?: string | null;
   valid_to?: string | null;
   temperature_c?: number | null;
+  temperature_max_c?: number | null;
+  temperature_min_c?: number | null;
   humidity_pct?: number | null;
   pressure_hpa?: number | null;
   temperature_change_c?: number | null;
@@ -112,6 +114,8 @@ export type Forecast = {
   current: Prediction;
   pending: Window[];
   outcomes: Outcome[];
+  /** A possible brot started in the last 7 days. It never changes the score. */
+  recent_crisis: boolean;
   model: { label_count: number; version: string; revision: string | number };
 };
 export type VoiceStatus = { transcription: boolean; max_seconds: number };

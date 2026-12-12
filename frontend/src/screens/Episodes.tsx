@@ -146,7 +146,7 @@ export default function Episodes({ catalog, onClose, crisis = false }: { catalog
           <form className="stack" onSubmit={save}>
             <fieldset className="choice crisis-box" data-testid="episode-crisis">
               <legend>Creus que és un brot?</legend>
-              <p className="muted" style={{ margin: 0 }}>Marca-ho si tens signes nous o molt més forts que dures més de 24 hores. Ajuda el predictor i genera un informe del brot (PDF) que trobaràs a Diari i que veu el teu equip si li comparteixes els informes.</p>
+              <p className="muted" style={{ margin: 0 }}>Marca-ho si tens signes nous o molt més forts que dures més de 24 hores. Genera un informe del brot (PDF) que trobaràs a Diari i que veu el teu equip si li comparteixes els informes. No canvia la xifra de la previsió.</p>
               <div className="chips">
                 <button type="button" className={`chip ${value.reported_type === "relapse" ? "chip-on" : ""}`} aria-pressed={value.reported_type === "relapse"}
                   data-testid="episode-crisis-yes"

@@ -11,6 +11,7 @@ es un dato ausente: se imputa a 0 (neutral) al puntuar y se declara en ``missing
 """
 from __future__ import annotations
 
+import statistics
 from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
@@ -73,8 +74,9 @@ DEFAULT_SYMPTOM_BASELINE = 0.5
 RECENT_DAYS = 7          # ventana para la cobertura
 FRESH_DAYS = 2           # hoy y ayer: valores "actuales"
 MIN_RECENT_ENTRIES = 3   # suficiencia mínima
-BASELINE_DAYS = 28
-MIN_BASELINE_VALUES = 3
+BASELINE_DAYS = 90       # historial del que sale la línea base
+BASELINE_GAP_DAYS = 7    # los últimos 7 días no definen lo normal
+MIN_BASELINE_VALUES = 7
 HEAT_THRESHOLD_C = 25.0
 COLD_THRESHOLD_C = 8.0
 
@@ -169,11 +171,13 @@ def build_features(entries, profile, weather, as_of):
             result = _ordinal(profile.get("typical_sleep"))
         if result is None:
             low = local - timedelta(days=BASELINE_DAYS)
-            high = local - timedelta(days=FRESH_DAYS)
-            history = [raw(e, key) for d, e in by_date.items() if low <= d <= high]
+            high = local - timedelta(days=BASELINE_GAP_DAYS)
+            # Los días marcados como empeoramiento no redefinen lo normal.
+            history = [raw(e, key) for d, e in by_date.items()
+                       if low <= d <= high and e.get("worsening") is not True]
             history = [v for v in history if v is not None]
             if len(history) >= MIN_BASELINE_VALUES:
-                result = _mean(history)
+                result = float(statistics.median(history))
         if result is None:
             result = DEFAULT_BASELINE.get(key, DEFAULT_SYMPTOM_BASELINE)
         cache[key] = result
@@ -222,7 +226,9 @@ def build_features(entries, profile, weather, as_of):
             if found is not None:
                 deltas.append((found - baseline(key)) / 3.0)
         if deltas:
-            symptoms = _mean(deltas)
+            # Un síntoma peor de lo habitual manda; promediarlo con los que no cambian lo ocultaría.
+            worst = max(deltas)
+            symptoms = worst if worst > 0 else _mean(deltas)
             break
     f["symptoms"] = symptoms
 
@@ -234,17 +240,19 @@ def build_features(entries, profile, weather, as_of):
             break
     f["infection"] = infection
 
-    temperature = change = None
+    high = low = change = None
     if isinstance(weather, dict) and weather.get("source") != "missing":
-        temperature = number(weather.get("temperature_c"))
+        # Calor con la máxima y frío con la mínima de las próximas 24 h; si faltan, la temperatura puntual.
+        current = number(weather.get("temperature_c"))
+        high = number(weather.get("temperature_max_c"))
+        low = number(weather.get("temperature_min_c"))
+        high = current if high is None else high
+        low = current if low is None else low
         change = number(weather.get("temperature_change_c"))
     heat_multiplier = (1.0 + _sensitivity(profile.get("heat_sensitivity"))) / 2.0
     cold_multiplier = (1.0 + _sensitivity(profile.get("cold_sensitivity"))) / 2.0
-    if temperature is None:
-        f["heat"] = f["cold"] = None
-    else:
-        f["heat"] = min(max(temperature - HEAT_THRESHOLD_C, 0.0), 15.0) / 5.0 * heat_multiplier
-        f["cold"] = min(max(COLD_THRESHOLD_C - temperature, 0.0), 15.0) / 5.0 * cold_multiplier
+    f["heat"] = None if high is None else min(max(high - HEAT_THRESHOLD_C, 0.0), 15.0) / 5.0 * heat_multiplier
+    f["cold"] = None if low is None else min(max(COLD_THRESHOLD_C - low, 0.0), 15.0) / 5.0 * cold_multiplier
     f["temp_change"] = None if change is None else min(abs(change), 15.0) / 5.0
 
     flags = [by_date[d].get("worsening") for d in by_date if d >= local - timedelta(days=2)]
@@ -264,6 +272,7 @@ def build_features(entries, profile, weather, as_of):
         "local_date": local.isoformat(),
         "recent_entries": len(recent),
         "fresh_entries": len(fresh),
+        "today_entry": local in by_date,
         "coverage": round(len(recent) / RECENT_DAYS, 2),
         "sufficient": len(recent) >= MIN_RECENT_ENTRIES and len(fresh) >= 1,
         "missing_inputs": missing,

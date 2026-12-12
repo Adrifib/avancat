@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import random
 import sqlite3
 import sys
 import tempfile
@@ -8,6 +9,7 @@ import unittest
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 
@@ -16,8 +18,8 @@ from backend.forecast import episode_types, evaluate, generator, service, weathe
 from backend.forecast.features import build_features
 from backend.forecast.features import FEATURES, vector
 from backend.forecast.model import (
-    PRELIMINARY_BOUNDS, calibrated_logit, dot, fit_logistic, logit, population_weights, predict, prior_weights,
-    sigmoid, soft_bound,
+    MODEL_VERSION, SCORE_BOUNDS, SHRINK_NO_LABELS, dot, fit_logistic, logit, personal_fit, population_weights,
+    predict, prior_weights, served_logit, serving_prior, sigmoid, soft_bound,
 )
 
 UTC = timezone.utc
@@ -116,10 +118,10 @@ class FeatureAndModelTests(ForecastCase):
         high = forecast.issue(self.conn, weekly, T0, forecast.missing_weather())["score"]
         self.assertLess(low, high)
         # Sin entradas puntúa el mismo predictor regularizado con el prior (referencia + encuesta).
-        weights = prior_weights(weekly["profile"], population_weights())
-        self.assertEqual(high, int(round(100 * predict(weights, {}, 0)[0])))
-        z = calibrated_logit(weights, vector({}), 0)[0]
-        self.assertAlmostEqual(z, soft_bound(weights[0], logit(PRELIMINARY_BOUNDS[0]), logit(PRELIMINARY_BOUNDS[1])))
+        weights = serving_prior(weekly["profile"], population_weights())
+        self.assertEqual(high, int(round(100 * predict(weights, {})[0])))
+        z = served_logit(weights, vector({}))
+        self.assertAlmostEqual(z, soft_bound(weights[0], logit(SCORE_BOUNDS[0]), logit(SCORE_BOUNDS[1])))
         self.assertEqual(self.windows(never) + self.windows(weekly), [])
 
     def test_sufficiency_threshold_still_opens_the_window(self):
@@ -196,10 +198,18 @@ def extreme(sign):
                                      "activity") else 0.0) for name in FEATURES}
 
 
-class CalibrationTests(ForecastCase):
-    """El prior sin etiquetas propias no da probabilidades extremas (cuenta demo al 99 %)."""
+ELEVATED = {**{name: 0.0 for name in FEATURES}, "fatigue": 0.67, "stress": 0.33, "recent_worsening": 1.0}
+CALM = {name: 0.0 for name in FEATURES}
 
-    LOW, HIGH = PRELIMINARY_BOUNDS
+
+def served_score(weights, features):
+    return int(round(100 * predict(weights, features)[0]))
+
+
+class CalibrationTests(ForecastCase):
+    """Lo servido nunca es extremo (cuenta demo al 99 %) y cada respuesta mueve la cifra en su sentido."""
+
+    LOW, HIGH = SCORE_BOUNDS
 
     def test_soft_bound_is_identity_inside_monotone_and_never_reaches_the_limits(self):
         lo, hi = logit(self.LOW), logit(self.HIGH)
@@ -209,40 +219,81 @@ class CalibrationTests(ForecastCase):
         self.assertTrue(all(lo < v < hi for v in values))
         self.assertAlmostEqual(soft_bound(hi - 1.0 + 1e-9, lo, hi), hi - 1.0, places=6)  # continua
 
-    def test_extreme_inputs_stay_inside_preliminary_bounds_for_any_prior_offset(self):
+    def test_extreme_inputs_stay_inside_bounds_for_any_prior_offset_and_any_labels(self):
         for frequency in ("never", "monthly", "weekly"):
-            weights = prior_weights({"prior_frequency": frequency}, population_weights())
-            high = predict(weights, extreme(+1), 0)[0]
-            low = predict(weights, extreme(-1), 0)[0]
-            self.assertLess(high, self.HIGH, frequency)
-            self.assertGreater(low, self.LOW, frequency)
-            self.assertLess(low, high)
-            # Sin calibrar, el mismo vector superaba con creces el límite.
-            self.assertGreater(sigmoid(dot(weights, vector(extreme(+1)))), self.HIGH, frequency)
+            profile = {"prior_frequency": frequency}
+            prior = serving_prior(profile, population_weights())
+            always_yes = personal_fit([(extreme(+1), True)] * 200, prior)
+            always_no = personal_fit([(extreme(-1), False)] * 200, prior)
+            for weights in (prior, always_yes, always_no):
+                high = predict(weights, extreme(+1))[0]
+                low = predict(weights, extreme(-1))[0]
+                self.assertLess(high, self.HIGH, frequency)
+                self.assertGreater(low, self.LOW, frequency)
+                self.assertLessEqual(served_score(weights, extreme(+1)), 85)
+            self.assertLess(predict(prior, extreme(-1))[0], predict(prior, extreme(+1))[0])
+            # Sin acotar, el mismo vector superaba con creces el límite.
+            unbounded = prior_weights(profile, population_weights())
+            self.assertGreater(sigmoid(dot(unbounded, vector(extreme(+1)))), self.HIGH, frequency)
 
-    def test_prediction_moves_towards_the_uncalibrated_model_as_labels_arrive(self):
-        weights = prior_weights({"prior_frequency": "monthly"}, population_weights())
-        features = {**extreme(+1), "heat": 0.0, "cold": 0.0, "temp_change": 0.0}
-        base = weights[0]
-        distances = [abs(logit(predict(weights, features, n)[0]) - base) for n in range(0, 7)]
-        self.assertTrue(all(a <= b + 1e-12 for a, b in zip(distances, distances[1:])), distances)
-        self.assertLess(distances[0], distances[5])
-        self.assertAlmostEqual(predict(weights, features, 5)[0], sigmoid(dot(weights, vector(features))))
-        self.assertEqual(predict(weights, features, 5)[0], predict(weights, features, 9)[0])
+    def test_serving_prior_shrinks_features_but_not_the_base_rate(self):
+        population = population_weights()
+        unshrunk = prior_weights({"prior_frequency": "monthly"}, population)
+        prior = serving_prior({"prior_frequency": "monthly"}, population)
+        self.assertEqual(prior[0], unshrunk[0])
+        for shrunk, full in zip(prior[1:], unshrunk[1:]):
+            self.assertAlmostEqual(shrunk, SHRINK_NO_LABELS * full)
+        self.assertEqual(personal_fit([], prior), prior)
         # Sin características desviadas (todo «com sempre») no cambia la frecuencia base.
-        neutral = {name: 0.0 for name in FEATURES}
-        self.assertAlmostEqual(predict(weights, neutral, 5)[0], sigmoid(base), places=6)
-        self.assertLess(abs(predict(weights, neutral, 0)[0] - sigmoid(base)), 0.02)
+        self.assertAlmostEqual(predict(prior, CALM)[0], sigmoid(prior[0]), places=6)
 
-    def test_factor_contributions_are_scaled_like_the_score(self):
-        weights = prior_weights({}, population_weights())
-        features = {**{name: 0.0 for name in FEATURES}, "fatigue": 0.67, "stress": 0.33, "recent_worsening": 1.0}
-        _, raw = predict(weights, features, 5)
-        _, shrunk = predict(weights, features, 0)
-        scale = calibrated_logit(weights, vector(features), 0)[1]
-        self.assertLess(scale, 1.0)
-        for name, value in raw.items():
-            self.assertAlmostEqual(shrunk[name], scale * value)
+    def test_labels_move_the_score_towards_the_answer_without_jumps(self):
+        prior = serving_prior({"prior_frequency": "monthly"}, population_weights())
+        start = predict(prior, ELEVATED)[0]
+        for answer, sign in ((False, -1), (True, 1)):
+            path = [predict(personal_fit([(ELEVATED, answer)] * n, prior), ELEVATED)[0] for n in range(0, 9)]
+            self.assertTrue(all(sign * (b - a) > 0 for a, b in zip(path, path[1:])), (answer, path))
+            self.assertGreater(sign * (path[5] - start), 0.05)      # personaliza de verdad
+            self.assertLess(abs(path[1] - path[0]), 0.15, answer)   # una sola respuesta no lo voltea
+
+    def test_no_answers_on_calm_days_never_raise_a_bad_day(self):
+        prior = serving_prior({}, population_weights())
+        path = [predict(personal_fit([(CALM, False)] * n, prior), ELEVATED)[0] for n in range(0, 9)]
+        self.assertTrue(all(b < a for a, b in zip(path, path[1:])), path)
+
+    def test_a_no_never_raises_and_a_yes_never_lowers_the_score_of_that_same_day(self):
+        rng = random.Random(7)
+
+        def day():
+            return {name: round(rng.uniform(-0.3, 1.0), 3) for name in FEATURES}
+
+        prior = serving_prior({"prior_frequency": "weekly"}, population_weights())
+        for _ in range(60):
+            history = [(day(), rng.random() < 0.4) for _ in range(rng.randint(0, 12))]
+            today = day()
+            before = predict(personal_fit(history, prior), today)[0]
+            after_no = predict(personal_fit(history + [(today, False)], prior), today)[0]
+            after_yes = predict(personal_fit(history + [(today, True)], prior), today)[0]
+            self.assertLessEqual(after_no, before + 1e-9)
+            self.assertGreaterEqual(after_yes, before - 1e-9)
+
+    def test_factor_contributions_explain_the_served_score(self):
+        prior = serving_prior({}, population_weights())
+        for weights in (prior, personal_fit([(ELEVATED, False)] * 3, prior)):
+            probability, contributions = predict(weights, ELEVATED)
+            for i, name in enumerate(FEATURES):
+                self.assertAlmostEqual(contributions[name], weights[i + 1] * vector(ELEVATED)[i + 1])
+            # Dentro de la zona lineal, base + factores es exactamente lo que se muestra.
+            self.assertAlmostEqual(logit(probability), weights[0] + sum(contributions.values()))
+
+    def test_weights_saved_by_the_previous_model_version_are_recomputed(self):
+        self.fill()
+        current = service.ensure_model(self.conn, self.user, T0)
+        self.conn.execute("UPDATE forecast_models SET version = 'dema-logit-synth-2', weights = ?",
+                          (json.dumps([9.0] * len(current["weights"])),))
+        again = service.ensure_model(self.conn, self.user, T0)
+        self.assertEqual(again["weights"], current["weights"])
+        self.assertEqual(forecast.export_data(self.conn, self.user["id"])["model"]["version"], MODEL_VERSION)
 
     def test_new_account_with_elevated_inputs_gets_a_moderate_score(self):
         self.days[self.user["id"]] = (
@@ -279,6 +330,10 @@ class WindowTests(ForecastCase):
         self.assertEqual(self.windows()[0]["features"], snapshot)
         self.assertEqual(len(forecast.export_data(self.conn, self.user["id"])["predictions"]), 2)
 
+        # Cerrada la ventana, sin registro del nuevo día no se abre otra.
+        waiting = forecast.issue(self.conn, self.user, end, forecast.synthetic_weather(end))
+        self.assertIsNone(waiting["target_window"])
+        self.days[self.user["id"]].append(entry(-1))
         later = forecast.issue(self.conn, self.user, end, forecast.synthetic_weather(end))
         self.assertNotEqual(later["target_window"]["id"], window["id"])
         self.assertEqual(datetime.fromisoformat(later["target_window"]["start_at"]), end)
@@ -294,7 +349,108 @@ class WindowTests(ForecastCase):
         self.assertEqual(len(self.windows()), 1)
 
 
+    def test_no_window_until_todays_check_in_and_then_with_todays_values(self):
+        self.fill(offsets=range(1, 6))
+        waiting = forecast.issue(self.conn, self.user, T0, None)
+        self.assertIsInstance(waiting["score"], int)
+        self.assertEqual(waiting["data_sufficiency"]["level"], "preliminary")
+        self.assertIsNone(waiting["target_window"])
+        self.assertIsNone(waiting["id"])
+        self.assertEqual(self.windows(), [])
+        self.days[self.user["id"]].append(entry(0, fatigue=3, stress=3))
+        opened = forecast.issue(self.conn, self.user, T0 + timedelta(minutes=1), None)
+        self.assertIsNotNone(opened["target_window"])
+        self.assertGreater(self.windows()[0]["features"]["fatigue"], 0)  # la instantánea ya es de hoy
+
+    def test_an_open_window_is_kept_after_midnight_without_a_new_check_in(self):
+        self.fill()
+        first = forecast.issue(self.conn, self.user, T0, None)
+        night = forecast.issue(self.conn, self.user, T0 + timedelta(hours=10), None)
+        self.assertEqual(night["target_window"], first["target_window"])
+
+
+class BaselineTests(unittest.TestCase):
+    """«Lo normal» de cada persona no se desplaza con una mala racha."""
+
+    def fatigue(self, entries):
+        return build_features(entries, {}, None, T0)[0]["fatigue"]
+
+    def test_a_bout_does_not_become_the_baseline(self):
+        normal = [entry(o) for o in range(14, 50)]
+        for flag in (True, None):  # marcada como empeoramiento, o sin marcar (manda la mediana)
+            bout = [entry(o, fatigue=3, worsening=flag) for o in range(14)]
+            self.assertAlmostEqual(self.fatigue(normal + bout), round(2 / 3, 4))
+
+    def test_days_marked_as_worsening_never_count_as_normal(self):
+        mostly_bad = ([entry(o, fatigue=3, worsening=True) for o in range(0, 30)]
+                      + [entry(o) for o in range(30, 37)])
+        self.assertAlmostEqual(self.fatigue(mostly_bad), round(2 / 3, 4))
+
+    def test_baseline_needs_seven_values_older_than_a_week_and_within_ninety_days(self):
+        today = [entry(0, fatigue=3)]
+        high = lambda offsets: [entry(o, fatigue=3) for o in offsets]
+        default = round((3 - 1) / 3, 4)
+        self.assertAlmostEqual(self.fatigue(today + high(range(7, 13))), default)   # solo 6 valores
+        self.assertAlmostEqual(self.fatigue(today + high(range(1, 7))), default)    # última semana: no cuenta
+        self.assertAlmostEqual(self.fatigue(today + high(range(91, 110))), default)  # demasiado antiguos
+        self.assertAlmostEqual(self.fatigue(today + high(range(7, 14))), 0.0)        # 7 valores: ya cuenta
+
+
+class SymptomTests(unittest.TestCase):
+    def symptoms(self, **values):
+        return build_features([entry(0, **values)], {}, None, T0)[0]["symptoms"]
+
+    def test_a_new_severe_symptom_is_not_diluted_by_the_unchanged_ones(self):
+        alone = self.symptoms(vision=3)
+        with_others = self.symptoms(vision=3, pain=0, weakness=0, sensory=0, mobility=0, urinary=0)
+        self.assertAlmostEqual(alone, round(2.5 / 3, 4))
+        self.assertEqual(with_others, alone)
+
+    def test_without_anything_worse_than_usual_the_mean_still_applies(self):
+        self.assertLess(self.symptoms(pain=0, vision=0), 0)
+        self.assertIsNone(self.symptoms())
+
+
+class RecentCrisisTests(ForecastCase):
+    def state(self, *episodes, at=T0):
+        self.episodes[self.user["id"]] = list(episodes)
+        return service.forecast_state(self.conn, self.user, at, forecast.missing_weather())
+
+    def episode(self, days_ago, **extra):
+        return {"id": f"e{days_ago}", "start_at": (T0 - timedelta(days=days_ago)).isoformat(), "end_at": None,
+                "intensity": 1, "impact": 1, **extra}
+
+    def test_recent_relapse_or_crisis_signs_raise_the_warning_without_moving_the_score(self):
+        self.fill()
+        quiet = self.state()
+        self.assertFalse(quiet["recent_crisis"])
+        for marked in (self.episode(1, reported_type="relapse"), self.episode(6, crisis_signs=["vision_loss"])):
+            state = self.state(marked)
+            self.assertTrue(state["recent_crisis"], marked)
+            self.assertEqual(state["current"]["score"], quiet["current"]["score"])
+
+    def test_old_future_or_unmarked_episodes_do_not_warn(self):
+        for quiet in (self.episode(8, reported_type="relapse"), self.episode(-1, reported_type="relapse"),
+                      self.episode(1, reported_type="pseudo", intensity=3, impact=3),
+                      self.episode(1, crisis_signs=[])):
+            self.assertFalse(self.state(quiet)["recent_crisis"], quiet)
+
+
 class OutcomeTests(ForecastCase):
+    def test_answering_no_or_yes_moves_that_window_in_the_same_direction(self):
+        for answer, sign in ((False, -1), (True, 1)):
+            self.conn.execute("DELETE FROM forecast_outcomes")
+            self.conn.execute("DELETE FROM forecast_predictions")
+            self.conn.execute("DELETE FROM forecast_models")
+            self.fill()
+            window = self.state(T0)["current"]["target_window"]["id"]
+            snapshot = self.windows()[0]["features"]
+            before = predict(service.ensure_model(self.conn, self.user, T0)["weights"], snapshot)[0]
+            after = T0 + timedelta(hours=25)
+            forecast.save_outcome(self.conn, self.user, window, answer, after)
+            then = predict(service.ensure_model(self.conn, self.user, after)["weights"], snapshot)[0]
+            self.assertGreater(sign * (then - before), 0, answer)
+
     def state(self, at):
         return service.forecast_state(self.conn, self.user, at, forecast.missing_weather())
 
@@ -367,8 +523,7 @@ class OutcomeTests(ForecastCase):
         self.assertEqual(labelled["label_count"], 1)
 
         gap = T0 + timedelta(days=3)  # sin entradas de hoy ni de ayer: estimación base
-        # state(after) ya abrió una segunda ventana legítima (aún hay entrada de ayer);
-        # la consulta en frío no debe añadir, quitar ni alterar ninguna.
+        # La consulta en frío no debe añadir, quitar ni alterar ninguna ventana.
         before_cold = self.windows()
         cold = self.state(gap)
         after_cold = self.windows()
@@ -380,7 +535,7 @@ class OutcomeTests(ForecastCase):
         self.assertEqual(current["model_source"], "personal_adjusted")
         weights = service.ensure_model(self.conn, self.user, gap)["weights"]
         features, _ = build_features(self.days[self.user["id"]], self.user["profile"], forecast.missing_weather(), gap)
-        self.assertEqual(current["score"], int(round(100 * predict(weights, features, 1)[0])))
+        self.assertEqual(current["score"], int(round(100 * predict(weights, features)[0])))
         self.assertEqual(cold["model"], labelled)
         self.assertEqual([o["id"] for o in cold["outcomes"]], [window_id])
         self.assertFalse(cold["outcomes"][0]["worsening"])
@@ -572,10 +727,31 @@ class WeatherTests(ForecastCase):
         self.assertTrue(a["provider"])
         self.assertEqual(datetime.fromisoformat(a["valid_to"]) - datetime.fromisoformat(a["valid_from"]),
                          timedelta(hours=24))
-        for key in ("temperature_c", "humidity_pct", "pressure_hpa", "temperature_change_c", "temperature_range_c"):
+        for key in ("temperature_c", "temperature_max_c", "temperature_min_c", "humidity_pct", "pressure_hpa",
+                    "temperature_change_c", "temperature_range_c"):
             self.assertIsInstance(a[key], float)
         self.assertTrue(900 < a["pressure_hpa"] < 1100)
         self.assertNotEqual(a, forecast.synthetic_weather(T0, "another"))
+
+    def test_heat_and_cold_use_the_next_24_hours_at_any_emission_hour(self):
+        start = datetime(2026, 7, 9, 0, 0, tzinfo=UTC)
+        payload = open_meteo_payload(start, hours=96)
+        series = [36.0 if h % 24 == 13 else 5.0 if h % 24 == 3 else 20.0 for h in range(96)]
+        payload["hourly"]["temperature_2m"] = series
+        seen = set()
+        for hour in (5, 13, 21):
+            as_of = datetime(2026, 7, 10, hour, 0, tzinfo=UTC)
+            result = weather.summarize_open_meteo(payload, as_of, as_of, "forecast")
+            self.assertEqual((result["temperature_max_c"], result["temperature_min_c"]), (36.0, 5.0))
+            features = build_features([], {}, weather.normalize_weather(result), as_of)[0]
+            seen.add((features["heat"], features["cold"]))
+        self.assertEqual(seen, {(2.2, 0.6)})
+
+    def test_heat_and_cold_fall_back_to_the_point_temperature(self):
+        for temperature, expected in ((31.0, (1.2, 0.0)), (3.0, (0.0, 1.0))):
+            old = {"source": "cache", "temperature_c": temperature}  # instantánea sin máxima ni mínima
+            features = build_features([], {}, old, T0)[0]
+            self.assertEqual((features["heat"], features["cold"]), expected)
 
     def test_coordinates_are_rounded(self):
         self.assertEqual(weather.coordinates({"mode": "city", "city": "Barcelona"}), (41.4, 2.2))
@@ -789,12 +965,28 @@ class SyntheticSourceGateTests(unittest.TestCase):
         self.assertEqual(state["model"]["label_count"], 0)
         self.assertEqual(current["data_sufficiency"]["level"], "preliminary")
         self.assertIsNotNone(current["score"])
-        self.assertTrue(20 <= current["score"] <= round(PRELIMINARY_BOUNDS[1] * 100), current["score"])
+        self.assertTrue(20 <= current["score"] <= round(SCORE_BOUNDS[1] * 100), current["score"])
+        self.assertIsNotNone(current["target_window"])
+        self.assertFalse(state["recent_crisis"])  # la crisis ficticia empezó hace 10 días
         self.assertLessEqual(len(current["factors"]), 3)
         self.assertEqual(current["type_scope"], "synthetic_demo")
         self.assertEqual(sum(item["share"] for item in current["episode_types"]), 100)
         self.assertEqual([item["share"] for item in current["episode_types"]],
                          [episode_types.synthetic_reference()["shares"][name] for name in episode_types.TYPES])
+
+    def test_demo_opens_its_windows_when_seeded_just_after_midnight(self):
+        today = date.fromisoformat(self.call("POST", "/auth/demo")["today"])
+        for clock in (datetime(2000, 1, 1, 0, 0, 30), datetime(2000, 1, 1, 1, 0, 30)):
+            local = clock.replace(year=today.year, month=today.month, day=today.day,
+                                  tzinfo=ZoneInfo("Europe/Madrid")).astimezone(UTC)
+
+            class Frozen(datetime):
+                @classmethod
+                def now(cls, tz=None):
+                    return local
+
+            with mock.patch("backend.demo.datetime", Frozen):
+                self.call("POST", "/auth/demo")
 
     def test_synthetic_mode_respects_consent_and_location(self):
         self.enterContext(mock.patch.dict(os.environ, {"DEMA_WEATHER_MODE": "synthetic"}))
@@ -880,6 +1072,32 @@ class DiaryAvailabilityTests(unittest.TestCase):
         self.assertEqual(len(exported["windows"]), 1)
         self.assertEqual([p["id"] for p in exported["predictions"]], [first["id"], second["id"]])
         self.assertEqual([p["data_sufficiency"]["coverage"] for p in exported["predictions"]], [0.43, 0.57])
+
+
+class HttpCrisisTests(unittest.TestCase):
+    def test_marking_a_brot_over_http_raises_the_warning(self):
+        from fastapi.testclient import TestClient
+
+        from backend.app import create_app
+
+        with tempfile.TemporaryDirectory() as directory:
+            client = self.enterContext(TestClient(create_app(Path(directory) / "dema.db")))
+
+            def call(method, route, status=200, **options):
+                response = client.request(method, "/api/v1" + route, **options)
+                self.assertEqual(response.status_code, status, response.text)
+                return response.json() if response.content else None
+
+            call("POST", "/auth/register", json={
+                "alias": "DEMO-BROT01", "password": "prova segura", "name": "Prova"})
+            call("PUT", "/consents", json={"health": True, "weather": False, "research": False})
+            self.assertFalse(call("GET", "/predictions")["recent_crisis"])
+            response = client.post("/api/v1/episodes", json={
+                "start_at": (datetime.now(UTC) - timedelta(hours=2)).isoformat(), "symptoms": ["vision"],
+                "intensity": 2, "impact": 2, "reported_type": "relapse", "type_source": "suspected",
+                "crisis_signs": ["vision_loss"], "classification": "self_reported"})
+            self.assertLess(response.status_code, 300, response.text)
+            self.assertTrue(call("GET", "/predictions")["recent_crisis"])
 
 
 class HttpFlowTests(unittest.TestCase):

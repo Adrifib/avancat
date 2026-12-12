@@ -13,6 +13,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from backend import assistant, community, core, costs, forecast, games, reports
 from backend.assistant import transcribe
+from backend.forecast.model import population_weights
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -86,6 +87,9 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
             conn.close()
         if os.environ.get("DEMA_WHISPER_PRELOAD") == "1" and transcribe.available():
             threading.Thread(target=transcribe.load, daemon=True).start()
+        if seed_population:
+            # Ajusta els pesos poblacionals (uns segons) en segon pla: la primera previsió no els espera.
+            threading.Thread(target=population_weights, daemon=True).start()
         yield
 
     app = FastAPI(title="Demà, millor", version="1", lifespan=lifespan, docs_url=None,
