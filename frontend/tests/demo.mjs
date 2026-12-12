@@ -108,7 +108,7 @@ async function run() {
 
   await step("Registrar un reemborsament i veure el cost d’espera de 500 a 400 €", async () => {
     await target("nav-costs").click();
-    const waiting = page.locator(".costs-hero-value");
+    const waiting = target("costs-waiting-current");
     await waiting.filter({ hasText: /^500(?:,00)?\s*€$/ }).waitFor();
     await noOverflow("Cost ocult");
     const before = await successful(await api("/costs/summary"));

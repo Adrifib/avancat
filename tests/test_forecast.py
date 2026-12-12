@@ -466,6 +466,112 @@ class WeatherRouteTests(unittest.TestCase):
         self.call("GET", "/predictions")  # sigue respondiendo con salud activa
 
 
+class SyntheticSourceGateTests(unittest.TestCase):
+    """La fuente sintética no salta el consentimiento climático ni la ubicación (HTTP)."""
+
+    def setUp(self):
+        from fastapi.testclient import TestClient
+
+        from backend.app import create_app
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.client = self.enterContext(TestClient(create_app(Path(directory.name) / "dema.db")))
+        self.enterContext(mock.patch.object(weather, "http_get_json", side_effect=AssertionError("sense xarxa")))
+
+    def call(self, method, route, status=200, **options):
+        response = self.client.request(method, "/api/v1" + route, **options)
+        self.assertEqual(response.status_code, status, response.text)
+        return response.json() if response.content else None
+
+    def consent(self, weather_on):
+        return self.call("PUT", "/consents", json={"health": True, "weather": weather_on, "research": False})
+
+    def assert_missing(self):
+        self.assertEqual(self.call("GET", "/weather")["source"], "missing")
+        self.assertEqual(self.call("GET", "/predictions")["current"]["weather"]["source"], "missing")
+
+    def test_demo_revoking_and_reactivating_weather_never_returns_synthetic(self):
+        self.enterContext(mock.patch.dict(os.environ, {"DEMA_WEATHER_MODE": "live"}))
+        self.call("POST", "/auth/demo")
+        self.assertEqual(self.call("GET", "/weather")["source"], "synthetic")
+        self.assertEqual(self.call("GET", "/predictions")["current"]["weather"]["source"], "synthetic")
+        self.consent(False)
+        self.assert_missing()
+        self.consent(True)  # reactivar clima no devuelve la ubicación: sigue sin clima
+        self.assertIsNone(self.call("GET", "/auth/session")["profile"].get("location"))
+        self.assert_missing()
+
+    def test_synthetic_mode_respects_consent_and_location(self):
+        self.enterContext(mock.patch.dict(os.environ, {"DEMA_WEATHER_MODE": "synthetic"}))
+        self.call("POST", "/auth/register", json={
+            "alias": "DEMO-SYNTH01", "password": "prova segura", "name": "Prova"})
+        self.consent(False)
+        self.assert_missing()
+        self.consent(True)  # consentimiento sin ubicación
+        self.assert_missing()
+        self.call("PUT", "/profile", json={
+            "complete": True, "timezone": "Europe/Madrid", "location": {"mode": "city", "city": "Barcelona"}})
+        self.assertEqual(self.call("GET", "/weather")["source"], "synthetic")
+        self.consent(False)
+        self.assert_missing()
+
+
+class DiaryAvailabilityTests(unittest.TestCase):
+    """Reloj real: microsegundos del diario y cobertura en la huella (HTTP)."""
+
+    def setUp(self):
+        from fastapi.testclient import TestClient
+
+        from backend.app import create_app
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.client = self.enterContext(TestClient(create_app(Path(directory.name) / "dema.db")))
+        self.enterContext(mock.patch.dict(os.environ, {"DEMA_WEATHER_MODE": "live"}))
+        self.session = self.call("POST", "/auth/register", json={
+            "alias": "DEMO-DIARY01", "password": "prova segura", "name": "Prova"})
+        self.call("PUT", "/consents", json={"health": True, "weather": False, "research": False})
+        self.today = date.fromisoformat(self.session["today"])
+
+    def call(self, method, route, status=200, **options):
+        response = self.client.request(method, "/api/v1" + route, **options)
+        self.assertEqual(response.status_code, status, response.text)
+        return response.json() if response.content else None
+
+    def save(self, offset, values):
+        return self.call("PUT", f"/daily/{self.today - timedelta(days=offset)}", json={
+            "values": values, "usual": False, "worsening": False})
+
+    FULL = {"fatigue": 2, "sleep_quality": 1, "stress": 2, "activity": 1}
+
+    def test_entry_saved_a_moment_ago_is_available_to_the_next_emission(self):
+        for offset in range(3):
+            self.save(offset, self.FULL)
+        current = self.call("GET", "/predictions")["current"]  # sin esperar al segundo siguiente
+        self.assertIsNotNone(current["score"])
+        self.assertEqual(current["data_sufficiency"]["coverage"], 0.43)
+
+    def test_coverage_change_creates_a_revision_and_keeps_the_first_snapshot(self):
+        for offset in range(3):
+            self.save(offset, self.FULL)
+        first = self.call("GET", "/predictions")["current"]
+        self.assertEqual(first["data_sufficiency"]["coverage"], 0.43)
+        self.assertEqual(self.call("GET", "/predictions")["current"]["id"], first["id"])  # sin cambios: misma revisión
+        # Cuarto registro que solo aporta medication_change: el vector no cambia, la cobertura sí.
+        self.save(3, {"medication_change": 1})
+        second = self.call("GET", "/predictions")["current"]
+        self.assertEqual(second["data_sufficiency"]["coverage"], 0.57)
+        self.assertNotEqual(second["id"], first["id"])
+        self.assertEqual(second["target_window"], first["target_window"])
+        self.assertEqual(second["score"], first["score"])
+        self.assertEqual(self.call("GET", "/predictions")["current"]["id"], second["id"])
+        exported = self.call("GET", "/export")["forecast"]
+        self.assertEqual(len(exported["windows"]), 1)
+        self.assertEqual([p["id"] for p in exported["predictions"]], [first["id"], second["id"]])
+        self.assertEqual([p["data_sufficiency"]["coverage"] for p in exported["predictions"]], [0.43, 0.57])
+
+
 class HttpFlowTests(unittest.TestCase):
     def test_predictions_and_outcomes_over_http_with_controlled_clock(self):
         from fastapi.testclient import TestClient

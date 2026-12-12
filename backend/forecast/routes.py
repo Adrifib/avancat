@@ -15,8 +15,8 @@ router = APIRouter(tags=["predicció"])
 
 
 def utc_now() -> datetime:
-    """Reloj del módulo (sustituible en pruebas)."""
-    return datetime.now(timezone.utc).replace(microsecond=0)
+    """Reloj del módulo (sustituible en pruebas). Conserva microsegundos: el diario los guarda."""
+    return datetime.now(timezone.utc)
 
 
 class OutcomeInput(BaseModel):
