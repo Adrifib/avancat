@@ -141,22 +141,29 @@ async function run() {
     const alias = `DEMO-PRO${stamp}`;
     assert((await other.request.post(apiUrl("/auth/register"), {
       data: { alias, password: "contrasenya fictícia", name: "Prova", username } })).ok());
-    assert((await other.request.post(apiUrl("/community/professional-request"))).ok());
+    // Ningú es pot declarar professional des de l'app: el rol el dona l'eina administrativa.
+    const promote = await other.request.post(apiUrl("/community/professional-request"));
+    assert.equal(promote.status(), 403);
+    assert.equal((await promote.json()).code, "role_change_forbidden");
     const tab = await other.newPage();
     tab.setDefaultTimeout(10_000);
+    const admin = async (action) => {
+      for (let attempt = 1; ; attempt++) {
+        try {
+          execFileSync(process.env.DEMA_E2E_PYTHON || "python", ["-m", "backend.community.admin", action, alias], {
+            cwd: root, env: process.env, stdio: "pipe", encoding: "utf8" });
+          return;
+        } catch (error) {
+          // La BD pot estar bloquejada un instant pel servidor: es reintenta i, si no, es mostra el motiu.
+          if (attempt === 3) throw new Error(`L’eina administrativa ha fallat: ${error.stderr || error.message}`);
+          await tab.waitForTimeout(1000);
+        }
+      }
+    };
+    await admin("pending");
     await tab.goto(`${origin}/pro/`);
     await tab.getByTestId("pro-unverified").waitFor();
-    for (let attempt = 1; ; attempt++) {
-      try {
-        execFileSync(process.env.DEMA_E2E_PYTHON || "python", ["-m", "backend.community.admin", "verify", alias], {
-          cwd: root, env: process.env, stdio: "pipe", encoding: "utf8" });
-        break;
-      } catch (error) {
-        // La BD pot estar bloquejada un instant pel servidor: es reintenta i, si no, es mostra el motiu.
-        if (attempt === 3) throw new Error(`L’eina administrativa ha fallat: ${error.stderr || error.message}`);
-        await tab.waitForTimeout(1000);
-      }
-    }
+    await admin("verify");
     await tab.getByTestId("pro-logout").click();
     await tab.getByLabel("Nom d’usuari", { exact: true }).fill(username.toUpperCase());
     await tab.getByLabel("Contrasenya", { exact: true }).fill("contrasenya fictícia");

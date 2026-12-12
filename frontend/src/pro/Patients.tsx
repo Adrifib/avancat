@@ -269,8 +269,10 @@ function Reports({ relation, onChange }: { relation: RelationDetail; onChange: (
   );
 }
 
-function Detail({ id, onChange }: { id: string; onChange: () => void }) {
+function Detail({ id, onChange, onGone }: { id: string; onChange: () => void; onGone: () => void }) {
   const { data: relation, error, loading, reload } = useLoad(() => api<RelationDetail>(`/pro/patients/${id}`), [id]);
+  // Si el pacient la rebutja o la revoca, la fitxa deixa d'existir (404): es tanca i es refresca la llista.
+  useEffect(() => { if (error) onChange(); }, [error, onChange]);
   const [confirm, setConfirm] = useState(false);
   // La relació pot canviar des de l'app del pacient (revocació, permisos): es refresca periòdicament i en tornar a la pestanya.
   const signature = relation ? JSON.stringify([relation.status, relation.permissions, relation.reports.shared, relation.disease ?? null]) : null;
@@ -295,6 +297,10 @@ function Detail({ id, onChange }: { id: string; onChange: () => void }) {
       await write(`/care/relations/${id}`, { action });
       setConfirm(false);
       setFailure(null);
+      if (action !== "accept") {
+        onGone();
+        return;
+      }
       await reload();
       onChange();
     } catch (problem) {
@@ -463,6 +469,12 @@ export default function Patients({ me, onMe }: { me: ProMe; onMe: (me: ProMe) =>
     document.addEventListener("visibilitychange", again);
     return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", again); };
   }, [verified, reload]);
+  // La fitxa oberta d'una relació que ja no hi és (rebutjada o revocada pel pacient) es tanca.
+  useEffect(() => {
+    if (selected && data && !data.some((item) => item.id === selected && (item.status === "active" || item.status === "pending"))) {
+      setSelected(null);
+    }
+  }, [data, selected]);
 
   if (!verified) {
     return (
@@ -474,10 +486,10 @@ export default function Patients({ me, onMe }: { me: ProMe; onMe: (me: ProMe) =>
   }
 
   const visible = (data ?? []).filter((item) => plain(`${item.counterpart.username} ${item.disease_label ?? ""}`).includes(plain(query.trim())));
+  // Les relacions rebutjades o revocades no es mostren (l'API tampoc les retorna).
   const groups: [string, RelationDetail[]][] = [
     ["Actius", visible.filter((item) => item.status === "active")],
     ["Pendents", visible.filter((item) => item.status === "pending")],
-    ["Finalitzats", visible.filter((item) => item.status === "rejected" || item.status === "revoked")],
   ];
   return (
     <div className="pro-patients">
@@ -519,7 +531,8 @@ export default function Patients({ me, onMe }: { me: ProMe; onMe: (me: ProMe) =>
         <MyContact me={me} onMe={onMe} />
       </aside>
       <section className="pro-detail" aria-label="Fitxa del pacient">
-        {selected ? <Detail key={selected} id={selected} onChange={refreshList} />
+        {selected ? <Detail key={selected} id={selected} onChange={refreshList}
+          onGone={() => { setSelected(null); void reload(); }} />
           : <Overview items={data ?? []} onOpen={setSelected} />}
       </section>
     </div>

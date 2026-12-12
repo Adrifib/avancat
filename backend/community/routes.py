@@ -138,10 +138,9 @@ def username_check(conn: Db, user: Annotated[dict | None, Depends(optional_user)
 
 @router.post("/community/professional-request")
 def professional_request(user: User, conn: Db):
-    role = store.role_of(conn, user["id"])
-    if role["role"] == "patient":
-        store.set_role(conn, user["id"], "professional", "pending")
-    return store.me(conn, user["id"])
+    """Ja no es pot canviar de rol des de l'app: els comptes professionals es creen i verifiquen fora (admin)."""
+    return fail(403, "Des de l’app no es pot canviar de rol. Els comptes professionals es gestionen a part.",
+                "role_change_forbidden")
 
 
 # --- Foro -----------------------------------------------------------------------------------------
@@ -172,9 +171,9 @@ def create_post(channel_id: str, body: PostInput, user: User, conn: Db):
         messages = {
             "username_required": "Tria un nom d’usuari públic per poder publicar.",
             "professional_only": "En aquest canal només hi publiquen professionals sanitaris verificats.",
-            "read_only": "Aquest canal és de lectura.",
+            "read_only": "Aquest canal és de lectura per al teu compte.",
             "disease_channel_only": (
-                "Per publicar al canal que et correspon, cal un compte de pacient, "
+                "Només pots publicar al canal de la teva malaltia. Cal un compte de pacient, "
                 "el consentiment de salut i l’enquesta inicial completada."
             ),
         }
@@ -207,7 +206,7 @@ def list_relations(user: User, conn: Db):
 def create_relation(body: RelationInput, user: User, conn: Db):
     from . import usernames
 
-    if store.is_verified_professional(store.role_of(conn, user["id"])):
+    if store.role_of(conn, user["id"])["role"] != "patient":
         raise HTTPException(403, "Només un pacient pot demanar associar-se a un professional.")
     if store.username_of(conn, user["id"]) is None:
         return fail(403, "Tria un nom d’usuari públic abans d’associar-te a un professional.", "username_required")
@@ -223,8 +222,9 @@ def create_relation(body: RelationInput, user: User, conn: Db):
 
 
 def own_relation(conn, relation_id, user_id):
+    """Una relació rebutjada o revocada no existeix per a cap de les dues parts (404), igual que una aliena."""
     row = store.relation(conn, relation_id)
-    if row is None or user_id not in (row["patient_id"], row["professional_id"]):
+    if not store.is_open(row) or user_id not in (row["patient_id"], row["professional_id"]):
         raise HTTPException(404, "No s’ha trobat la relació.")
     return row
 
@@ -247,8 +247,6 @@ def update_relation(relation_id: str, body: RelationAction, user: User, conn: Db
         row = store.transition(conn, relation_id, "active" if body.action == "accept" else "rejected",
                                "accepted_at" if body.action == "accept" else "rejected_at")
     else:
-        if row["status"] not in ("pending", "active"):
-            raise HTTPException(409, "Aquesta relació ja no està activa.")
         row = store.transition(conn, relation_id, "revoked", "revoked_at")
     return store.relation_detail(conn, row, user["id"])
 
@@ -344,8 +342,6 @@ def update_contact(relation_id: str, body: PatientContact, user: User, conn: Db)
     row = own_relation(conn, relation_id, user["id"])
     if row["patient_id"] != user["id"]:
         raise HTTPException(403, "Només el pacient decideix quin contacte comparteix.")
-    if row["status"] in ("rejected", "revoked"):
-        raise HTTPException(409, "Aquesta relació ja no està activa.")
     store.set_patient_contact(conn, row["id"], body.model_dump())
     return store.relation_detail(conn, store.relation(conn, row["id"]), user["id"])
 
@@ -355,7 +351,5 @@ def update_permissions(relation_id: str, body: Permissions, user: User, conn: Db
     row = own_relation(conn, relation_id, user["id"])
     if row["patient_id"] != user["id"]:
         raise HTTPException(403, "Només el pacient decideix què comparteix.")
-    if row["status"] in ("rejected", "revoked"):
-        raise HTTPException(409, "Aquesta relació ja no està activa.")
     row = store.set_permissions(conn, relation_id, body.model_dump())
     return store.relation_detail(conn, row, user["id"])

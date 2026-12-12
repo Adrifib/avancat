@@ -21,6 +21,8 @@ const strict = process.env.DEMA_E2E_STRICT === "1";
 const phone = { width: 390, height: 844 };
 const password = randomBytes(12).toString("hex");
 const stamp = randomBytes(3).toString("hex");
+// Canals oberts a tots els pacients, a més del de la seva malaltia.
+const OPEN = ["general", "consells", "experiencies", "fora-de-context"];
 
 const results = [];
 const note = (mark, kind, name, detail = "") => {
@@ -122,7 +124,7 @@ async function run(browser, origin) {
     for (const code of ["als", "mg"]) {
       if (!channels.some((channel) => channel.id === code)) throw new Pending("backend/community encara no té canals per malaltia");
     }
-    assert.deepEqual(channels.filter((channel) => channel.can_post).map((channel) => channel.id), ["als"]);
+    assert.deepEqual(channels.filter((channel) => channel.can_post).map((channel) => channel.id).sort(), [...OPEN, "als"].sort());
     await page.goto(origin);
     await t("nav-comunitat").click();
   });
@@ -140,7 +142,7 @@ async function run(browser, origin) {
     await switchTo(mg);
     await t("nav-comunitat").click();
     const channels = await json("GET", "/forum/channels");
-    assert.deepEqual(channels.filter((channel) => channel.can_post).map((channel) => channel.id), ["mg"]);
+    assert.deepEqual(channels.filter((channel) => channel.can_post).map((channel) => channel.id).sort(), [...OPEN, "mg"].sort());
     await open("als");
     await page.getByRole("article").filter({ hasText: posts.als.body }).waitFor();
     await locked("als", posts.als.id);

@@ -280,25 +280,33 @@ def author_of(conn, user_id):
 
 # --- Foro ---------------------------------------------------------------------------------------
 
+# Canals oberts on qualsevol pacient (amb username) escriu i respon.
+OPEN_CHANNELS = ("general", "consells", "experiencies", "fora-de-context")
+
+
 def forum_access(conn, user):
     role = role_of(conn, user["id"])
     labels = diseases()
     profile = user["profile"]
     own_channel = None
-    if role["role"] == "patient" and user["consents"].get("health") is True and profile.get("complete") is True:
+    patient = role["role"] == "patient"
+    if patient and user["consents"].get("health") is True and profile.get("complete") is True:
         own_channel = profile_disease(profile, labels)
-    return username_of(conn, user["id"]), is_verified_professional(role), labels, own_channel
+    return username_of(conn, user["id"]), is_verified_professional(role), labels, own_channel, patient
 
 
 def posting_denial(channel, access):
-    username, verified, labels, own_channel = access
+    """Pacients: canals oberts i el de la seva malaltia. Professionals verificats: tots. Pendents: lectura."""
+    username, verified, labels, own_channel, patient = access
     if username is None:
         return "username_required"
+    if verified:
+        return None
     if channel["professional_only"]:
-        return None if verified else "professional_only"
-    if channel["id"] not in labels:
-        return "read_only"
-    return None if channel["id"] == own_channel else "disease_channel_only"
+        return "professional_only"
+    if channel["id"] in labels:
+        return None if channel["id"] == own_channel else "disease_channel_only"
+    return None if patient and channel["id"] in OPEN_CHANNELS else "read_only"
 
 
 def channels(conn, user):
@@ -387,10 +395,19 @@ def relations(conn, user_id):
     return [relation_view(conn, row, user_id) for row in rows]
 
 
+OPEN_STATUSES = ("pending", "active")
+
+
+def is_open(row) -> bool:
+    return row is not None and row["status"] in OPEN_STATUSES
+
+
 def relation_details(conn, user_id):
-    """La lista con no leídos, peticiones abiertas y contacto (mismo orden que relations)."""
+    """Les relacions vigents (pendents o actives). Les rebutjades o revocades no es mostren a cap banda:
+    el seu historial només surt a l'exportació de dades de cada persona."""
     rows = conn.execute("""
-        SELECT * FROM care_relations WHERE patient_id = ? OR professional_id = ? ORDER BY requested_at DESC
+        SELECT * FROM care_relations WHERE (patient_id = ? OR professional_id = ?) AND status IN ('pending', 'active')
+        ORDER BY requested_at DESC
     """, (user_id, user_id)).fetchall()
     return [relation_detail(conn, row, user_id) for row in rows]
 
@@ -419,8 +436,15 @@ def request_relation(conn, patient_id, professional_id, requested_by="patient"):
 
 
 def transition(conn, relation_id, status, column):
+    if status in OPEN_STATUSES:
+        return conn.execute(
+            f"UPDATE care_relations SET status = ?, {column} = ? WHERE id = ? RETURNING *", (status, now(), relation_id),
+        ).fetchone()
+    # En tancar-se, el vincle perd permisos i contacte: res no queda compartit ni es pot reaprofitar en tornar a vincular.
+    # Els missatges i peticions es conserven (historial privat), lligats a la generació tancada.
     return conn.execute(
-        f"UPDATE care_relations SET status = ?, {column} = ? WHERE id = ? RETURNING *", (status, now(), relation_id),
+        f"UPDATE care_relations SET status = ?, {column} = ?, permissions = ?, patient_contact = NULL "
+        "WHERE id = ? RETURNING *", (status, now(), json.dumps(NO_PERMISSIONS), relation_id),
     ).fetchone()
 
 
