@@ -346,3 +346,4 @@ dd { margin: 0; font-weight: 700; }
 .brot-card .section-title { margin: 0; }
 .brot-notify { border: 1px solid var(--primary-light); background: var(--primary-pastel); }
 .brot-message { margin: 0; padding: .6rem .8rem; border-left: 3px solid var(--primary); border-radius: 10px; background: var(--surface); white-space: pre-wrap; overflow-wrap: anywhere; }
+

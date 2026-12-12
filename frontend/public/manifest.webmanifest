@@ -9,7 +9,43 @@
   "background_color": "#f8fbff",
   "theme_color": "#f8fbff",
   "icons": [
-    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "widgets": [
+    {
+      "name": "Ratxa del pop",
+      "short_name": "Ratxa",
+      "tag": "ratxa-pop",
+      "description": "El pop de Demà, millor et mostra la ratxa de registres i si ja has fet el d’avui.",
+      "ms_ac_template": "/widgets/ratxa-template.json",
+      "data": "/widgets/ratxa-data.json",
+      "type": "application/json",
+      "screenshots": [
+        {
+          "src": "/widgets/screenshot-happy.jpg",
+          "sizes": "800x440",
+          "label": "El pop content amb la ratxa"
+        }
+      ],
+      "icons": [
+        {
+          "src": "/icon-192.png",
+          "sizes": "192x192"
+        }
+      ],
+      "auth": false,
+      "update": 1800
+    }
   ]
 }
