@@ -69,6 +69,16 @@ async function run() {
     await noOverflow("Avui");
   });
 
+  await step("Veure el tipus d’episodi probable i la confiança", async () => {
+    await target("prediction-confidence").filter({ hasText: /Confiança (baixa|mitjana|alta)/ }).waitFor();
+    await target("prediction-types").waitFor();
+    const { current } = await successful(await api("/predictions"));
+    assert.equal(current.episode_types.length, 3);
+    assert.equal(current.episode_types.reduce((sum, item) => sum + item.share, 0) >= 99, true);
+    for (const item of current.episode_types) await target(`type-${item.id}`).waitFor();
+    await noOverflow("Avui amb tipus");
+  });
+
 
   await step("Desar un check-in i comprovar que un zero es conserva", async () => {
     await target("checkin-open").click();

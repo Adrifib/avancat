@@ -194,3 +194,37 @@ el AUROC es mayor que 0,5 y que el ajuste personal reduce el Brier en los perfil
   puntuación, no por qué empeoraría una persona, y no sustituyen la consulta médica.
 - **Prototipo:** una sola instancia SQLite, sin auditoría de seguridad ni garantías de
   disponibilidad.
+
+## 8. Tipo de episodio y confianza (`dema-types-lit-1`)
+
+Código: `backend/forecast/episode_types.py`; pruebas: `tests/test_episode_types.py`. Cuando hay
+puntuación, cada predicción añade `confidence` (`{value, level}`) y `episode_types`: tres tipos
+ordenados de más a menos probable, cada uno con `share` (probabilidad del tipo **si** hay
+empeoramiento, suman ~100), `probability` (`score · share`, probabilidad del tipo en la ventana),
+`confidence`, `confidence_level` y `diary_episodes`. Sin puntuación la lista está vacía.
+
+| Tipo | Criterio de la literatura |
+| --- | --- |
+| `relapse` — Brot (recaiguda) | Síntomas neurológicos nuevos o que empeoran > 24 h sin fiebre ni infección ([PMC8780774](https://pmc.ncbi.nlm.nih.gov/articles/PMC8780774/)). |
+| `pseudo` — Pseudobrot | Empeoramiento transitorio por fiebre/infección, calor (Uhthoff) o estrés ([PMC8780774](https://pmc.ncbi.nlm.nih.gov/articles/PMC8780774/), [PubMed 35963205](https://pubmed.ncbi.nlm.nih.gov/35963205/)). |
+| `fatigue` — Fluctuació de fatiga | Variación diaria de la fatiga ligada a sueño, actividad, calor y estrés ([NICE NG220](https://www.nice.org.uk/guidance/ng220/chapter/Recommendations), [PMC5613039](https://pmc.ncbi.nlm.nih.gov/articles/PMC5613039/)). |
+
+Softmax en tres capas:
+
+1. **Prior de literatura:** proporciones de partida (brot 20 %, pseudobrot 30 %, fatiga 50 %) y
+   pesos con la dirección que indica la literatura (p. ej. infección → pseudobrot y en contra de
+   brot; síntomas neurológicos y empeoramiento reciente → brot). Los valores son **supuestos de
+   diseño**, no estimados con datos de pacientes.
+2. **Encuesta inicial:** diagnóstico (PPMS −2,5 y SPMS −0,7 en el logit de brot; por definición la
+   forma primaria progresiva no cursa con brotes), sensibilidad al calor (pseudobrot) y frecuencia
+   semanal de empeoramientos (fatiga).
+3. **Diario:** los episodios del último año se clasifican con las reglas de la tabla (infección →
+   pseudobrot; síntoma focal ≥ 24 h → brot, < 24 h → pseudobrot; fatiga/concentración/dolor →
+   fatiga) y actualizan el prior como un Dirichlet con 4 pseudo-conteos.
+
+**Confianza** (0–100; baja < 40 ≤ media < 70 ≤ alta): heurística declarada, no una probabilidad.
+Global = `100·(0,35·cobertura + 0,35·min(etiquetas,5)/5 + 0,30·entradas presentes)`, acotada a
+10–95. Por tipo = `0,6·global + 25·entradas clave presentes + 15·min(episodios del tipo,3)/3`.
+
+La probabilidad de empeoramiento (§4) no cambia. El fingerprint de revisión incluye
+`dema-types-lit-1` y los conteos del diario, de modo que un episodio nuevo genera una revisión.

@@ -56,6 +56,16 @@ export type Episode = EpisodeInput & { id: string };
 export type Window = { id: string; start_at: string; end_at: string; episode_suggested?: boolean };
 export type Outcome = Window & { worsening: boolean | null; updated_at: string };
 export type Factor = { id: string; label: string; contribution: number };
+export type ConfidenceLevel = "low" | "medium" | "high";
+export type EpisodeType = {
+  id: "relapse" | "pseudo" | "fatigue";
+  label: string;
+  share: number;
+  probability: number;
+  confidence: number;
+  confidence_level: ConfidenceLevel;
+  diary_episodes: number;
+};
 export type Prediction = {
   id: string | null;
   target_window: Window | null;
@@ -64,6 +74,9 @@ export type Prediction = {
   model_version: string;
   model_source: string;
   data_sufficiency: { level: "insufficient" | "preliminary" | "personal"; coverage: number; label_count: number };
+  confidence?: { value: number; level: ConfidenceLevel } | null;
+  episode_types?: EpisodeType[];
+  type_model_version?: string;
   factors: Factor[];
   missing_inputs: string[];
   disclaimer: string;

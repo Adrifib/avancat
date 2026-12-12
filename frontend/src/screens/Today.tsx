@@ -1,6 +1,6 @@
 import { api } from "../api";
 import { formatDate, formatDateTime, formatNumber, formatSigned, formatTime, plural } from "../format";
-import type { Daily, Forecast, Weather } from "../types";
+import type { ConfidenceLevel, Daily, EpisodeType, Forecast, Weather } from "../types";
 import { Button, Card, ErrorState, Loading } from "../ui";
 import { useLoad } from "../ui/useLoad";
 
@@ -12,6 +12,34 @@ const SOURCES: Record<Weather["source"], string> = {
   missing: "Sense dades meteorològiques",
 };
 const LEVELS = { insufficient: "Dades insuficients", preliminary: "Estimació preliminar", personal: "Ajustada a tu" };
+
+const CONFIDENCE: Record<ConfidenceLevel, string> = { low: "baixa", medium: "mitjana", high: "alta" };
+
+export function EpisodeTypes({ types }: { types: EpisodeType[] }) {
+  if (types.length === 0) return null;
+  const [main, ...rest] = types;
+  return (
+    <section className="types" data-testid="prediction-types" aria-labelledby="types-title">
+      <h3 id="types-title">Tipus d’episodi més probable</h3>
+      <div className="type-main" data-testid={`type-${main.id}`}>
+        <p className="type-name"><strong>{main.label}</strong></p>
+        <p>
+          <span className="type-share">{main.share} %</span> dels empitjoraments previstos
+          · {main.probability} % en 24 h
+        </p>
+        <p className="muted">Confiança {CONFIDENCE[main.confidence_level]} ({main.confidence}/100)</p>
+      </div>
+      <ul className="type-others">
+        {rest.map((item) => (
+          <li key={item.id} data-testid={`type-${item.id}`}>
+            {item.label}: {item.share} % · {item.probability} % en 24 h · confiança {CONFIDENCE[item.confidence_level]} ({item.confidence}/100)
+          </li>
+        ))}
+      </ul>
+      <p className="note">Tipus segons la literatura clínica sobre EM; s’ajusta amb la teva enquesta inicial i els episodis del teu diari. No és un diagnòstic.</p>
+    </section>
+  );
+}
 
 function band(score: number) {
   const tone = score >= 67 ? "high" : score >= 34 ? "mid" : "low";
@@ -77,8 +105,14 @@ export default function Today({ today, onCheckin, onEpisodes, onDiary, entryToda
               <div className="meter" role="img" aria-label={`Puntuació ${prediction.score} de 100`}>
                 <span style={{ width: `${prediction.score}%` }} />
               </div>
+              {prediction.confidence && (
+                <span className="score-confidence" data-testid="prediction-confidence">
+                  Confiança {CONFIDENCE[prediction.confidence.level]} ({prediction.confidence.value}/100)
+                </span>
+              )}
             </div>
           )}
+          {prediction.score != null && <EpisodeTypes types={prediction.episode_types ?? []} />}
           <dl className="facts">
             <div><dt>Finestra</dt><dd>{prediction.target_window ? `${formatDateTime(prediction.target_window.start_at)} – ${formatDateTime(prediction.target_window.end_at)}` : "—"}</dd></div>
             <div><dt>Emesa</dt><dd>{formatTime(prediction.generated_at)}</dd></div>

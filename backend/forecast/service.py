@@ -21,7 +21,8 @@ from datetime import timedelta
 
 from fastapi import HTTPException
 
-from .features import LABELS, build_features, number
+from .episode_types import TYPE_MODEL_VERSION, base_confidence, confidence_block, diary_counts, episode_types
+from .features import FEATURES, LABELS, build_features, number
 from .model import MIN_PERSONAL_LABELS, MODEL_VERSION, logit_offset, personal_fit, predict, prior_weights
 from .timeutil import iso, to_utc
 from .weather import normalize_weather, resolve_weather
@@ -172,7 +173,7 @@ def ensure_model(conn, user, as_of) -> dict:
 
 # --- Emisión -----------------------------------------------------------------------------
 
-def _build_prediction(prediction_id, window, as_of, model, features, meta, weather) -> dict:
+def _build_prediction(prediction_id, window, as_of, model, features, meta, weather, profile=None, episodes=()) -> dict:
     label_count = model["label_count"]
     if not meta["sufficient"]:
         level = "insufficient"
@@ -180,7 +181,7 @@ def _build_prediction(prediction_id, window, as_of, model, features, meta, weath
         level = "personal"
     else:
         level = "preliminary"
-    score, factors = None, []
+    score, factors, types, confidence = None, [], [], None
     if meta["sufficient"]:
         probability, contributions = predict(model["weights"], features, label_count)
         score = max(0, min(100, int(round(probability * 100))))
@@ -190,6 +191,10 @@ def _build_prediction(prediction_id, window, as_of, model, features, meta, weath
         )
         factors = [{"id": name, "label": LABELS[name], "contribution": round(value, 2)}
                    for name, value in ranked[:FACTOR_LIMIT]]
+        missing = sum(features.get(name) is None for name in FEATURES)
+        overall = base_confidence(meta["coverage"], label_count, missing, len(FEATURES))
+        confidence = confidence_block(overall)
+        types = episode_types(features, profile or {}, episodes, as_of, score, overall)
     return {
         "id": prediction_id,
         "target_window": window,
@@ -198,6 +203,9 @@ def _build_prediction(prediction_id, window, as_of, model, features, meta, weath
         "model_version": MODEL_VERSION,
         "model_source": "personal_adjusted" if label_count > 0 else "synthetic_population",
         "data_sufficiency": {"level": level, "coverage": meta["coverage"], "label_count": label_count},
+        "confidence": confidence,
+        "episode_types": types,
+        "type_model_version": TYPE_MODEL_VERSION,
         "factors": factors,
         "missing_inputs": list(meta["missing_inputs"]),
         "disclaimer": DISCLAIMER,
@@ -250,12 +258,15 @@ def issue(conn, user, as_of, weather=None) -> dict:
         weather = normalize_weather(weather)
     features, meta = build_features(_read_days(conn, user_id), profile, weather, instant)
     model = ensure_model(conn, user, as_of)
+    episodes = _read_episodes(conn, user_id) if meta["sufficient"] else []
+    extra = (profile, episodes)
     if not meta["sufficient"]:
-        return _build_prediction(None, None, as_of, model, features, meta, weather)
+        return _build_prediction(None, None, as_of, model, features, meta, weather, *extra)
     window = _window_for(conn, user_id, as_of, features)
     if window is None:
-        return _build_prediction(None, None, as_of, model, features, meta, weather)
-    fingerprint = _digest([features, model["revision"], weather, meta["coverage"]])
+        return _build_prediction(None, None, as_of, model, features, meta, weather, *extra)
+    fingerprint = _digest([features, model["revision"], weather, meta["coverage"],
+                           TYPE_MODEL_VERSION, diary_counts(episodes, as_of)])
     last = conn.execute(
         "SELECT fingerprint, payload FROM forecast_predictions WHERE window_id = ? AND user_id = ? "
         "ORDER BY generated_at DESC, rowid DESC LIMIT 1",
@@ -264,7 +275,7 @@ def issue(conn, user, as_of, weather=None) -> dict:
     if last is not None and last[0] == fingerprint:
         return json.loads(last[1])
     prediction_id = str(uuid.uuid4())
-    prediction = _build_prediction(prediction_id, window, as_of, model, features, meta, weather)
+    prediction = _build_prediction(prediction_id, window, as_of, model, features, meta, weather, *extra)
     conn.execute(
         "INSERT INTO forecast_predictions (id, user_id, window_id, generated_at, model_revision, fingerprint, payload) "
         "VALUES (?, ?, ?, ?, ?, ?, ?)",
