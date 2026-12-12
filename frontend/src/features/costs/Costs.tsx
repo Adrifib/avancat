@@ -275,7 +275,7 @@ function SummaryView({ summary, aids, today, asOf, onAsOf }: {
       <div className="costs-cutoff">
         <label className="costs-field">
           <span>Data de referència</span>
-          <input
+          <input aria-label="Data de referència"
             type="date"
             value={asOf || today}
             min={MIN_CUTOFF}
@@ -541,24 +541,24 @@ function ExpenseForm({ initial, aids, maxDate, onCancel, onSubmit }: {
   return (
     <FormShell title={initial ? "Edita la despesa" : "Nova despesa"} busy={busy} error={error} onCancel={onCancel} onSubmit={submit}>
       <label className="costs-field"><span>Import (€)</span>
-        <input inputMode="decimal" autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="125,50" required />
+        <input aria-label="Import (€)" inputMode="decimal" autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="125,50" required />
       </label>
       <label className="costs-field"><span>Data</span>
-        <input type="date" value={date} max={status === "paid" ? maxDate : undefined} onChange={(e) => setDate(e.target.value)} required />
+        <input aria-label="Data" type="date" value={date} max={status === "paid" ? maxDate : undefined} onChange={(e) => setDate(e.target.value)} required />
       </label>
       <label className="costs-field"><span>Categoria</span>
-        <select value={category} onChange={(e) => setCategory(e.target.value as Category)}>
+        <select aria-label="Categoria" value={category} onChange={(e) => setCategory(e.target.value as Category)}>
           {Object.entries(CATEGORY_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </select>
       </label>
       <label className="costs-field"><span>Estat</span>
-        <select value={status} onChange={(e) => setStatus(e.target.value as ExpenseStatus)}>
+        <select aria-label="Estat" value={status} onChange={(e) => setStatus(e.target.value as ExpenseStatus)}>
           <option value="paid">Pagada</option>
           <option value="planned">Prevista (no compta als totals)</option>
         </select>
       </label>
       <label className="costs-field"><span>Descripció (opcional)</span>
-        <input value={description} maxLength={200} onChange={(e) => setDescription(e.target.value)} />
+        <input aria-label="Descripció (opcional)" value={description} maxLength={200} onChange={(e) => setDescription(e.target.value)} />
       </label>
       <fieldset className="costs-fieldset">
         <legend>Ajudes que estàs esperant per a aquesta despesa</legend>
@@ -611,29 +611,29 @@ function AidForm({ initial, maxDate, onCancel, onSubmit }: {
   return (
     <FormShell title={initial ? "Edita l’ajuda" : "Nova ajuda"} busy={busy} error={error} onCancel={onCancel} onSubmit={submit}>
       <label className="costs-field"><span>Tipus</span>
-        <select value={type} onChange={(e) => setType(e.target.value as AidType)}>
+        <select aria-label="Tipus" value={type} onChange={(e) => setType(e.target.value as AidType)}>
           {Object.entries(AID_TYPE_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </select>
       </label>
       <label className="costs-field"><span>Data de sol·licitud</span>
-        <input type="date" value={appliedOn} max={maxDate} onChange={(e) => setAppliedOn(e.target.value)} required />
+        <input aria-label="Data de sol·licitud" type="date" value={appliedOn} max={maxDate} onChange={(e) => setAppliedOn(e.target.value)} required />
       </label>
       <label className="costs-field"><span>Estat</span>
-        <select value={status} onChange={(e) => setStatus(e.target.value as AidStatus)}>
+        <select aria-label="Estat" value={status} onChange={(e) => setStatus(e.target.value as AidStatus)}>
           {Object.entries(AID_STATUS_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </select>
       </label>
       {resolved && (
         <label className="costs-field"><span>Data de resolució</span>
-          <input type="date" value={resolvedOn} min={appliedOn || undefined} max={maxDate} onChange={(e) => setResolvedOn(e.target.value)} required />
+          <input aria-label="Data de resolució" type="date" value={resolvedOn} min={appliedOn || undefined} max={maxDate} onChange={(e) => setResolvedOn(e.target.value)} required />
         </label>
       )}
       <p className="costs-note">La resolució i el primer cobrament es compten per separat: l’espera econòmica acaba amb el primer cobrament.</p>
       <label className="costs-field"><span>Import previst (€, opcional)</span>
-        <input inputMode="decimal" autoComplete="off" value={expected} onChange={(e) => setExpected(e.target.value)} placeholder="300,00" />
+        <input aria-label="Import previst (€, opcional)" inputMode="decimal" autoComplete="off" value={expected} onChange={(e) => setExpected(e.target.value)} placeholder="300,00" />
       </label>
       <label className="costs-field"><span>Descripció (opcional)</span>
-        <input value={description} maxLength={200} onChange={(e) => setDescription(e.target.value)} />
+        <input aria-label="Descripció (opcional)" value={description} maxLength={200} onChange={(e) => setDescription(e.target.value)} />
       </label>
     </FormShell>
   );
@@ -693,19 +693,19 @@ function PaymentForm({ initial, expenses, aids, maxDate, onCancel, onSubmit }: {
     <FormShell title={initial ? "Edita el cobrament" : "Nou cobrament"} busy={busy} error={error} onCancel={cancel} onSubmit={submit}>
       <p className="costs-note">Registra només diners rebuts realment. Pot ser parcial.</p>
       <label className="costs-field"><span>Import rebut (€)</span>
-        <input inputMode="decimal" autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="100,00" required />
+        <input aria-label="Import rebut (€)" inputMode="decimal" autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="100,00" required />
       </label>
       <label className="costs-field"><span>Data del cobrament</span>
-        <input type="date" value={date} max={maxDate} onChange={(e) => setDate(e.target.value)} required />
+        <input aria-label="Data del cobrament" type="date" value={date} max={maxDate} onChange={(e) => setDate(e.target.value)} required />
       </label>
       <label className="costs-field"><span>Despesa que reemborsa</span>
-        <select value={expenseId} onChange={(e) => setExpenseId(e.target.value)}>
+        <select aria-label="Despesa que reemborsa" value={expenseId} onChange={(e) => setExpenseId(e.target.value)}>
           <option value="">Cap (cobrament sense despesa assignada)</option>
           {paidExpenses.map((row) => <option key={row.id} value={row.id}>{expenseName(row)} · {formatDate(row.date)}</option>)}
         </select>
       </label>
       <label className="costs-field"><span>Ajuda que el paga</span>
-        <select value={aidId} onChange={(e) => setAidId(e.target.value)}>
+        <select aria-label="Ajuda que el paga" value={aidId} onChange={(e) => setAidId(e.target.value)}>
           <option value="">Cap (p. ex. mútua o assegurança)</option>
           {approvedAids.map((row) => <option key={row.id} value={row.id}>{aidName(row)}</option>)}
         </select>

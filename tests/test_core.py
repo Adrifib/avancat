@@ -227,5 +227,19 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(first["user"]["id"], accounts[0])
 
 
+    def test_revoking_weather_drops_cached_coordinates(self):
+        self.register()
+        self.consent(weather=True)
+        with sqlite3.connect(self.path) as conn:
+            user_id = conn.execute("SELECT id FROM users").fetchone()[0]
+            conn.execute(
+                "INSERT INTO forecast_weather_cache (user_id, latitude, longitude, fetched_at, payload) "
+                "VALUES (?, 41.4, 2.2, ?, '{}')", (user_id, datetime.now(UTC).isoformat()),
+            )
+        self.consent(weather=False)
+        with sqlite3.connect(self.path) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM forecast_weather_cache").fetchone()[0], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -27,6 +27,9 @@ export type CatalogItem = { id: string; label: string; category: string; kind: s
 export type Weather = {
   source: "forecast" | "live" | "cache" | "synthetic" | "missing";
   provider?: string | null;
+  issued_at?: string | null;
+  valid_from?: string | null;
+  valid_to?: string | null;
   temperature_c?: number | null;
   humidity_pct?: number | null;
   pressure_hpa?: number | null;
@@ -41,6 +44,7 @@ export type Daily = {
   worsening: boolean | null;
   complete: boolean;
   weather: Weather | null;
+  created_at?: string;
   updated_at: string;
 };
 export type Journal = { entries: Daily[]; streak: { current: number; best: number } };

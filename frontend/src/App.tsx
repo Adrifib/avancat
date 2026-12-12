@@ -1,0 +1,136 @@
+import { useCallback, useEffect, useState } from "react";
+import { ApiError, api, errorMessage } from "./api";
+import Costs from "./features/costs/Costs";
+import Profile from "./features/profile/Profile";
+import Checkin from "./screens/Checkin";
+import Diary from "./screens/Diary";
+import Episodes from "./screens/Episodes";
+import Onboarding from "./screens/Onboarding";
+import Today from "./screens/Today";
+import Welcome from "./screens/Welcome";
+import type { CatalogItem, Daily, Journal, Session } from "./types";
+import { ErrorState, Loading } from "./ui";
+
+type Tab = "avui" | "diari" | "costs" | "perfil";
+type Overlay = { kind: "checkin"; date: string; entry: Daily | null } | { kind: "episodes" } | null;
+
+const TABS: { id: Tab; label: string; icon: string; testId: string }[] = [
+  { id: "avui", label: "Avui", icon: "☀", testId: "nav-avui" },
+  { id: "diari", label: "Diari", icon: "✎", testId: "nav-diari" },
+  { id: "costs", label: "Cost ocult", icon: "€", testId: "nav-costs" },
+  { id: "perfil", label: "Perfil", icon: "☺", testId: "nav-perfil" },
+];
+
+function Private({ session, onSession }: { session: Session; onSession: (session: Session | null) => void }) {
+  const health = session.consents.health;
+  const [tab, setTab] = useState<Tab>(health ? "avui" : "perfil");
+  const [overlay, setOverlay] = useState<Overlay>(null);
+  const [catalog, setCatalog] = useState<CatalogItem[]>([]);
+  const [todayEntry, setTodayEntry] = useState<Daily | null>(null);
+  const [version, setVersion] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadBasics = useCallback(async () => {
+    if (!health) return;
+    setError(null);
+    try {
+      const [items, journal] = await Promise.all([api<CatalogItem[]>("/catalog"), api<Journal>("/daily")]);
+      setCatalog(items);
+      setTodayEntry(journal.entries.find((entry) => entry.date === session.today) ?? null);
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 401) onSession(null);
+      else setError(errorMessage(failure));
+    }
+  }, [health, session.today, onSession]);
+
+  useEffect(() => { void loadBasics(); }, [loadBasics, version]);
+
+  const tabs = health ? TABS : TABS.filter((item) => item.id === "perfil");
+  const active = health ? tab : "perfil";
+
+  return (
+    <div className="app">
+      <main className="content" id="contingut">
+        {!health && (
+          <p className="banner" role="status">Has retirat el permís de salut. El diari, la predicció i el cost ocult estan bloquejats; pots reactivar-lo a Perfil.</p>
+        )}
+        {error && <ErrorState message={error} onRetry={loadBasics} />}
+        {active === "avui" && (
+          <Today today={session.today} entryToday={todayEntry}
+            onCheckin={() => setOverlay({ kind: "checkin", date: session.today, entry: todayEntry })}
+            onEpisodes={() => setOverlay({ kind: "episodes" })}
+            onDiary={() => setTab("diari")} />
+        )}
+        {active === "diari" && (
+          <Diary catalog={catalog} version={version} onEdit={(date, entry) => setOverlay({ kind: "checkin", date, entry })} />
+        )}
+        {active === "costs" && <Costs />}
+        {active === "perfil" && <Profile session={session} onSessionChange={onSession} />}
+      </main>
+
+      {overlay?.kind === "checkin" && (
+        catalog.length ? (
+          <Checkin session={session} catalog={catalog} date={overlay.date} existing={overlay.entry}
+            onClose={() => setOverlay(null)}
+            onSaved={(entry) => {
+              if (entry.date === session.today) setTodayEntry(entry);
+              setOverlay(null);
+              setVersion((value) => value + 1);
+            }} />
+        ) : <div className="sheet"><div className="sheet-body"><Loading /></div></div>
+      )}
+      {overlay?.kind === "episodes" && <Episodes catalog={catalog} onClose={() => { setOverlay(null); setVersion((value) => value + 1); }} />}
+
+      <nav className="tabbar" aria-label="Seccions">
+        {tabs.map((item) => (
+          <button key={item.id} type="button" data-testid={item.testId} aria-current={active === item.id ? "page" : undefined}
+            className={active === item.id ? "tab tab-on" : "tab"} onClick={() => { setOverlay(null); setTab(item.id); }}>
+            <span aria-hidden="true" className="tab-icon">{item.icon}</span>
+            <span>{item.label}</span>
+          </button>
+        ))}
+      </nav>
+    </div>
+  );
+}
+
+export default function App() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [state, setState] = useState<"loading" | "ready" | "error">("loading");
+  const [error, setError] = useState("");
+  const [onboarding, setOnboarding] = useState(false);
+
+  const load = useCallback(async () => {
+    setState("loading");
+    try {
+      setSession(await api<Session>("/auth/session"));
+      setState("ready");
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 401) {
+        setSession(null);
+        setState("ready");
+      } else {
+        setError(errorMessage(failure));
+        setState("error");
+      }
+    }
+  }, []);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const change = useCallback((next: Session | null) => {
+    setSession(next);
+    if (!next) setOnboarding(false);
+  }, []);
+
+  if (state === "loading") return <Loading label="Obrint Demà, millor…" />;
+  if (state === "error") return <main className="welcome"><ErrorState message={error} onRetry={load} /></main>;
+  if (!session) {
+    return <Welcome onSession={(next, fresh) => { setSession(next); setOnboarding(Boolean(fresh)); }} />;
+  }
+  if (onboarding || (!session.profile.complete && session.consents.health)) {
+    return <Onboarding session={session} onSession={setSession} onDone={() => setOnboarding(false)} />;
+  }
+  // A new key drops every cached private state when the account or the health consent changes.
+  return <Private key={`${session.user.id}:${session.consents.health}`} session={session} onSession={change} />;
+}

@@ -120,7 +120,7 @@ export default function Profile({ session, onSessionChange }: {
               {consents.weather && (
                 <label className="profile-field">
                   Ciutat per a la meteorologia
-                  <select name="city" defaultValue={savedLocation}>
+                  <select name="city" aria-label="Ciutat per a la meteorologia" defaultValue={savedLocation}>
                     <option value="">Sense ubicació</option>
                     {savedLocation === "gps" && <option value="gps">Ubicació aproximada desada</option>}
                     {cities.map((city) => <option key={city}>{city}</option>)}
