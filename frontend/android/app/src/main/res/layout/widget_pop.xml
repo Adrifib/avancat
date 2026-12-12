@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget del pop: una sola imatge (foto de l'estat + flama + ratxa) que dibuixa StreakWidgetProvider.
+     L'id de fons fa que Android 12+ hi apliqui les cantonades del sistema. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@android:color/transparent"
+    android:clipToOutline="true">
+
+    <ImageView
+        android:id="@+id/pop_root"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="centerCrop"
+        android:src="@drawable/pop_normal" />
+</FrameLayout>
