@@ -76,7 +76,9 @@ function formatHours(minutes: number): string {
 }
 
 function csvCell(value: string | number | null | undefined): string {
-  const text = value == null ? "" : String(value);
+  let text = value == null ? "" : String(value);
+  // Un text que comença per =, +, - o @ s'obriria com a fórmula a Excel: es neutralitza.
+  if (typeof value === "string" && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
   return /[";\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
@@ -93,7 +95,7 @@ function downloadCsv(data: Data) {
     ["Indicador", "Euros"],
     ["Cost en espera (despesa neta mentre s’espera)", euros(summary.waiting.current_net_cents)],
     ["Ingressos perduts durant l’espera", euros(summary.income_loss.waiting_cents)],
-    [`Hores de cura durant l’espera (${(summary.care.waiting_minutes / 60).toFixed(1)} h)`, euros(summary.care.waiting_value_cents)],
+    [`Hores de cura durant l’espera (${(summary.care.waiting_minutes / 60).toFixed(1).replace(".", ",")} h)`, euros(summary.care.waiting_value_cents)],
     ["Càrrega total estimada durant l’espera", euros(summary.burden.waiting_cents)],
     ["Despesa pagada total", euros(summary.gross_cents)],
     ["Reemborsat", euros(summary.reimbursements_cents)],
