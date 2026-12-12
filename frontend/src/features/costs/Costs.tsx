@@ -117,7 +117,7 @@ export default function Costs() {
   if (!data) {
     return (
       <section className="costs" aria-labelledby="costs-title">
-        <h2 id="costs-title" className="costs-title">Cost ocult</h2>
+        <h1 id="costs-title" className="costs-title">Cost ocult</h1>
         {loading && <p className="costs-status" role="status">Carregant els costos…</p>}
         {loadError && (
           <div className="costs-alert" role="alert">
@@ -136,7 +136,7 @@ export default function Costs() {
   return (
     <section className="costs" aria-labelledby="costs-title">
       <header className="costs-header">
-        <h2 id="costs-title" className="costs-title">Cost ocult</h2>
+        <h1 id="costs-title" className="costs-title">Cost ocult</h1>
         <p className="costs-intro">
           El que pagues de la teva butxaca mentre esperes una ajuda. Les dades són privades i els imports, en euros.
         </p>
@@ -343,7 +343,7 @@ function SummaryView({ summary, aids, today, asOf, loading, onAsOf }: {
         </Breakdown>
       </div>
 
-      <h3 className="costs-subtitle">Esperes per ajuda</h3>
+      <h2 className="costs-subtitle">Esperes per ajuda</h2>
       {summary.by_aid.length === 0 ? (
         <p className="costs-empty">No hi ha cap ajuda sol·licitada fins a aquesta data.</p>
       ) : (
@@ -386,7 +386,7 @@ function Card({ label, value, testId }: { label: string; value: number; testId?:
 function Breakdown({ title, empty, children }: { title: string; empty: string; children: ReactNode[] }) {
   return (
     <div className="costs-breakdown">
-      <h3 className="costs-subtitle">{title}</h3>
+      <h2 className="costs-subtitle">{title}</h2>
       {children.length === 0 ? <p className="costs-empty">{empty}</p> : <ul className="costs-bars">{children}</ul>}
     </div>
   );
@@ -432,7 +432,7 @@ function RecordList({ title, empty, addLabel, items, editing, onAdd, onEdit, onD
   return (
     <section className="costs-records" aria-label={title}>
       <div className="costs-records-head">
-        <h3 className="costs-subtitle">{title}</h3>
+        <h2 className="costs-subtitle">{title}</h2>
         {!(editing && editing.id === null) && (
           <button type="button" className="costs-button" onClick={onAdd}>{addLabel}</button>
         )}
