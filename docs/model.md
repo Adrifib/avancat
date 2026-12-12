@@ -32,11 +32,13 @@ notado un empeoramiento?» (`worsening` = sí / no, `PUT /api/v1/outcomes/{id}`)
   emisión** (`forecast_windows.features`). Ese snapshot no se modifica nunca; es lo que se usa para
   entrenar.
 - Emisiones posteriores dentro de la misma ventana generan **revisiones** (nuevas filas en
-  `forecast_predictions`) solo si cambian los datos, el modelo o el clima; si no, se devuelve la
-  última. La revisión puede mostrarse al usuario, pero no sustituye al snapshot.
+  `forecast_predictions`) solo si cambian los datos, el modelo, el clima o la **cobertura**; si no,
+  se devuelve la última. La revisión puede mostrarse al usuario, pero no sustituye al snapshot.
 - Las características usan solo datos **disponibles en el instante de emisión**: una entrada del
   diario cuenta si su fecha local no es posterior y tanto `created_at` como `updated_at` son
-  anteriores o iguales a la emisión. Una entrada editada después se excluye de esa emisión.
+  anteriores o iguales a la emisión. Una entrada editada después se excluye de esa emisión. La
+  disponibilidad se evalúa con la precisión real del instante (el diario guarda microsegundos);
+  los instantes persistidos de ventanas y predicciones se truncan al segundo.
 - Una ventana se puede etiquetar únicamente cuando `as_of >= end_at` (antes: `409`). Las ventanas
   cerradas sin respuesta quedan pendientes 14 días. La respuesta se puede repetir (idempotente),
   corregir o retirar (`null`).
@@ -85,7 +87,9 @@ Cada bloque `weather` declara `source`, `provider`, `issued_at`, `valid_from` y 
   salud) y ubicación aproximada. Se envían únicamente coordenadas redondeadas a un decimal (~11 km)
   y nunca identificadores; timeout de 4 s; si falla, no bloquea la predicción.
 - Sin consentimiento climático, o con salud activa pero **sin ubicación**, el resultado es
-  `missing`. `DEMA_WEATHER_MODE=off` también fuerza `missing`.
+  `missing`. Esta comprobación se hace **antes de elegir la fuente**, así que también se aplica a
+  las cuentas demo y a `DEMA_WEATHER_MODE=synthetic`: la fuente `synthetic` solo aparece con
+  consentimiento climático y ubicación. `DEMA_WEATHER_MODE=off` también fuerza `missing`.
 - Revocar el consentimiento climático borra la ubicación y la caché.
 - `GET /api/v1/weather` exige consentimiento de **salud** (`require_health`): tras revocarlo
   devuelve `403`, igual que `/predictions`. `issue` y `day_weather` no hacen llamadas de red.

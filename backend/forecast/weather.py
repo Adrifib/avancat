@@ -259,14 +259,15 @@ def weather_mode() -> str:
 def resolve_weather(conn, user, as_of, allow_network: bool = True) -> dict:
     as_of = to_utc(as_of)
     mode = weather_mode()
-    if user.get("demo") or mode == "synthetic":
-        return synthetic_weather(as_of, str(user.get("id") or "default"))
     consents = user.get("consents") if isinstance(user.get("consents"), dict) else {}
     profile = user.get("profile") if isinstance(user.get("profile"), dict) else {}
     coords = coordinates(profile.get("location"))
+    # Consentimiento climático y ubicación mandan sobre cualquier fuente (también la sintética).
     if consents.get("weather") is not True or coords is None:
         forget_weather(conn, user["id"])
         return missing_weather()
+    if user.get("demo") or mode == "synthetic":
+        return synthetic_weather(as_of, str(user.get("id") or "default"))
     if mode in ("off", "missing", "none"):
         return missing_weather()
     return _open_meteo(conn, user["id"], coords, as_of, allow_network)
