@@ -1,5 +1,6 @@
 """Comunidad: rol y verificación, username público, relaciones paciente–profesional y foro."""
 from . import store
+from .pro import router as pro_router
 from .routes import router
 from .seed import seed
 from .store import export_data
@@ -21,4 +22,4 @@ def assign_guest_username(conn, user_id, prefix="convidat"):
             return candidate
 
 
-__all__ = ["assign_guest_username", "export_data", "router", "schema", "store"]
+__all__ = ["assign_guest_username", "export_data", "pro_router", "router", "schema", "store"]

@@ -21,6 +21,7 @@ ACCOUNTS = (
     ("DEMO-PROFSERRA", "Professional fictícia 1", "serra_neurologia", "professional", "verified"),
     ("DEMO-PROFROCA", "Professional fictici 2", "roca_infermeria", "professional", "verified"),
     ("DEMO-COMUNITAT1", "Membre fictici", "marina_demo", "patient", None),
+    ("DEMO-COMUNITAT2", "Membre fictici 2", "jordi_demo", "patient", None),
 )
 
 POSTS = (
@@ -59,3 +60,26 @@ def seed(conn):
             INSERT INTO forum_posts (id, channel_id, author_id, body, reply_to, created_at) VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT (id) DO NOTHING
         """, (post_id, channel_id, ids[username], body, reply_to, created_at))
+
+
+def seed_pro_demo(conn, professional_id):
+    """Pacients ficticis per a una cuenta profesional de demo: uno activo con chat y una petición, otro pendiente."""
+    from .store import add_medication_request, add_message, relation, request_relation, set_patient_contact, transition
+
+    def patient(username):
+        return conn.execute("SELECT user_id FROM public_profiles WHERE username = ?", (username,)).fetchone()[0]
+
+    active = request_relation(conn, patient("marina_demo"), professional_id, "professional")
+    if active is not None:
+        transition(conn, active["id"], "active", "accepted_at")
+        row = relation(conn, active["id"])
+        set_patient_contact(conn, row["id"], {"phone": "600 000 000", "email": None, "preferred": "chat",
+                                               "notes": "[Fictici] Millor a la tarda."})
+        conn.execute("UPDATE care_relations SET permissions = ? WHERE id = ?",
+                     (json.dumps({"daily": False, "episodes": False, "predictions": False, "costs": False,
+                                  "reports": True}), row["id"]))
+        add_message(conn, row, row["patient_id"], "[Fictici] Bon dia! Aquesta setmana he notat més cansament a la tarda.")
+        add_message(conn, row, professional_id, "[Fictici] Gràcies per avisar. Ho comentem a la propera visita.")
+        add_medication_request(conn, row["id"], "renewal", "[Fictici] Medicació habitual",
+                               "[Fictici] Em queden pastilles per a una setmana.")
+    request_relation(conn, patient("jordi_demo"), professional_id, "patient")

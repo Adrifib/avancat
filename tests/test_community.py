@@ -29,7 +29,7 @@ class UsernameRules(unittest.TestCase):
         self.assertFalse(contains_name("lluna", "Anna Puig"))
 
 
-class CommunityTests(unittest.TestCase):
+class Base(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
         self.path = Path(directory) / "dema.db"
@@ -65,6 +65,9 @@ class CommunityTests(unittest.TestCase):
         self.verify(alias)
         return client
 
+
+
+class CommunityTests(Base):
     # --- Registro y username -----------------------------------------------------------------
 
     def test_register_with_username_and_case_insensitive_uniqueness(self):
@@ -292,6 +295,112 @@ class CommunityTests(unittest.TestCase):
             with self.assertRaises(sqlite3.IntegrityError):
                 conn.execute("INSERT INTO account_roles (user_id, role, verification, updated_at) VALUES ('u1', 'professional', NULL, 'now')")
             self.assertEqual(store.role_of(conn, "u1")["role"], "patient")
+
+
+class ProfessionalWebTests(Base):
+    """Web de profesionales (docs/professional-web.md)."""
+
+    def test_pro_login_by_username_only_for_professionals(self):
+        self.register("DEMO-PAT01", "pacient_a")
+        anon = self.open_client()
+        body = {"username": "pacient_a", "password": "contrasenya fictícia"}
+        self.call("POST", "/pro/auth/login", 401, client=anon, json=body)
+        self.professional("DEMO-PROF01", "lluna_neuro")
+        pro = self.open_client()
+        self.call("POST", "/pro/auth/login", 401, client=pro, json={"username": "lluna_neuro", "password": "dolenta"})
+        me = self.call("POST", "/pro/auth/login", client=pro,
+                       json={"username": "LLUNA_NEURO", "password": "contrasenya fictícia"}).json()
+        self.assertEqual((me["username"], me["badge"]), ("lluna_neuro", "verified_professional"))
+        # Un pacient no entra a les rutes professionals.
+        self.call("GET", "/pro/me", 403)
+        self.call("GET", "/pro/patients", 403)
+
+    def test_pending_professional_cannot_see_patients(self):
+        pending = self.open_client()
+        self.register("DEMO-PROF02", "pendent_x", client=pending)
+        self.call("POST", "/community/professional-request", client=pending)
+        self.assertEqual(self.call("GET", "/pro/me", client=pending).json()["verification"], "pending")
+        self.call("GET", "/pro/patients", 403, client=pending)
+        self.call("POST", "/pro/patients", 403, client=pending, json={"patient_username": "x"})
+
+    def test_professional_invites_patient_who_accepts_then_chat_requests_contact(self):
+        pro = self.professional()
+        self.register("DEMO-PAT01", "pacient_a", name="Anna Secreta")
+        self.call("POST", "/pro/patients", 404, client=pro, json={"patient_username": "no_hi_es"})
+        self.call("POST", "/pro/patients", 404, client=pro, json={"patient_username": "lluna_neuro"})
+        invited = self.call("POST", "/pro/patients", 201, client=pro, json={"patient_username": "pacient_a"}).json()
+        self.assertEqual((invited["status"], invited["requested_by"], invited["can_answer"]), ("pending", "professional", False))
+        self.call("PUT", f"/care/relations/{invited['id']}", 409, client=pro, json={"action": "accept"})
+        mine = self.call("GET", "/care/relations").json()[0]
+        self.assertTrue(mine["can_answer"])
+        # Abans d'acceptar, no hi ha xat ni peticions.
+        self.call("POST", f"/care/relations/{invited['id']}/messages", 409, json={"body": "Hola"})
+        self.call("PUT", f"/care/relations/{invited['id']}", json={"action": "accept"})
+
+        sent = self.call("POST", f"/care/relations/{invited['id']}/messages", 201, json={"body": "Hola, doctora"}).json()
+        self.assertEqual((sent["from"], sent["mine"]), ("patient", True))
+        thread = self.call("GET", f"/care/relations/{invited['id']}/messages", client=pro).json()
+        self.assertEqual([(m["from"], m["mine"]) for m in thread], [("patient", False)])
+        self.call("POST", f"/care/relations/{invited['id']}/messages", 201, client=pro, json={"body": "Hola!"})
+        detail = self.call("GET", f"/pro/patients/{invited['id']}", client=pro).json()
+        self.assertEqual(detail["unread"], 0)
+        self.assertEqual(self.call("GET", f"/care/relations/{invited['id']}").json()["unread"], 1)
+
+        self.call("POST", f"/care/relations/{invited['id']}/medication-requests", 403, client=pro,
+                  json={"kind": "renewal", "medication": "X"})
+        request = self.call("POST", f"/care/relations/{invited['id']}/medication-requests", 201,
+                            json={"kind": "renewal", "medication": "Medicació fictícia", "note": "Queda poca"}).json()
+        self.assertEqual(request["status"], "pending")
+        path = f"/care/relations/{invited['id']}/medication-requests/{request['id']}"
+        self.call("PUT", path, 403, json={"status": "accepted"})
+        self.call("PUT", path, 403, client=pro, json={"status": "cancelled"})
+        answered = self.call("PUT", path, client=pro, json={"status": "needs_visit", "response": "Parlem-ne"}).json()
+        self.assertEqual((answered["status"], answered["response"]), ("needs_visit", "Parlem-ne"))
+        self.call("PUT", path, 409, client=pro, json={"status": "accepted"})
+
+        self.call("PUT", f"/care/relations/{invited['id']}/contact", 403, client=pro, json={"preferred": "chat"})
+        self.call("PUT", f"/care/relations/{invited['id']}/contact", 422, json={"phone": "abc"})
+        self.call("PUT", f"/care/relations/{invited['id']}/contact", json={"phone": "+34 600 000 000", "preferred": "phone"})
+        self.call("PUT", "/pro/me/contact", client=pro, json={"center": "Centre fictici", "hours": "Dl-Dv 9-14"})
+        detail = self.call("GET", f"/pro/patients/{invited['id']}", client=pro).json()
+        self.assertEqual(detail["patient_contact"]["phone"], "+34 600 000 000")
+        self.assertEqual(detail["reports"], {"available": False})
+        self.assertEqual(detail["open_medication_requests"], 0)
+        text = str(detail)
+        for private in ("Anna", "Secreta", "DEMO-PAT01", "fatigue", "daily_entries"):
+            self.assertNotIn(private, text)
+        patient_view = self.call("GET", f"/care/relations/{invited['id']}").json()
+        self.assertEqual(patient_view["professional_contact"]["center"], "Centre fictici")
+
+        # Revocar tanca el xat i amaga el contacte.
+        self.call("PUT", f"/care/relations/{invited['id']}", json={"action": "revoke"})
+        self.call("GET", f"/care/relations/{invited['id']}/messages", 409, client=pro)
+        self.assertIsNone(self.call("GET", f"/pro/patients/{invited['id']}", client=pro).json()["patient_contact"])
+
+    def test_other_professional_cannot_read_relation(self):
+        pro = self.professional()
+        self.register("DEMO-PAT01", "pacient_a")
+        relation = self.call("POST", "/pro/patients", 201, client=pro, json={"patient_username": "pacient_a"}).json()
+        other = self.professional("DEMO-PROF02", "pau_neuro")
+        self.call("GET", f"/pro/patients/{relation['id']}", 404, client=other)
+        self.call("GET", f"/care/relations/{relation['id']}/messages", 404, client=other)
+
+    def test_pro_demo_is_fictitious_and_has_patients(self):
+        me = self.call("POST", "/pro/auth/demo").json()
+        self.assertTrue(me["fictitious"])
+        self.assertEqual(me["badge"], "verified_professional")
+        patients = self.call("GET", "/pro/patients").json()
+        self.assertEqual(sorted(p["status"] for p in patients), ["active", "pending"])
+        active = next(p for p in patients if p["status"] == "active")
+        self.assertTrue(active["counterpart"]["fictitious"])
+        self.assertEqual(active["open_medication_requests"], 1)
+        self.assertEqual(len(self.call("GET", f"/care/relations/{active['id']}/messages").json()), 2)
+        self.call("POST", "/forum/channels/professionals/posts", 201, json={"body": "Prova fictícia"})
+
+    def test_pro_demo_can_be_disabled(self):
+        from unittest.mock import patch
+        with patch.dict("os.environ", {"DEMA_PRO_DEMO": "0"}):
+            self.call("POST", "/pro/auth/demo", 404)
 
 
 if __name__ == "__main__":
