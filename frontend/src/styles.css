@@ -150,15 +150,22 @@ input:not([type="checkbox"]):not([type="radio"]):hover, select:hover, textarea:h
 .cta .row { margin-top: .5rem; }
 
 /* Avui */
-.today-top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; padding-top: .25rem; }
+.today-top { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding-top: .25rem; }
+.today-top .welcome-brand { min-width: 0; gap: .5rem; }
+.today-top .brand { white-space: nowrap; }
 .today-date { color: var(--muted); font-size: .875rem; margin: 0; }
 .reading-toggle {
-  display: inline-flex; align-items: center; gap: .45rem; min-height: 44px;
-  padding: .4rem .8rem; border: 1px solid var(--primary); border-radius: 999px;
-  background: var(--surface); color: var(--primary-dark); font-size: .875rem; font-weight: 700; cursor: pointer;
+  flex: none; display: inline-flex; align-items: center; gap: .35rem; min-height: 44px; white-space: nowrap;
+  padding: .35rem .75rem; border: 1px solid var(--primary); border-radius: 999px;
+  background: var(--surface); color: var(--primary-dark); font: inherit; font-size: .8125rem; font-weight: 700; cursor: pointer;
 }
-.reading-toggle span { min-width: 1.5rem; font-size: 1.0625rem; font-weight: 800; }
-.reading-toggle[aria-pressed="true"] { background: var(--primary-dark); color: white; }
+.reading-toggle:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+.reading-toggle[aria-pressed="true"] { background: var(--primary-dark); border-color: var(--primary-dark); color: white; }
+@media (max-width: 359px) {
+  .today-top .brand-mark { width: 34px !important; height: 34px !important; }
+  .today-top .brand { font-size: 1rem; }
+  .reading-toggle { padding: .3rem .6rem; gap: .25rem; }
+}
 .today-accessible {
   --primary-dark: #102b49; --ink: #102b49; --muted: #253f59; --line: #57728c;
   color: var(--ink); font-size: 1.125rem; line-height: 1.6;
@@ -171,6 +178,8 @@ input:not([type="checkbox"]):not([type="radio"]):hover, select:hover, textarea:h
   font-size: 1.0625rem; opacity: 1;
 }
 .today-accessible .disclaimer { border-radius: .75rem; background: var(--bg-2); }
+.today-accessible :is(p, li, label, summary, dd, .chip, .btn) { font-size: max(1.0625rem, 1em); }
+.today-accessible :is(.card, .chip) { border-color: var(--line); }
 .greeting { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
 .greeting h1 { margin: 0; font-size: 1.5rem; }
 .streak {

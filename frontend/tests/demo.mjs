@@ -75,17 +75,44 @@ async function run() {
   });
 
   await step("Activar i desactivar el mode accessible a Avui", async () => {
-    const toggle = target("reading-toggle");
-    const size = () => page.locator("#forecast-title").evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+    const toggle = page.getByRole("button", { name: "Mode accessible" });
+    const size = () => page.locator("#forecast-title").evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+    const sameRow = () => page.evaluate(() => {
+      const brand = document.querySelector(".today-top .brand").getBoundingClientRect();
+      const button = document.querySelector("[data-testid=reading-toggle]").getBoundingClientRect();
+      return Math.abs(brand.top + brand.height / 2 - (button.top + button.height / 2)) < 8 && button.right <= window.innerWidth;
+    });
     const original = await size();
+    await page.evaluate(() => { window.__senseRecarregar = true; });
     assert.equal(await toggle.getAttribute("aria-pressed"), "false");
     await toggle.click();
     assert.equal(await toggle.getAttribute("aria-pressed"), "true");
-    assert(await size() > original);
+    assert(await size() > original, "El text ha de créixer");
     await noOverflow("Mode accessible");
-    await toggle.press("Enter");
+    await toggle.click();
+    assert.equal(await toggle.getAttribute("aria-pressed"), "false");
+    assert.equal(await size(), original, "La segona pulsació restaura l’aspecte");
+    await toggle.focus();
+    await page.keyboard.press("Enter");
+    assert.equal(await toggle.getAttribute("aria-pressed"), "true");
+    await page.keyboard.press("Space");
     assert.equal(await toggle.getAttribute("aria-pressed"), "false");
     assert.equal(await size(), original);
+    for (const width of [360, 320]) {
+      await page.setViewportSize({ width, height: 740 });
+      for (const pressed of ["false", "true"]) {
+        if (await toggle.getAttribute("aria-pressed") !== pressed) await toggle.click();
+        assert(await sameRow(), `${width} px: el botó ha de quedar a la fila de la marca`);
+        const scroll = await page.evaluate(() => document.documentElement.scrollWidth);
+        assert(scroll <= width, `${width} px: amplada ${scroll} px`);
+      }
+      await toggle.click();
+      await page.screenshot({ path: `/tmp/pk/acc-${width}.png` });
+    }
+    await page.setViewportSize(viewport);
+    assert.equal(await toggle.getAttribute("aria-pressed"), "false");
+    assert(await page.evaluate(() => window.__senseRecarregar), "El canvi no recarrega la pàgina");
+    await target("prediction-card").waitFor();
   });
 
   await step("Veure el tipus d’episodi (simulació de demo) i el nivell d’evidència", async () => {

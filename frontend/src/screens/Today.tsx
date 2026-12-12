@@ -1,5 +1,5 @@
 import {
-  Activity, CalendarCheck, Cloud, CloudSun, Database, FlaskConical, Flame, HeartPulse, Info, ShieldCheck, Sparkles, Sun,
+  Activity, CalendarCheck, Cloud, CloudSun, Contrast, Database, FlaskConical, Flame, HeartPulse, Info, ShieldCheck, Sparkles, Sun,
   ThermometerSun, TrendingDown, TrendingUp, Zap,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -163,9 +163,11 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
           <span className="brand-mark" aria-hidden="true" style={{ width: 40, height: 40, borderRadius: 13 }}><HeartPulse size={22} /></span>
           <p className="brand">demà, millor<span className="brand-dot">.</span></p>
         </div>
-        <button type="button" className="reading-toggle" aria-pressed={accessible}
-          data-testid="reading-toggle" onClick={() => setAccessible((active) => !active)}>
-          <span aria-hidden="true">{accessible ? "✓" : "Aa"}</span> Mode accessible
+        {/* Només canvia l'aspecte d'Avui (contrast i mida del text): cap dada ni cap formulari es reinicia. */}
+        <button type="button" className="reading-toggle" aria-pressed={accessible} data-testid="reading-toggle"
+          title={accessible ? "Torna a l’aspecte habitual" : "Més contrast i text una mica més gran"}
+          onClick={() => setAccessible((active) => !active)}>
+          <Contrast size={18} aria-hidden="true" /><span>Mode accessible</span>
         </button>
       </header>
 
