@@ -205,7 +205,9 @@ export default function Onboarding({ session, onSession, onDone }: { session: Se
           {questions && questions.length > 0 && disease && (
             <fieldset className="choice stack" data-testid="onboarding-usual">
               <legend>Com és un dia normal per a tu?</legend>
-              <p className="note" style={{ margin: 0 }}>Si ara passes una mala ratxa, respon pensant en els teus dies habituals: així la previsió no pren el que és dolent com a normal.</p>
+              <p className="note" style={{ margin: 0 }} data-testid="onboarding-usual-note">{ms
+                ? "Si ara passes una mala ratxa, respon pensant en els teus dies habituals: així la previsió no pren el que és dolent com a normal."
+                : "Respon pensant en els teus dies habituals. Queda al teu perfil com a referència; l’índex de tendència no la fa servir, només compara els registres del teu diari."}</p>
               {questions.filter((item) => USUAL_IDS.includes(item.id)).map((item) => (
                 <label key={item.id} className="field">{item.label} en un dia normal
                   <select aria-label={`${item.label} en un dia normal`} value={usual[item.id] ?? ""}
