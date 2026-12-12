@@ -11,6 +11,7 @@ import { Button, ErrorState, Loading } from "../ui";
 import Gauge from "../ui/Gauge";
 import { useLoad } from "../ui/useLoad";
 import CheckinForm from "./CheckinForm";
+import { diseaseLabel, diseaseOf, eventWords } from "../diseases";
 
 const SOURCES: Record<Weather["source"], string> = {
   forecast: "Previsió",
@@ -143,7 +144,12 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
     if (listening) document.getElementById("registre")?.scrollIntoView({ block: "start", behavior: "smooth" });
   }, [listening, prediction]);
   const firstName = session.user.name && session.user.name !== "Sense nom" ? session.user.name.split(" ")[0] : null;
-  const level = prediction?.score != null ? band(prediction.score) : null;
+  const disease = diseaseOf(session.profile) ?? "ms";
+  const ms = disease === "ms";
+  const words = eventWords(disease);
+  // Fora de l'EM la xifra és un índex experimental de tendència (mai una probabilitat) i s'amaga si falten dades.
+  const hidden = !ms && prediction?.data_sufficiency.level === "insufficient";
+  const level = prediction?.score != null && !hidden ? band(prediction.score) : null;
   // La confiança es mostra sempre: si el servidor no l'envia, es deriva de la suficiència de dades.
   const confidence = prediction ? prediction.confidence ?? derivedConfidence(prediction.data_sufficiency) : null;
 
@@ -184,6 +190,12 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
                 )}
               </div>
             </div>
+            {!ms && (
+              <p className="banner" role="note" data-testid="prediction-trend-notice" style={{ margin: 0 }}>
+                <strong>Índex experimental de tendència, no una probabilitat.</strong> Per a {diseaseLabel(disease)} compara els teus registres amb el teu dia habitual. No està validat clínicament i no fa diagnòstics.
+              </p>
+            )}
+            {ms ? <>
             <p className="forecast-window" style={{ margin: 0 }} data-testid="prediction-what-short">
               Estimació (no validada) de la possibilitat que en les pròximes 24 h estiguis <strong>clarament pitjor que un dia habitual</strong>: un brot, un pseudobrot o una fatiga extrema.
             </p>
@@ -196,20 +208,28 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
               </ul>
               <p style={{ margin: ".4rem 0 0" }}>La xifra no diu quin dels tres serà. El tipus només es mostra a sota quan es pot estimar. L’estimació aprèn de les finestres que confirmes a Diari.</p>
             </details>
+            </> : (
+              <details className="forecast-what" data-testid="prediction-what">
+                <summary>Què indica aquest índex?</summary>
+                <p style={{ margin: ".4rem 0 0" }}>Va de 0 a 100: com més alt, més s’allunyen els teus registres recents del teu dia habitual. No diu la probabilitat que passi res ni distingeix tipus d’episodi. Si notes un {words.name}, anota-ho i parla-ho amb el teu equip sanitari.</p>
+              </details>
+            )}
             {data?.recent_crisis && (
               <p className="banner" role="alert" data-testid="prediction-crisis" style={{ margin: ".75rem 0 0" }}>
-                <strong>Has marcat un possible brot.</strong> Aquesta xifra no el té en compte: contacta amb el teu equip mèdic.
+                <strong>{ms ? "Has marcat un possible brot." : `Has marcat un possible ${words.name}.`}</strong> Aquesta xifra no el té en compte: contacta amb el teu equip mèdic.
               </p>
             )}
             {prediction.score == null || !level ? (
-              <p className="forecast-empty" data-testid="prediction-empty"><strong>Sense estimació.</strong> Encara no hi ha prou registres; això no vol dir un risc del 0&nbsp;%. Continua amb el registre diari.</p>
+              <p className="forecast-empty" data-testid="prediction-empty"><strong>{ms ? "Sense estimació." : "Sense índex."}</strong> Encara no hi ha prou registres; {ms ? "això no vol dir un risc del 0\u00a0%" : "no mostrem cap xifra fins que n’hi hagi"}. Continua amb el registre diari.</p>
             ) : (
               <>
                 <Gauge value={prediction.score}
-                  label={`Probabilitat estimada d’empitjorament en les pròximes 24 hores: ${prediction.score} per cent, ${level.word}.`}
-                  caption="probabilitat estimada" />
+                  label={ms
+                    ? `Probabilitat estimada d’empitjorament en les pròximes 24 hores: ${prediction.score} per cent, ${level.word}.`
+                    : `Índex experimental de tendència: ${prediction.score} sobre 100, ${level.word}. No és una probabilitat.`}
+                  caption={ms ? "probabilitat estimada" : "índex de tendència"} />
                 <div style={{ textAlign: "center" }}>
-                  <span className="level-pill"><level.Icon size={18} aria-hidden="true" />Probabilitat {level.word}</span>
+                  <span className="level-pill"><level.Icon size={18} aria-hidden="true" />{ms ? "Probabilitat" : "Tendència"} {level.word}</span>
                   {/* Amb un possible brot recent no es mostra cap frase sobre el dia: mana l'avís. */}
                   {!data?.recent_crisis && <p style={{ margin: ".5rem 0 0", fontSize: ".9375rem" }}>{level.hint}</p>}
                 </div>
@@ -235,9 +255,11 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
 
       {/* Marcar un possible brot: visible sempre, just després de la previsió. */}
       <section className="card brot-card" aria-labelledby="brot-card-title" data-testid="brot-card">
-        <h2 id="brot-card-title" className="section-title"><Zap size={20} aria-hidden="true" />Tens signes nous?</h2>
-        <p style={{ margin: 0 }}>Si notes alguna cosa nova o molt més forta que dura més de 24 hores (visió, força, equilibri, formigueig…), marca-ho com a possible brot. Hi indiques els signes i què et passa; es genera un informe del brot i pots avisar el teu equip pel xat.</p>
-        <Button data-testid="crisis-open" onClick={() => onEpisodes(true)}><Zap size={20} aria-hidden="true" />Crec que tinc un brot</Button>
+        <h2 id="brot-card-title" className="section-title"><Zap size={20} aria-hidden="true" />{ms ? "Tens signes nous?" : "Notes un canvi important?"}</h2>
+        <p style={{ margin: 0 }}>{ms
+          ? "Si notes alguna cosa nova o molt més forta que dura més de 24 hores (visió, força, equilibri, formigueig…), marca-ho com a possible brot. Hi indiques els signes i què et passa; es genera un informe del brot i pots avisar el teu equip pel xat."
+          : `${words.hint} Hi indiques què ha canviat; es genera un informe de l’episodi i pots avisar el teu equip pel xat.`}</p>
+        <Button data-testid="crisis-open" onClick={() => onEpisodes(true)}><Zap size={20} aria-hidden="true" />{words.button}</Button>
       </section>
 
       {/* Equip sanitari: després de la previsió, abans del registre. */}
@@ -274,7 +296,7 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
               </ul>
             </section>
           )}
-          <EpisodeTypes types={prediction.episode_types ?? []} scope={prediction.type_scope} />
+          {ms && <EpisodeTypes types={prediction.episode_types ?? []} scope={prediction.type_scope} />}
 
           {/* 6. Incertesa i caràcter experimental */}
           <section className="card uncertainty" aria-labelledby="uncertainty-title" data-testid="prediction-uncertainty">

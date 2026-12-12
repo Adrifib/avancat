@@ -3,8 +3,9 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { api, errorMessage, write } from "../api";
 import { formatDateTime, fromLocalInput, localDateTimeInput } from "../format";
-import { CRISIS_SIGNS } from "../types";
-import type { CatalogItem, CrisisSign, Episode, EpisodeInput, RelationDetail, ReportedType, SymptomChange, TypeSource } from "../types";
+import { eventWords, signsFor, useDiseases } from "../diseases";
+import type { DiseaseId } from "../diseases";
+import type { CatalogItem, Episode, EpisodeInput, RelationDetail, ReportedType, SymptomChange, TypeSource } from "../types";
 import { Button, Empty, ErrorState, Loading } from "../ui";
 import { useLoad } from "../ui/useLoad";
 import { useDialog } from "../ui/useDialog";
@@ -16,6 +17,9 @@ const blank = (): EpisodeInput => ({
 
 const CHANGES: Record<SymptomChange, string> = { new: "Símptomes nous", usual_worse: "Els habituals, però pitjor", unknown: "No ho sé" };
 const TYPES: Record<ReportedType, string> = { relapse: "Brot (recaiguda)", pseudo: "Pseudobrot", fatigue: "Fluctuació de fatiga", other: "Un altre" };
+/** Fora de l'EM no hi ha brots ni pseudobrots: un empitjorament s'anota com a «other». */
+const typesFor = (disease: DiseaseId) => (disease === "ms" ? TYPES : { fatigue: "Fluctuació de cansament", other: "Empitjorament o canvi important" }) as Partial<Record<ReportedType, string>>;
+const markerFor = (disease: DiseaseId): ReportedType => (disease === "ms" ? "relapse" : "other");
 const SOURCES: Record<TypeSource, string> = {
   suspected: "Ho sospito jo",
   self_reported: "És la meva descripció",
@@ -37,16 +41,17 @@ function payload(value: EpisodeInput): EpisodeInput {
   };
 }
 
-const crisisDraft = (): EpisodeInput => ({ ...blank(), intensity: 2, reported_type: "relapse", type_source: "suspected", crisis_signs: [] });
+const crisisDraft = (disease: DiseaseId): EpisodeInput => ({ ...blank(), intensity: 2, reported_type: markerFor(disease), type_source: "suspected", crisis_signs: [] });
 
-function NotifyTeam({ episode, onDone }: { episode: Episode; onDone: () => void }) {
+function NotifyTeam({ episode, disease, signLabel, onDone }: { episode: Episode; disease: DiseaseId; signLabel: (id: string) => string; onDone: () => void }) {
+  const words = eventWords(disease);
   const { data } = useLoad(() => api<RelationDetail[]>("/care/relations"));
   const [sent, setSent] = useState<string[]>([]);
   const [failure, setFailure] = useState("");
   const team = (data ?? []).filter((item) => item.status === "active");
-  const signs = (episode.crisis_signs ?? []).map((id) => CRISIS_SIGNS.find(([sign]) => sign === id)?.[1]).filter(Boolean);
+  const signs = (episode.crisis_signs ?? []).map(signLabel);
   const text = [
-    `He marcat un possible brot a l’app (inici: ${formatDateTime(episode.start_at)}).`,
+    `He marcat un possible ${words.name} a l’app (inici: ${formatDateTime(episode.start_at)}).`,
     signs.length ? `Signes nous: ${signs.join(", ").toLowerCase()}.` : "",
     episode.notes ? `Què em passa: ${episode.notes}` : "",
   ].filter(Boolean).join(" ");
@@ -63,8 +68,8 @@ function NotifyTeam({ episode, onDone }: { episode: Episode; onDone: () => void 
 
   return (
     <section className="card stack brot-notify" data-testid="brot-notify" aria-labelledby="brot-notify-title">
-      <h3 id="brot-notify-title" className="row" style={{ gap: ".4rem", margin: 0 }}><CheckCircle2 size={20} aria-hidden="true" />Brot desat</h3>
-      <p style={{ margin: 0 }}>S’ha generat l’informe del brot: el tens a Diari → «Informes mèdics». Els professionals amb qui comparteixes els informes el veuran com a pendent de llegir.</p>
+      <h3 id="brot-notify-title" className="row" style={{ gap: ".4rem", margin: 0 }}><CheckCircle2 size={20} aria-hidden="true" />{disease === "ms" ? "Brot desat" : "Episodi desat"}</h3>
+      <p style={{ margin: 0 }}>S’ha generat l’informe {disease === "ms" ? "del brot" : "de l’episodi"}: el tens a Diari → «Informes mèdics». Els professionals amb qui comparteixes els informes el veuran com a pendent de llegir.</p>
       {data && team.length === 0 && <p className="note" style={{ margin: 0 }}>Encara no tens cap professional associat. Ho pots fer a Perfil → Professionals associats.</p>}
       {team.length > 0 && (
         <>
@@ -85,9 +90,18 @@ function NotifyTeam({ episode, onDone }: { episode: Episode; onDone: () => void 
   );
 }
 
-export default function Episodes({ catalog, onClose, crisis = false }: { catalog: CatalogItem[]; onClose: () => void; crisis?: boolean }) {
+export default function Episodes({ catalog, onClose, crisis = false, disease = "ms" }: {
+  catalog: CatalogItem[]; onClose: () => void; crisis?: boolean; disease?: DiseaseId;
+}) {
   const { data, error, loading, reload } = useLoad(() => api<Episode[]>("/episodes"));
-  const [editing, setEditing] = useState<{ id: string | null; value: EpisodeInput } | null>(crisis ? { id: null, value: crisisDraft() } : null);
+  const [editing, setEditing] = useState<{ id: string | null; value: EpisodeInput } | null>(crisis ? { id: null, value: crisisDraft(disease) } : null);
+  const diseases = useDiseases();
+  const signs = signsFor(disease, diseases);
+  const signLabel = (id: string) => signs.find((sign) => sign.id === id)?.label ?? id;
+  const words = eventWords(disease);
+  const marker = markerFor(disease);
+  const types = typesFor(disease);
+  const typeLabel = (type: ReportedType) => types[type] ?? TYPES[type];
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -108,7 +122,7 @@ export default function Episodes({ catalog, onClose, crisis = false }: { catalog
     setFormError(null);
     try {
       const saved = await write<Episode>(editing.id ? `/episodes/${editing.id}` : "/episodes", payload(editing.value), editing.id ? "PUT" : "POST");
-      if (saved.reported_type === "relapse" || (saved.crisis_signs ?? []).length > 0) setRelapse(saved);
+      if (saved.reported_type === marker || (saved.crisis_signs ?? []).length > 0) setRelapse(saved);
       setEditing(null);
       await reload();
     } catch (failure) {
@@ -137,37 +151,43 @@ export default function Episodes({ catalog, onClose, crisis = false }: { catalog
     <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="episodes-title" ref={dialog}>
       <div className="sheet-body stack">
         <header className="sheet-head">
-          <h2 id="episodes-title" tabIndex={-1}>{crisis && editing && !editing.id ? "Marcar un possible brot" : "Episodis d’empitjorament"}</h2>
+          <h2 id="episodes-title" tabIndex={-1}>{crisis && editing && !editing.id ? (disease === "ms" ? "Marcar un possible brot" : words.button) : "Episodis d’empitjorament"}</h2>
           <Button variant="ghost" className="btn-icon" onClick={onClose} aria-label="Tanca"><X size={22} aria-hidden="true" /></Button>
         </header>
         <p className="note safety">Si l’episodi és important o persisteix, contacta amb el teu equip sanitari. En una emergència a Espanya, truca al 112.</p>
-        {relapse && !value && <NotifyTeam episode={relapse} onDone={() => setRelapse(null)} />}
+        {relapse && !value && <NotifyTeam episode={relapse} disease={disease} signLabel={signLabel} onDone={() => setRelapse(null)} />}
         {value ? (
           <form className="stack" onSubmit={save}>
             <fieldset className="choice crisis-box" data-testid="episode-crisis">
-              <legend>Creus que és un brot?</legend>
-              <p className="muted" style={{ margin: 0 }}>Marca-ho si tens signes nous o molt més forts que duren més de 24 hores. No canvia la xifra de la previsió. Genera un informe del brot (PDF) que trobaràs a Diari i que veu el teu equip si li comparteixes els informes.</p>
+              <legend>{words.question}</legend>
+              <p className="muted" style={{ margin: 0 }}>{disease === "ms"
+                ? "Marca-ho si tens signes nous o molt més forts que duren més de 24 hores. No canvia la xifra de la previsió. Genera un informe del brot (PDF) que trobaràs a Diari i que veu el teu equip si li comparteixes els informes."
+                : `${words.hint} No canvia l’índex de tendència. Genera un informe de l’episodi (PDF) que trobaràs a Diari i que veu el teu equip si li comparteixes els informes.`}</p>
               <div className="chips">
-                <button type="button" className={`chip ${value.reported_type === "relapse" ? "chip-on" : ""}`} aria-pressed={value.reported_type === "relapse"}
+                <button type="button" className={`chip ${value.reported_type === marker ? "chip-on" : ""}`} aria-pressed={value.reported_type === marker}
                   data-testid="episode-crisis-yes"
-                  onClick={() => set({ reported_type: "relapse", type_source: value.type_source ?? "suspected" })}>Sí, crec que és un brot</button>
-                <button type="button" className={`chip ${value.reported_type !== "relapse" ? "chip-on" : ""}`} aria-pressed={value.reported_type !== "relapse"}
-                  onClick={() => set(value.reported_type === "relapse" ? { reported_type: null, type_source: null } : {})}>No</button>
+                  onClick={() => set({ reported_type: marker, type_source: value.type_source ?? "suspected" })}>{disease === "ms" ? "Sí, crec que és un brot" : "Sí"}</button>
+                <button type="button" className={`chip ${value.reported_type !== marker ? "chip-on" : ""}`} aria-pressed={value.reported_type !== marker}
+                  onClick={() => set(value.reported_type === marker ? { reported_type: null, type_source: null } : {})}>No</button>
               </div>
-              <p style={{ margin: ".5rem 0 0", fontWeight: 700 }}>Quins signes nous tens?</p>
-              <div className="chips" role="group" aria-label="Signes nous">
-                {CRISIS_SIGNS.map(([id, text]) => {
+              {signs.length > 0 && <>
+              <p style={{ margin: ".5rem 0 0", fontWeight: 700 }}>{disease === "ms" ? "Quins signes nous tens?" : "Què ha canviat?"}</p>
+              <div className="chips" role="group" aria-label={disease === "ms" ? "Signes nous" : "Signes del canvi"}>
+                {signs.map(({ id, label: text }) => {
                   const on = (value.crisis_signs ?? []).includes(id);
                   return <button key={id} type="button" className={`chip ${on ? "chip-on" : ""}`} aria-pressed={on} data-testid={`sign-${id}`}
-                    onClick={() => set({ crisis_signs: on ? (value.crisis_signs ?? []).filter((sign) => sign !== id) : [...(value.crisis_signs ?? []), id as CrisisSign] })}>{text}</button>;
+                    onClick={() => set({ crisis_signs: on ? (value.crisis_signs ?? []).filter((sign) => sign !== id) : [...(value.crisis_signs ?? []), id] })}>{text}</button>;
                 })}
               </div>
+              </>}
               <label className="field" style={{ marginTop: ".5rem" }}>Explica què et passa (opcional)
                 <textarea aria-label="Explica què et passa" data-testid="episode-crisis-notes" rows={3} maxLength={500} value={value.notes}
-                  placeholder="P. ex. des d’ahir al matí veig borrós de l’ull dret i noto formigueig a la mà."
+                  placeholder={disease === "ms" ? "P. ex. des d’ahir al matí veig borrós de l’ull dret i noto formigueig a la mà." : "P. ex. des d’ahir em costa més caminar i estic més cansat que de costum."}
                   onChange={(event) => set({ notes: event.target.value })} />
               </label>
-              <p className="note safety" style={{ margin: 0 }}>Si de cop perds la visió, la força o la parla, truca al 112.</p>
+              <p className="note safety" style={{ margin: 0 }}>{disease === "ms"
+                ? "Si de cop perds la visió, la força o la parla, truca al 112."
+                : "Si de cop tens dificultat greu per respirar, empassar o parlar, o una confusió sobtada, truca al 112."}</p>
             </fieldset>
             <label className="field">Inici
               <input aria-label="Inici" type="datetime-local" value={localDateTimeInput(new Date(value.start_at))}
@@ -224,7 +244,7 @@ export default function Episodes({ catalog, onClose, crisis = false }: { catalog
                     set(next ? { reported_type: next } : { reported_type: null, type_source: null });
                   }}>
                   <option value="">Sense tipus</option>
-                  {Object.entries(TYPES).map(([id, text]) => <option key={id} value={id}>{text}</option>)}
+                  {Object.entries(types).map(([id, text]) => <option key={id} value={id}>{text}</option>)}
                 </select>
               </label>
               {value.reported_type && (
@@ -269,10 +289,10 @@ export default function Episodes({ catalog, onClose, crisis = false }: { catalog
                     <p className="muted">Intensitat {episode.intensity} · impacte {episode.impact}{episode.end_at ? ` · fins ${formatDateTime(episode.end_at)}` : ""}</p>
                     {episode.symptoms.length > 0 && <p>{episode.symptoms.map(label).join(", ")}</p>}
                     {episode.reported_type && episode.type_source && (
-                      <p className="muted" data-testid={`episode-type-${episode.id}`}>Tipus anotat: {TYPES[episode.reported_type]} · {SOURCES[episode.type_source].toLowerCase()}</p>
+                      <p className="muted" data-testid={`episode-type-${episode.id}`}>Tipus anotat: {typeLabel(episode.reported_type)} · {SOURCES[episode.type_source].toLowerCase()}</p>
                     )}
                     {(episode.crisis_signs ?? []).length > 0 && (
-                      <p data-testid={`episode-signs-${episode.id}`}><strong>Signes:</strong> {(episode.crisis_signs ?? []).map((sign) => CRISIS_SIGNS.find(([id]) => id === sign)?.[1] ?? sign).join(", ")}</p>
+                      <p data-testid={`episode-signs-${episode.id}`}><strong>Signes:</strong> {(episode.crisis_signs ?? []).map(signLabel).join(", ")}</p>
                     )}
                     {episode.symptom_change && <p className="muted">{CHANGES[episode.symptom_change]}</p>}
                     {episode.notes && <p className="muted">{episode.notes}</p>}

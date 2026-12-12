@@ -4,6 +4,8 @@ export type Values = Record<string, number | null>;
 export type PatientProfile = {
   complete: boolean;
   timezone: string;
+  /** Malaltia del pacient (ms, alzheimer, parkinson, als, huntington, duchenne, mg, sma). Inmutable un cop triada. */
+  disease?: string | null;
   diagnosis?: string | null;
   favorites?: string[];
   baseline?: Values;
@@ -61,7 +63,7 @@ export type EpisodeInput = {
   reported_type?: ReportedType | null;
   type_source?: TypeSource | null;
   /** Signes d'un possible brot (pèrdua de visió, d'audició...). */
-  crisis_signs?: CrisisSign[] | null;
+  crisis_signs?: string[] | null;
 };
 export type CrisisSign =
   | "vision_loss" | "double_vision" | "hearing_loss" | "speech" | "balance" | "numbness"

@@ -1,0 +1,14 @@
+/* Tria de malaltia a l'enquesta inicial: obligatòria, sense preselecció, una sola vegada. */
+.disease-choice legend { font-weight: 800; }
+.disease-choice .required { font-weight: 600; font-size: .875rem; color: var(--muted); }
+.disease-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; margin-top: .5rem; }
+.disease-option {
+  min-height: 52px; padding: .6rem .75rem; border: 1.5px solid var(--line); border-radius: 14px; background: var(--surface);
+  color: var(--ink); font: inherit; font-weight: 700; text-align: left; cursor: pointer; overflow-wrap: anywhere;
+  transition: border-color var(--t) var(--ease), background var(--t) var(--ease);
+}
+.disease-option:hover:not(:disabled) { border-color: var(--primary-light); }
+.disease-option-on { border-color: var(--primary); background: var(--primary-pastel); box-shadow: inset 0 0 0 1px var(--primary); }
+.disease-option:disabled { opacity: .45; cursor: not-allowed; }
+.disease-option:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 340px) { .disease-options { grid-template-columns: minmax(0, 1fr); } }
