@@ -16,6 +16,9 @@ const username = "lluna_e2e";
 const privateAlias = "DEMO-FORUM1";
 const privateName = "Identitat privada de prova";
 const generalPosts = "/forum/channels/general/posts";
+// General és de lectura: els pacients publiquen i responen al canal de la seva malaltia (EM).
+const ownChannel = "Esclerosi múltiple";
+const ownPosts = "/forum/channels/ms/posts";
 
 async function step(name, perform) {
   try {
@@ -72,7 +75,7 @@ async function run(browser, origin) {
   let published;
   const body = "Una publicació fictícia <img src=x alt=HTML-de-prova>";
   const forum = page.getByRole("region", { name: "Fòrum de la comunitat" });
-  await step("Crear un compte amb nom públic i obrir General a 390 × 844", async () => {
+  await step("Crear un compte amb nom públic i veure General de lectura a 390 × 844", async () => {
     await beginRegistration(privateAlias, privateName);
     await typeUsername(username, null);
     await page.getByRole("status").filter({ hasText: "Nom d’usuari disponible." }).waitFor();
@@ -88,16 +91,31 @@ async function run(browser, origin) {
     await noOverflow("Canals");
     const posts = await request("GET", generalPosts, () => forum.getByRole("button", { name: "General", exact: true }).click());
     assert.equal(posts.status(), 200);
+    await forum.getByText("Pots llegir aquest canal, però no publicar-hi ni respondre.").waitFor();
+    assert.equal(await forum.getByRole("textbox").count(), 0);
+    assert.equal(await button("Publica").count(), 0);
+    assert.equal(await button("Respon").count(), 0);
+    const denied = await context.request.post(apiUrl(generalPosts), { data: { body: "No permès a General", reply_to: null } });
+    assert.equal(denied.status(), 403);
+    assert.equal((await denied.json()).code, "read_only");
+    const [first] = (await posts.json()).posts;
+    if (first) {
+      const reply = await context.request.post(apiUrl(generalPosts), { data: { body: "Resposta no permesa", reply_to: first.id } });
+      assert.equal(reply.status(), 403);
+    }
+    await button("Torna als canals").click();
+    const own = await request("GET", ownPosts, () => forum.getByRole("button", { name: ownChannel, exact: true }).click());
+    assert.equal(own.status(), 200);
   });
 
-  await step("Publicar text pla i respondre a General", async () => {
+  await step("Publicar text pla i respondre al canal propi", async () => {
     const message = forum.getByLabel("Escriu una publicació", { exact: true });
     await message.fill("  ");
     assert(await button("Publica").isDisabled());
     await message.fill("x".repeat(2001));
     assert(await button("Publica").isDisabled());
     await message.fill(body);
-    const response = await request("POST", generalPosts, () => button("Publica").click());
+    const response = await request("POST", ownPosts, () => button("Publica").click());
     assert.equal(response.status(), 201);
     published = await response.json();
     assert.equal(published.author.username, username);
@@ -105,11 +123,11 @@ async function run(browser, origin) {
     const article = forum.getByRole("article").filter({ hasText: body });
     assert.equal(await article.locator("img").count(), 0);
     await article.getByRole("button", { name: "Respon", exact: true }).click();
-    await forum.getByLabel("Escriu una resposta", { exact: true }).fill("Una resposta a General");
-    const reply = await request("POST", generalPosts, () => button("Envia la resposta").click());
+    await forum.getByLabel("Escriu una resposta", { exact: true }).fill("Una resposta al canal propi");
+    const reply = await request("POST", ownPosts, () => button("Envia la resposta").click());
     assert.equal(reply.status(), 201);
     assert.equal((await reply.json()).reply_to, published.id);
-    await forum.getByText("Una resposta a General", { exact: true }).waitFor();
+    await forum.getByText("Una resposta al canal propi", { exact: true }).waitFor();
     await noOverflow("Publicacions");
   });
 
@@ -122,13 +140,13 @@ async function run(browser, origin) {
       await readerPage.getByTestId("welcome-demo").click();
       await readerPage.getByTestId("nav-comunitat").click();
       const readerForum = readerPage.getByRole("region", { name: "Fòrum de la comunitat" });
-      await readerForum.getByRole("button", { name: "General", exact: true }).click();
+      await readerForum.getByRole("button", { name: ownChannel, exact: true }).click();
       const article = readerForum.getByRole("article").filter({ hasText: body });
       await article.getByText(username, { exact: true }).waitFor();
       assert.equal(await readerForum.getByText(privateAlias, { exact: true }).count(), 0);
       assert.equal(await readerForum.getByText(privateName, { exact: true }).count(), 0);
       assert.equal(await article.getByRole("button", { name: "Suprimeix", exact: true }).count(), 0);
-      const response = await reader.request.get(apiUrl(generalPosts));
+      const response = await reader.request.get(apiUrl(ownPosts));
       assert.equal(response.status(), 200);
       const { posts } = await response.json();
       const post = posts.find(({ id }) => id === published.id);
@@ -156,7 +174,7 @@ async function run(browser, origin) {
 
   await step("Confirmar la supressió d’una publicació pròpia", async () => {
     await button("Torna als canals").click();
-    await button("General").click();
+    await button(ownChannel).click();
     const article = forum.getByRole("article").filter({ hasText: body });
     await article.getByRole("button", { name: "Suprimeix", exact: true }).click();
     await article.getByRole("button", { name: "Cancel·la", exact: true }).click();

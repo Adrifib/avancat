@@ -168,9 +168,20 @@ async function run(browser, origin) {
     await p("avatar-picker").getByText("Foto de perfil desada.", { exact: true }).waitFor();
     await p("avatar-picker").locator("img.avatar").waitFor();
     await p("nav-comunitat").click();
+    // General és de lectura: s'hi veuen els avatars però no s'hi pot publicar.
+    const channels = await (await patient.request.get(apiUrl("/forum/channels"))).json();
+    const own = channels.find((channel) => channel.can_post && channel.id !== "general");
+    assert(own, `La demo del pacient ha de poder publicar al canal de la seva malaltia: ${JSON.stringify(channels)}`);
+    assert.equal(channels.find((channel) => channel.id === "general")?.can_post, false, "General ha de ser de lectura");
     await patient.getByRole("button", { name: "General", exact: true }).click();
     const stream = patient.getByRole("list", { name: "Publicacions" });
     await stream.locator(".avatar-generated").first().waitFor();
+    await patient.getByText("Pots llegir aquest canal, però no publicar-hi ni respondre.").waitFor();
+    assert.equal(await patient.getByLabel("Escriu una publicació", { exact: true }).count(), 0);
+    const denied = await patient.request.post(apiUrl("/forum/channels/general/posts"), { data: { body: "No permès (fictici)", reply_to: null } });
+    assert.equal(denied.status(), 403);
+    await patient.getByRole("button", { name: "Torna als canals", exact: true }).click();
+    await patient.locator(`button[aria-labelledby="forum-channel-${own.id}"]`).click();
     await patient.getByLabel("Escriu una publicació", { exact: true }).fill("Hola a tothom! (missatge fictici)");
     await patient.getByRole("button", { name: "Publica", exact: true }).click();
     const mine = stream.getByRole("article").filter({ hasText: "Hola a tothom! (missatge fictici)" });
