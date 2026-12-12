@@ -1,15 +1,14 @@
 /* Assistent de veu: controls grans i text llegible per a qui es troba malament. */
-.voice-cta {
-  width: 100%; min-height: 88px; padding: .75rem 1.1rem;
-  position: sticky; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 5; border: 0; border-radius: var(--radius-card); cursor: pointer;
-  display: flex; align-items: center; gap: 1rem; text-align: left; background: var(--grad-ocean); color: #fff;
-  box-shadow: 0 10px 28px rgba(36, 70, 109, .3); font-size: 1.375rem; font-weight: 800; line-height: 1.25;
+.voice-fab {
+  position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(78px + env(safe-area-inset-bottom)); z-index: 15;
+  min-height: 56px; padding: 0 1.4rem; border: 3px solid #fff; border-radius: 999px; cursor: pointer;
+  display: flex; align-items: center; gap: .5rem; background: var(--grad-ocean); color: #fff;
+  font-size: 1.125rem; font-weight: 800; box-shadow: 0 8px 24px rgba(36, 70, 109, .4);
 }
-.voice-cta:disabled { opacity: .6; cursor: progress; }
-.voice-cta:active { transform: scale(.98); }
-.voice-cta-hidden { visibility: hidden; }
-.voice-cta-icon { width: 56px; height: 56px; border-radius: 50%; background: #fff; color: var(--primary-dark); display: grid; place-items: center; flex: none; }
-.voice-cta small { display: block; font-size: 1rem; font-weight: 600; margin-top: .2rem; }
+.voice-fab:disabled { opacity: .6; cursor: progress; }
+.voice-fab-hidden { visibility: hidden; }
+.has-voice .content { padding-bottom: calc(156px + env(safe-area-inset-bottom)); }
+@media (min-width: 600px) { .voice-fab { bottom: 96px; } }
 
 .voice { font-size: 1.125rem; }
 .voice h2 { font-size: 1.5rem; }

@@ -1,16 +1,15 @@
 import {
-  Activity, CalendarCheck, Cloud, CloudSun, Database, FlaskConical, Flame, HeartPulse, Info, Mic, ShieldCheck, Sparkles, Sun,
+  Activity, CalendarCheck, Cloud, CloudSun, Database, FlaskConical, Flame, HeartPulse, Info, ShieldCheck, Sparkles, Sun,
   ThermometerSun, TrendingDown, TrendingUp,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect } from "react";
 import { api } from "../api";
 import { formatDateTime, formatLongDate, formatNumber, formatSigned, formatTime, plural } from "../format";
-import type { CatalogItem, ConfidenceLevel, Daily, EpisodeType, Forecast, Session, TypeScope, VoiceStatus, Weather } from "../types";
+import type { CatalogItem, ConfidenceLevel, Daily, EpisodeType, Forecast, Session, TypeScope, Weather } from "../types";
 import { Button, ErrorState, Loading } from "../ui";
 import Gauge from "../ui/Gauge";
 import { useLoad } from "../ui/useLoad";
 import CheckinForm from "./CheckinForm";
-import Voice, { voiceSupported } from "./Voice";
 
 const SOURCES: Record<Weather["source"], string> = {
   forecast: "Previsió",
@@ -114,7 +113,7 @@ function greeting() {
   return hour < 6 ? "Bona nit" : hour < 14 ? "Bon dia" : hour < 21 ? "Bona tarda" : "Bona nit";
 }
 
-export default function Today({ session, catalog, streak, onEpisodes, onDiary, onSaved, entryToday }: {
+export default function Today({ session, catalog, streak, onEpisodes, onDiary, onSaved, entryToday, formKey, voiceAvailable, listening }: {
   session: Session;
   catalog: CatalogItem[];
   streak: number | null;
@@ -122,20 +121,22 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
   onDiary: () => void;
   onSaved: (entry: Daily) => void;
   entryToday: Daily | null;
+  formKey: number;
+  voiceAvailable: boolean;
+  listening: boolean;
 }) {
   const { data, error, loading, reload } = useLoad(() => api<Forecast>("/predictions"), [entryToday?.updated_at]);
   const prediction = data?.current;
-  const voice = useLoad(() => api<VoiceStatus>("/assistant"), []);
-  const [voiceOpen, setVoiceOpen] = useState(false);
-  // Remounts the inline form after a voice save so it shows the new answers.
-  const [voiceSaves, setVoiceSaves] = useState(0);
-  const assistant = voice.data;
-  const voiceAvailable = Boolean(assistant?.transcription) && voiceSupported();
+  // While the assistant listens, keep the daily options in view: they tell what can be said.
+  // Runs again when the forecast arrives, because it pushes the options down.
+  useEffect(() => {
+    if (listening) document.getElementById("registre")?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, [listening, prediction]);
   const firstName = session.user.name && session.user.name !== "Sense nom" ? session.user.name.split(" ")[0] : null;
   const level = prediction?.score != null ? band(prediction.score) : null;
 
   return (
-    <div className={`screen today${voiceOpen ? " today-listening" : ""}`}>
+    <div className={`screen today${listening ? " today-listening" : ""}`}>
       {/* 1. Identitat */}
       <header className="today-top">
         <div className="welcome-brand">
@@ -199,20 +200,6 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
         </>
       )}
 
-      {/* 5. Assistent de veu: al mig, just abans de les opcions de què es pot explicar.
-          Queda enganxat a baix mentre el seu lloc encara no es veu. */}
-      {voiceAvailable && (
-        <button type="button" className={`voice-cta${voiceOpen ? " voice-cta-hidden" : ""}`} data-testid="voice-open"
-          disabled={catalog.length === 0} onClick={() => setVoiceOpen(true)}>
-          <span className="voice-cta-icon" aria-hidden="true"><Mic size={30} /></span>
-          <span>Explica com et trobes<small>Toca i parla</small></span>
-        </button>
-      )}
-      {voiceOpen && assistant && (
-        <Voice session={session} catalog={catalog} existing={entryToday} status={assistant}
-          onSaved={(entry) => { setVoiceSaves((value) => value + 1); onSaved(entry); }} onClose={() => setVoiceOpen(false)} />
-      )}
-
       {/* 7–8. Registre diari per categories i botó de desar */}
       <section className="log" aria-labelledby="log-title" id="registre">
         <div className="log-head">
@@ -221,7 +208,7 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
         </div>
         <p className="muted" style={{ marginTop: ".25rem" }}>Toca els símptomes que vulguis registrar.</p>
         {catalog.length > 0
-          ? <CheckinForm key={`${session.today}:${voiceSaves}`} session={session} catalog={catalog} date={session.today} existing={entryToday} onSaved={onSaved} textAssistant={!voiceAvailable} />
+          ? <CheckinForm key={`${session.today}:${formKey}`} session={session} catalog={catalog} date={session.today} existing={entryToday} onSaved={onSaved} textAssistant={!voiceAvailable} />
           : <Loading label="Preparant el registre…" />}
       </section>
 

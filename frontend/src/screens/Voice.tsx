@@ -139,11 +139,6 @@ export default function Voice({ session, catalog, existing, status, onSaved, onC
     if (step.kind === "recording" && seconds >= status.max_seconds) stop();
   });
 
-  // Bring the daily options into view: they tell the person what they can talk about.
-  useEffect(() => {
-    document.getElementById("registre")?.scrollIntoView({ block: "start", behavior: "smooth" });
-  }, []);
-
   // The bars follow the microphone level, so it is visible that the app is listening.
   useEffect(() => {
     const stream = recorder.current?.stream;

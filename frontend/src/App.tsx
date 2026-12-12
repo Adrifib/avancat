@@ -1,4 +1,4 @@
-import { BookHeart, House, MessagesSquare, UserRound, WalletCards } from "lucide-react";
+import { BookHeart, House, MessagesSquare, Mic, UserRound, WalletCards } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, UNAUTHORIZED_EVENT, api, errorMessage } from "./api";
@@ -10,10 +10,12 @@ import Diary from "./screens/Diary";
 import Episodes from "./screens/Episodes";
 import Onboarding from "./screens/Onboarding";
 import Today from "./screens/Today";
+import Voice, { voiceSupported } from "./screens/Voice";
 import Welcome from "./screens/Welcome";
-import type { CatalogItem, Daily, Journal, Session } from "./types";
+import type { CatalogItem, Daily, Journal, Session, VoiceStatus } from "./types";
 import { Button, ErrorState, Loading } from "./ui";
 import { useDialog } from "./ui/useDialog";
+import { useLoad } from "./ui/useLoad";
 
 type Tab = "avui" | "diari" | "comunitat" | "costs" | "perfil";
 type Overlay = { kind: "checkin"; date: string; entry: Daily | null } | { kind: "episodes" } | null;
@@ -35,6 +37,16 @@ function Private({ session, onSession }: { session: Session; onSession: (session
   const [streak, setStreak] = useState<number | null>(null);
   const [version, setVersion] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const voice = useLoad(() => api<VoiceStatus>("/assistant"), []);
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  // Remounts the form on Avui after a voice save so it shows the new answers.
+  const [voiceSaves, setVoiceSaves] = useState(0);
+  const voiceAvailable = health && Boolean(voice.data?.transcription) && voiceSupported();
+
+  const saveToday = (entry: Daily) => {
+    setTodayEntry(entry);
+    void api<Journal>("/daily").then((journal) => setStreak(journal.streak.current)).catch(() => undefined);
+  };
 
   const loadBasics = useCallback(async () => {
     if (!health) return;
@@ -56,7 +68,7 @@ function Private({ session, onSession }: { session: Session; onSession: (session
   const active = health ? tab : "perfil";
 
   return (
-    <div className="app">
+    <div className={voiceAvailable ? "app has-voice" : "app"}>
       <main className="content" id="contingut">
         {!health && (
           <p className="banner" role="status">Has retirat el permís de salut. El diari, la predicció i el cost ocult estan bloquejats; pots reactivar-lo a Perfil.</p>
@@ -64,7 +76,7 @@ function Private({ session, onSession }: { session: Session; onSession: (session
         {error && <ErrorState message={error} onRetry={loadBasics} />}
         {active === "avui" && (
           <Today session={session} catalog={catalog} streak={streak} entryToday={todayEntry}
-            onSaved={(entry) => { setTodayEntry(entry); void api<Journal>("/daily").then((journal) => setStreak(journal.streak.current)).catch(() => undefined); }}
+            onSaved={saveToday} formKey={voiceSaves} voiceAvailable={voiceAvailable} listening={voiceOpen}
             onEpisodes={() => setOverlay({ kind: "episodes" })}
             onDiary={() => setTab("diari")} />
         )}
@@ -92,10 +104,23 @@ function Private({ session, onSession }: { session: Session; onSession: (session
       )}
       {overlay?.kind === "episodes" && <Episodes catalog={catalog} onClose={() => { setOverlay(null); setVersion((value) => value + 1); }} />}
 
+      {/* The assistant is always at hand: fixed above the tab bar on every section. */}
+      {voiceAvailable && (
+        <button type="button" className={`voice-fab${voiceOpen ? " voice-fab-hidden" : ""}`} data-testid="voice-open"
+          aria-label="Explica com et trobes" disabled={catalog.length === 0}
+          onClick={() => { setOverlay(null); setTab("avui"); setVoiceOpen(true); }}>
+          <Mic size={26} aria-hidden="true" />Parla
+        </button>
+      )}
+      {voiceOpen && voice.data && (
+        <Voice session={session} catalog={catalog} existing={todayEntry} status={voice.data}
+          onSaved={(entry) => { setVoiceSaves((value) => value + 1); saveToday(entry); }} onClose={() => setVoiceOpen(false)} />
+      )}
+
       <nav className="tabbar" aria-label="Seccions">
         {tabs.map((item) => (
           <button key={item.id} type="button" data-testid={item.testId} aria-current={active === item.id ? "page" : undefined}
-            className={active === item.id ? "tab tab-on" : "tab"} onClick={() => { setOverlay(null); setTab(item.id); }}>
+            className={active === item.id ? "tab tab-on" : "tab"} onClick={() => { setOverlay(null); setVoiceOpen(false); setTab(item.id); }}>
             <span aria-hidden="true" className="tab-icon"><item.icon size={22} strokeWidth={active === item.id ? 2.4 : 2} /></span>
             <span>{item.label}</span>
           </button>
