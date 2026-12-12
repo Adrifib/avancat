@@ -96,8 +96,12 @@ function Private({ session, onSession }: { session: Session; onSession: (session
   const home: Tab = health ? "avui" : "perfil";
   useBack(() => setTab(home), active !== home);
 
+  // The assistant belongs to Avui: leaving it, by any route, closes it.
+  const onAvui = active === "avui";
+  useEffect(() => { if (!onAvui) setVoiceOpen(false); }, [onAvui]);
+
   return (
-    <div className={voiceAvailable ? "app has-voice" : "app"}>
+    <div className={voiceAvailable && onAvui ? "app has-voice" : "app"}>
       <main className="content" id="contingut">
         {!health && (
           <p className="banner" role="status">Has retirat el permís de salut. El diari, la predicció i el cost ocult estan bloquejats; pots reactivar-lo a Perfil.</p>
@@ -137,15 +141,15 @@ function Private({ session, onSession }: { session: Session; onSession: (session
       )}
       {overlay?.kind === "episodes" && <Episodes catalog={catalog} crisis={overlay.crisis} disease={diseaseOf(session.profile) ?? "ms"} onClose={() => { setOverlay(null); setVersion((value) => value + 1); }} />}
 
-      {/* The assistant is always at hand: fixed above the tab bar on every section. */}
-      {voiceAvailable && (
+      {/* The assistant: fixed above the tab bar, on Avui only. */}
+      {voiceAvailable && onAvui && (
         <button type="button" className={`voice-fab${voiceOpen ? " voice-fab-hidden" : ""}`} data-testid="voice-open"
           aria-label="Explica com et trobes" disabled={catalog.length === 0}
-          onClick={() => { setOverlay(null); setTab("avui"); setVoiceOpen(true); }}>
+          onClick={() => { setOverlay(null); setVoiceOpen(true); }}>
           <Mic size={26} aria-hidden="true" />Parla
         </button>
       )}
-      {voiceOpen && voice.data && (
+      {voiceOpen && onAvui && voice.data && (
         <Voice session={session} catalog={catalog} existing={todayEntry} status={voice.data}
           onSaved={(entry) => { setVoiceSaves((value) => value + 1); saveToday(entry); }} onClose={() => setVoiceOpen(false)} />
       )}

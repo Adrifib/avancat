@@ -14,7 +14,7 @@ try {
   await page.goto(process.env.DEMA_E2E_URL || "http://127.0.0.1:8000");
   await target("welcome-demo").click();
   await target("nav-progress").click();
-  assert.equal(await page.locator(".game-gallery button").count(), 4);
+  assert.equal(await page.locator(".game-gallery button").count(), 5);
   const featured = await target("play-daily").locator("strong").innerText();
   await target("play-daily").tap();
   await page.getByTestId("attempt-start").click();
@@ -35,7 +35,6 @@ try {
   await target("game-result").getByRole("button", { name: "Torna-ho a provar" }).tap();
   const score = await dialog.locator(".game-total").textContent();
   await button("Veure el rànquing").tap();
-  await button("Participa en el rànquing").tap();
   assert.equal(await page.locator(".my-score strong").textContent(), score);
   assert.equal(await page.locator(".score-history > div").count(), 1);
   await page.reload();
@@ -44,9 +43,8 @@ try {
   await page.getByLabel("Joc", { exact: true }).selectOption("runner");
   await button("Històric").tap();
   assert.equal(await page.locator(".personal-score strong").textContent(), score);
-  await button("Surt del rànquing").tap();
-  await button("Participa en el rànquing").waitFor();
-  assert.equal(await page.locator(".my-score").count(), 0);
+  assert.equal(await page.locator(".my-score strong").textContent(), score);
+  assert.equal(await page.getByRole("button", { name: /rànquing$/ }).filter({ hasText: /Participa|Surt/ }).count(), 0);
   assert.equal(await page.locator(".personal-score strong").textContent(), score);
   assert.deepEqual(errors, []);
   console.log("✓ Joc diari, galeria, pantalla completa, reintent, rànquing i marques privades persistents");

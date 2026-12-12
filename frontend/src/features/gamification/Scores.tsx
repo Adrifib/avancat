@@ -1,6 +1,6 @@
 import { Check, Medal, RefreshCw, Trophy } from "lucide-react";
 import { useState } from "react";
-import { api, errorMessage, write } from "../../api";
+import { api } from "../../api";
 import { formatShortDate } from "../../format";
 import { Button, Card, ErrorState, Loading } from "../../ui";
 import { useLoad } from "../../ui/useLoad";
@@ -28,34 +28,19 @@ type Props = {
 export default function Scores({ selected, select, play }: Props) {
   const { game, mode } = selected;
   const [daily, setDaily] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [failure, setFailure] = useState("");
   const { data, error, loading, reload } = useLoad(() => getBoard(selected, daily), [game, mode, daily]);
   const best = data?.best;
-
-  async function participate() {
-    setSaving(true);
-    setFailure("");
-    try {
-      await write("/games/participation", { enabled: !data?.nickname });
-      await reload();
-    } catch (reason) {
-      setFailure(errorMessage(reason));
-    } finally {
-      setSaving(false);
-    }
-  }
 
   return (
     <div className="game-scores stack">
       <div className="game-filters">
-        <select aria-label="Joc" value={game} disabled={saving} onChange={event => select({
+        <select aria-label="Joc" value={game} onChange={event => select({
           game: event.target.value as Game, mode: "Clàssic",
         })}>
           {gameIds.map(id => <option key={id} value={id}>{games[id].name}</option>)}
         </select>
         {game !== "music" && (
-          <select aria-label="Modalitat" value={mode} disabled={saving} onChange={event => select({
+          <select aria-label="Modalitat" value={mode} onChange={event => select({
             game, mode: event.target.value as Mode,
           })}>
             <option>Clàssic</option><option>Tranquil</option>
@@ -68,8 +53,8 @@ export default function Scores({ selected, select, play }: Props) {
           <button type="button" aria-label="Actualitza el rànquing" onClick={reload}><RefreshCw size={18} /></button>
         </div>
         <div className="arcade-switch" role="group" aria-label="Període">
-          <button aria-pressed={daily} disabled={saving} onClick={() => setDaily(true)}>Avui</button>
-          <button aria-pressed={!daily} disabled={saving} onClick={() => setDaily(false)}>Històric</button>
+          <button aria-pressed={daily} onClick={() => setDaily(true)}>Avui</button>
+          <button aria-pressed={!daily} onClick={() => setDaily(false)}>Històric</button>
         </div>
         {loading ? <Loading /> : error ? <ErrorState message={error} onRetry={reload} /> : data && (
           <>
@@ -78,7 +63,7 @@ export default function Scores({ selected, select, play }: Props) {
               <strong>{best == null ? "—" : scoreText(game, best)}</strong>
             </div>
             {data.leaders.length === 0
-              ? <p className="arcade-hint">Encara no hi ha marques compartides per a aquest període.</p>
+              ? <p className="arcade-hint">Encara no hi ha marques al rànquing per a aquest període.</p>
               : <ol className="rank-list">
                   {data.leaders.map(row => (
                     <li key={row.nickname} className={row.mine ? "my-score" : ""}>
@@ -90,12 +75,8 @@ export default function Scores({ selected, select, play }: Props) {
                 </ol>}
             <div className="rank-privacy">
               <p>{data.nickname
-                ? <>Hi participes com a <strong>{data.nickname}</strong>.</>
-                : "Pots compartir les teves millors marques de tots els jocs amb un pseudònim automàtic."}</p>
-              <Button variant="secondary" disabled={saving} onClick={participate}>
-                {data.nickname ? "Surt del rànquing" : "Participa en el rànquing"}
-              </Button>
-              {failure && <p role="alert">{failure}</p>}
+                ? <>Hi participes com a <strong>{data.nickname}</strong>. Les marques hi entren automàticament, sense el teu nom.</>
+                : "Quan juguis, la marca entrarà al rànquing amb un pseudònim automàtic. Les partides anteriors continuen sent privades."}</p>
             </div>
           </>
         )}

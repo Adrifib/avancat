@@ -1,12 +1,11 @@
-"""Personal game results and optional, pseudonymous leaderboards."""
-import os
+"""Personal game results and automatic, pseudonymous leaderboards."""
 import secrets
 import sqlite3
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from pydantic import BaseModel, ConfigDict, Field
 
 from backend.core.auth import require_health
 from backend.core.store import db
@@ -17,7 +16,8 @@ Player = Annotated[dict, Depends(require_health)]
 Game = Literal["runner", "music", "pong", "timer", "tap"]
 Mode = Literal["Clàssic", "Tranquil"]
 # Games per day, across all of them, plus one more once today's journal entry is complete.
-BASE_ATTEMPTS = int(os.environ.get("DEMA_GAME_ATTEMPTS", "1"))
+# Deliberately not configurable: no deployment setting may raise the limit of two.
+BASE_ATTEMPTS = 1
 JOURNAL_ATTEMPTS = 1
 
 
@@ -44,9 +44,13 @@ def schema(conn):
         CREATE INDEX IF NOT EXISTS game_attempts_day ON game_attempts(user_id, day);
         CREATE TABLE IF NOT EXISTS game_players (
             user_id TEXT PRIMARY KEY NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-            nickname TEXT NOT NULL UNIQUE
+            nickname TEXT NOT NULL UNIQUE,
+            since TEXT NOT NULL DEFAULT ''
         );
     """)
+    # Only results from `since` on are ranked. Players who had opted in before this column keep their history.
+    if "since" not in {row[1] for row in conn.execute("PRAGMA table_info(game_players)")}:
+        conn.execute("ALTER TABLE game_players ADD COLUMN since TEXT NOT NULL DEFAULT ''")
 
 
 class Result(BaseModel):
@@ -62,22 +66,36 @@ class Start(BaseModel):
     game: Game
 
 
-class Participation(BaseModel):
-    enabled: StrictBool
-
-
 def nickname(conn, user_id):
     row = conn.execute("SELECT nickname FROM game_players WHERE user_id = ?", (user_id,)).fetchone()
     return row[0] if row else None
+
+
+def timestamp():
+    return datetime.now(UTC).isoformat(timespec="microseconds")
+
+
+def join_board(conn, user_id):
+    """Give a player their pseudonym. Whatever they played before joining stays private."""
+    label = secrets.choice(("Guineu", "Lluna", "Estel", "Corall", "Brisa", "Onada"))
+    conn.execute("""
+        INSERT INTO game_players(user_id, nickname, since) VALUES (?, ?, ?)
+        ON CONFLICT(user_id) DO NOTHING
+    """, (user_id, f"{label} {secrets.token_hex(4).upper()}", timestamp()))
+
+
+def used_attempts(conn, user):
+    # Later days count too, so moving the profile's time zone back does not hand out new games.
+    return conn.execute(
+        "SELECT COUNT(*) FROM game_attempts WHERE user_id = ? AND day >= ?", (user["id"], user["today"]),
+    ).fetchone()[0]
 
 
 def allowance(conn, user):
     journal = conn.execute(
         "SELECT 1 FROM daily_entries WHERE user_id = ? AND date = ? AND complete = 1", (user["id"], user["today"]),
     ).fetchone() is not None
-    used = conn.execute(
-        "SELECT COUNT(*) FROM game_attempts WHERE user_id = ? AND day = ?", (user["id"], user["today"]),
-    ).fetchone()[0]
+    used = used_attempts(conn, user)
     allowed = BASE_ATTEMPTS + (JOURNAL_ATTEMPTS if journal else 0)
     return {"used": used, "allowed": allowed, "remaining": max(0, allowed - used), "journal": journal}
 
@@ -104,27 +122,15 @@ def start(body: Start, user: Player, conn: Db):
     """Spend one of today's attempts. It counts from the start, so leaving a game does not give it back."""
     allowed = allowance(conn, user)["allowed"]
     attempt = secrets.token_hex(16)
-    # A single statement, so two simultaneous requests cannot both take the last attempt.
+    # A single statement inside a write transaction, so simultaneous requests cannot both take the last attempt.
     spent = conn.execute("""
         INSERT INTO game_attempts(user_id, attempt, day, game)
-        SELECT ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM game_attempts WHERE user_id = ? AND day = ?) < ?
+        SELECT ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM game_attempts WHERE user_id = ? AND day >= ?) < ?
     """, (user["id"], attempt, user["today"], body.game, user["id"], user["today"], allowed))
     if not spent.rowcount:
         raise HTTPException(429, "Ja no et queden intents per avui.")
+    join_board(conn, user["id"])
     return {"attempt": attempt, "attempts": allowance(conn, user)}
-
-
-@router.put("/participation")
-def participate(body: Participation, user: Player, conn: Db):
-    if body.enabled:
-        label = secrets.choice(("Guineu", "Lluna", "Estel", "Corall", "Brisa", "Onada"))
-        conn.execute("""
-            INSERT INTO game_players(user_id, nickname) VALUES (?, ?)
-            ON CONFLICT(user_id) DO NOTHING
-        """, (user["id"], f"{label} {secrets.token_hex(4).upper()}"))
-    else:
-        conn.execute("DELETE FROM game_players WHERE user_id = ?", (user["id"],))
-    return {"nickname": nickname(conn, user["id"])}
 
 
 @router.get("/board")
@@ -139,13 +145,13 @@ def board(game: Game, mode: Mode, user: Player, conn: Db, daily: bool = False):
         SELECT score, day FROM game_results WHERE user_id = ? AND game = ? AND mode = ?
         AND (? IS NULL OR day = ?) ORDER BY played_at DESC LIMIT 5
     """, own_filter)
-    # Only opted-in players appear. Equal best scores share a place.
+    # Only what was played since joining is ranked. Equal best scores share a place.
     rows = conn.execute("""
         WITH best AS (
             SELECT p.nickname, p.user_id = ? AS mine, MAX(r.score) AS score
             FROM game_players p JOIN game_results r ON r.user_id = p.user_id
             JOIN users u ON u.id = p.user_id
-            WHERE u.demo = ? AND r.game = ? AND r.mode = ? AND (? IS NULL OR r.day = ?)
+            WHERE u.demo = ? AND r.played_at >= p.since AND r.game = ? AND r.mode = ? AND (? IS NULL OR r.day = ?)
             GROUP BY p.user_id
         ), ranked AS (
             SELECT *, RANK() OVER (ORDER BY score DESC) AS place,
@@ -180,7 +186,7 @@ def save(body: Result, user: Player, conn: Db):
     conn.execute("""
         INSERT INTO game_results(user_id, attempt, day, played_at, game, mode, score)
         VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, attempt) DO NOTHING
-    """, (user["id"], body.attempt, started["day"], datetime.now(UTC).isoformat(),
+    """, (user["id"], body.attempt, started["day"], timestamp(),
           body.game, body.mode, body.score))
     row = conn.execute("""
         SELECT game, mode, score FROM game_results WHERE user_id = ? AND attempt = ?
