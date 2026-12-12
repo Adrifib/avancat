@@ -9,6 +9,7 @@ import type { MedicationRequest, Message, ProContact, ProMe, ProReport, Relation
 import "../features/reports/reports.css";
 import Avatar from "../features/forum/Avatar";
 import AvatarPicker from "../features/forum/AvatarPicker";
+import { useLiveMessages } from "../features/care/useLiveMessages";
 
 const STATUS: Record<RelationDetail["status"], string> = {
   active: "Activa", pending: "Pendent", rejected: "Rebutjada", revoked: "Revocada",
@@ -80,114 +81,9 @@ function Invite({ onDone }: { onDone: () => void }) {
   );
 }
 
-/** Xat en directe: interval entre lectures, marge enrere del cursor i mida de pàgina del servidor. */
-const LIVE_MS = 1_500;
-const LIVE_OVERLAP_MS = 5_000;
-const LIVE_PAGE = 200;
-
-type Thread = { path: string; list: Message[] | null; error: string };
-const stamp = (value: string) => Date.parse(value) || 0;
-const byTime = (a: Message, b: Message) => stamp(a.created_at) - stamp(b.created_at) || a.id.localeCompare(b.id);
-
-/** Uneix per id (sense duplicats) i ordena per data: l'ordre d'arribada no importa. */
-function mergeMessages(current: Message[] | null, incoming: Message[]): Message[] {
-  if (!current) return [...new Map(incoming.map((item) => [item.id, item])).values()].sort(byTime);
-  const known = new Set(current.map(({ id }) => id));
-  const fresh = incoming.filter(({ id }) => !known.has(id));
-  return fresh.length ? [...current, ...fresh].sort(byTime) : current;
-}
-
-/**
- * Xat en directe sense push (mateix contracte que la fitxa del pacient): lectura incremental cada ~1,5 s sense
- * solapar peticions, immediata en tornar el focus o la connexió, aturada en amagar, tancar o perdre l'accés.
- * El cursor només avança amb lectures (mai amb un enviament) i es demana amb marge: duplicats fora per id.
- */
-function useLiveMessages(path: string, onLost: () => void) {
-  const [thread, setThread] = useState<Thread | null>(null);
-  const lost = useRef(onLost);
-  const poke = useRef<() => void>(() => undefined);
-  useEffect(() => { lost.current = onLost; }, [onLost]);
-
-  useEffect(() => {
-    let alive = true;
-    let cursor: number | null = null;
-    let inFlight: AbortController | null = null;
-    let again = false;
-    let timer: number | undefined;
-    const update = (change: (current: Thread | null) => Thread) =>
-      setThread((current) => change(current?.path === path ? current : null));
-    const schedule = (delay: number) => {
-      window.clearTimeout(timer);
-      if (alive) timer = window.setTimeout(() => void tick(), delay);
-    };
-
-    async function tick() {
-      if (!alive) return;
-      if (inFlight) { again = true; return; }
-      if (document.hidden) return; // es reprèn amb visibilitychange
-      const controller = new AbortController();
-      inFlight = controller;
-      again = false;
-      let more = false;
-      try {
-        const after = cursor === null ? "" : `?after=${encodeURIComponent(new Date(cursor - LIVE_OVERLAP_MS).toISOString())}`;
-        const incoming = await api<Message[]>(`${path}${after}`, { signal: controller.signal });
-        if (!alive) return;
-        const before = cursor;
-        for (const item of incoming) cursor = Math.max(cursor ?? 0, stamp(item.created_at));
-        more = incoming.length >= LIVE_PAGE && cursor !== before;
-        update((current) => ({ path, list: mergeMessages(current?.list ?? null, incoming), error: "" }));
-      } catch (failure) {
-        if (!alive) return;
-        // Sense accés (relació revocada o inexistent): es treu el xat antic i es torna a llegir la relació.
-        if (failure instanceof ApiError && [403, 404, 409].includes(failure.status)) {
-          alive = false;
-          update(() => ({ path, list: null, error: errorMessage(failure) }));
-          lost.current();
-          return;
-        }
-        update((current) => ({ path, list: current?.list ?? null, error: errorMessage(failure) }));
-      } finally {
-        if (inFlight === controller) inFlight = null;
-      }
-      schedule(again || more ? 0 : LIVE_MS);
-    }
-
-    const now = () => {
-      if (!alive || document.hidden) return;
-      window.clearTimeout(timer);
-      void tick();
-    };
-    poke.current = now;
-    document.addEventListener("visibilitychange", now);
-    window.addEventListener("focus", now);
-    window.addEventListener("online", now);
-    void tick();
-    return () => {
-      alive = false;
-      window.clearTimeout(timer);
-      inFlight?.abort();
-      document.removeEventListener("visibilitychange", now);
-      window.removeEventListener("focus", now);
-      window.removeEventListener("online", now);
-      poke.current = () => undefined;
-    };
-  }, [path]);
-
-  const current = thread?.path === path ? thread : null;
-  const add = useCallback((item: Message) => {
-    setThread((state) => ({ path, list: mergeMessages(state?.path === path ? state.list : null, [item]), error: "" }));
-  }, [path]);
-  const fail = useCallback((text: string) => {
-    setThread((state) => ({ path, list: state?.path === path ? state.list : null, error: text }));
-  }, [path]);
-  const retry = useCallback(() => poke.current(), []);
-  return { messages: current?.list ?? null, error: current?.error ?? "", add, fail, retry };
-}
-
 function Chat({ relation, onLost }: { relation: RelationDetail; onLost: () => void }) {
   const path = `/care/relations/${encodeURIComponent(relation.id)}/messages`;
-  const { messages, error, add, fail, retry } = useLiveMessages(path, onLost);
+  const { messages, error, add, fail, retry } = useLiveMessages<Message>(path, onLost);
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
   const list = useRef<HTMLOListElement>(null);
@@ -366,7 +262,7 @@ function Reports({ relation, onChange }: { relation: RelationDetail; onChange: (
   );
 }
 
-function Detail({ id, onChange, onGone }: { id: string; onChange: () => void; onGone: () => void }) {
+function Detail({ id, onChange, onGone }: { id: string; onChange: () => void; onGone: (id: string) => void }) {
   const { data: relation, error, loading, reload } = useLoad(() => api<RelationDetail>(`/pro/patients/${id}`), [id]);
   // Si el pacient la rebutja o la revoca, la fitxa deixa d'existir (404): es tanca i es refresca la llista.
   useEffect(() => { if (error) onChange(); }, [error, onChange]);
@@ -395,7 +291,7 @@ function Detail({ id, onChange, onGone }: { id: string; onChange: () => void; on
       setConfirm(false);
       setFailure(null);
       if (action !== "accept") {
-        onGone();
+        onGone(id);
         return;
       }
       await reload();
@@ -553,12 +449,19 @@ function Overview({ items, onOpen }: { items: RelationDetail[]; onOpen: (id: str
 
 export default function Patients({ me, onMe }: { me: ProMe; onMe: (me: ProMe) => void }) {
   const verified = me.badge === "verified_professional";
-  const { data, error, loading, reload } = useLoad(
+  const { data, error, loading, reload, setData } = useLoad(
     () => (verified ? api<RelationDetail[]>("/pro/patients") : Promise.resolve([] as RelationDetail[])), [verified],
   );
   const [selected, setSelected] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const refreshList = useCallback(() => { void reload(); }, [reload]);
+  // Relació rebutjada o finalitzada des de la web: surt de la llista a l'instant i es tanca la fitxa. La nova lectura
+  // invalida qualsevol resposta anterior encara en curs (useLoad només aplica la darrera), així no pot reaparèixer.
+  const gone = useCallback((id: string) => {
+    setData((current) => current && current.filter((item) => item.id !== id));
+    setSelected(null);
+    void reload();
+  }, [reload, setData]);
   useEffect(() => {
     if (!verified) return;
     const again = () => { if (document.visibilityState === "visible") void reload(); };
@@ -629,7 +532,7 @@ export default function Patients({ me, onMe }: { me: ProMe; onMe: (me: ProMe) =>
       </aside>
       <section className="pro-detail" aria-label="Fitxa del pacient">
         {selected ? <Detail key={selected} id={selected} onChange={refreshList}
-          onGone={() => { setSelected(null); void reload(); }} />
+          onGone={gone} />
           : <Overview items={data ?? []} onOpen={setSelected} />}
       </section>
     </div>
