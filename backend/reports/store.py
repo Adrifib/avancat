@@ -59,10 +59,10 @@ def ensure(conn, user_id, now=None):
     episodes = read_episodes(conn, user_id)
     username = _username(conn, user_id)
     stamp = now or _now()
-    disease = disease_of(profile)
+    disease = builder.profile_disease(profile)
 
-    # Abans de completar l'enquesta, un registre comú pot haver generat
-    # informes amb el domini per defecte. Conservar les URL ja compartides.
+    # En triar malaltia es refan els informes neutres, i els que una versió anterior va rotular com a EM sense
+    # enquesta passen a neutres. Es conserven les URL ja compartides.
     saved = conn.execute("""
         SELECT id, period_start, kind, episode_id FROM reports
         WHERE user_id = ? AND COALESCE(json_extract(data, '$.disease'), 'ms') != ?
@@ -174,7 +174,7 @@ def get(conn, user_id, report_id):
     if row is None:
         return None
     data = json.loads(row["data"])
-    if disease_of(data) != disease_of(_user(conn, user_id)):
+    if disease_of(data) != builder.profile_disease(_user(conn, user_id)):
         ensure(conn, user_id)
         row = conn.execute("SELECT * FROM reports WHERE id = ? AND user_id = ?", (report_id, user_id)).fetchone()
         if row is None:

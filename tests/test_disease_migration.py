@@ -16,6 +16,13 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
+from backend.core import catalog
+from backend.reports import builder
+
+try:
+    from tests.test_patologies_reports import document_text
+except ImportError:
+    from test_patologies_reports import document_text
 
 OLD_SCHEMA = """
     CREATE TABLE users (
@@ -258,6 +265,108 @@ class OldAccounts(unittest.TestCase):
         self.call(client, "metge", "PUT", "/care/relations/pendent", json={"action": "accept"})
         [relation] = self.call(client, "oberta", "GET", "/care/relations")
         self.assertEqual((relation["id"], relation["status"]), ("pendent", "active"))
+
+    # --- Informes ----------------------------------------------------------------------------------
+    def texts(self, client, key, prefix=""):
+        """Tot el que es llegeix de cada informe: llista, nom del fitxer i PDF."""
+        found = {}
+        for report in self.call(client, key, "GET", prefix + "/reports")["reports"]:
+            response = client.get(f"/api/v1{prefix}/reports/{report['id']}/pdf")
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(response.content.startswith(b"%PDF"))
+            found[report["id"]] = " ".join((report["title"], report["highlight"], response.headers["content-disposition"],
+                                            document_text(response.content)))
+        return found
+
+    def old_reports(self, key):
+        """Informes tal com els desava la versió anterior: text d'EM i cap camp de malaltia."""
+        monday = DAYS[-1] - timedelta(days=DAYS[-1].weekday() + 7)
+        day = {"date": monday.isoformat(), "values": {"fatigue": 2}}
+        episode = {"id": f"episodi-{key}", "start_at": f"{DAYS[0]}T08:00:00+00:00", "symptoms": ["vision"],
+                   "crisis_signs": ["vision_loss"], "reported_type": "relapse", "intensity": 2, "impact": 1}
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            conn.execute("UPDATE episodes SET reported_type = 'relapse', type_source = 'suspected', "
+                         "crisis_signs = '[\"vision_loss\"]', updated_at = ? WHERE id = ?", (STAMP, episode["id"]))
+            for data in (builder.weekly("riu", monday, [day], [], "Europe/Madrid"),
+                         builder.crisis("riu", episode, [day], "Europe/Madrid")):
+                del data["disease"], data["disease_label"]
+                crisis = data["kind"] == "crisis"
+                conn.execute("INSERT INTO reports VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                             (f"{data['kind']}-{key}", key, data["kind"], data["period"]["start"], data["period"]["end"],
+                              episode["id"] if crisis else None, STAMP if crisis else None, STAMP, json.dumps(data)))
+        return {f"weekly-{key}", f"crisis-{key}"}
+
+    def stored_reports(self, ids):
+        with closing(sqlite3.connect(self.path)) as conn:
+            return {row[0]: row for row in conn.execute("SELECT * FROM reports") if row[0] in ids}
+
+    def test_reports_do_not_name_a_disease_before_the_survey(self):
+        client = self.start()
+        saved = self.old_reports("oberta")
+        # Accés directe a una URL ja coneguda, sense passar abans per la llista.
+        for report in saved:
+            client.cookies.clear()
+            client.cookies.set("dema_session", self.token("oberta"))
+            response = client.get(f"/api/v1/reports/{report}/pdf")
+            text = document_text(response.content) + response.headers["content-disposition"]
+            self.assertIn("Malaltia encara no indicada", text)
+            self.assertNotRegex(text.casefold(), "esclerosi|brot|uhthoff")
+        # El professional amb permís llegeix el mateix text neutre.
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            conn.execute("UPDATE care_relations SET status = 'active', permissions = ? WHERE id = 'pendent'",
+                         (json.dumps(PERMISSIONS),))
+        neutral = self.texts(client, "oberta")
+        self.assertTrue(saved <= neutral.keys())
+        for text in (*neutral.values(), *self.texts(client, "metge", "/pro/patients/pendent").values()):
+            self.assertIn("Malaltia encara no indicada", text)
+            self.assertNotRegex(text.casefold(), "esclerosi|brot|uhthoff")
+        self.assertIn("Pèrdua de visió", neutral["crisis-oberta"])
+        # Tornar a consultar-los o reiniciar no els torna a generar.
+        stored = self.stored_reports(neutral)
+        client = self.start()
+        self.texts(client, "oberta")
+        self.assertEqual(self.stored_reports(neutral), stored)
+
+        survey = {"complete": True, "timezone": "Europe/Madrid", "disease": "ms"}
+        self.call(client, "oberta", "PUT", "/profile", json=survey)
+        # També per URL directa, abans de tornar a obrir la llista.
+        direct = document_text(client.get("/api/v1/reports/crisis-oberta/pdf").content)
+        self.assertIn("INFORME DE BROT", direct)
+        chosen = self.texts(client, "oberta")
+        self.assertEqual(chosen.keys(), neutral.keys())
+        for text in chosen.values():
+            self.assertIn("Esclerosi múltiple", text)
+            self.assertNotIn("encara no indicada", text)
+
+    def test_neutral_reports_take_any_chosen_disease(self):
+        for disease in catalog.DISEASES:
+            with self.subTest(disease), closing(sqlite3.connect(self.path)) as conn:
+                client = self.start()
+                with conn:
+                    conn.execute("UPDATE users SET profile = ? WHERE id = 'oberta'", (json.dumps(OPEN_PROFILE),))
+                    conn.execute("UPDATE daily_entries SET values_json = '{\"fatigue\": 2}' WHERE user_id = 'oberta'")
+                    conn.execute("UPDATE episodes SET symptoms = '[\"fatigue\"]', crisis_signs = '[\"other\"]' "
+                                 "WHERE user_id = 'oberta'")
+                neutral = self.texts(client, "oberta")
+                self.assertTrue(all("Malaltia encara no indicada" in text for text in neutral.values()))
+                self.call(client, "oberta", "PUT", "/profile",
+                          json={"complete": True, "timezone": "Europe/Madrid", "disease": disease})
+                chosen = self.texts(client, "oberta")
+                self.assertEqual(chosen.keys(), neutral.keys())
+                self.assertTrue(all(catalog.DISEASES[disease] in text for text in chosen.values()))
+
+    def test_old_ms_reports_are_kept_as_they_were(self):
+        client = self.start()
+        saved = self.old_reports("antiga")
+        before = self.stored_reports(saved)
+        for _ in range(2):
+            client = self.start()
+            texts = self.texts(client, "antiga")
+            self.assertTrue(saved <= texts.keys())
+            for text in texts.values():
+                self.assertIn("Esclerosi múltiple", text)
+            self.assertIn("INFORME DE BROT", texts["crisis-antiga"])
+            self.assertEqual(self.stored_reports(saved), before)
 
 
 if __name__ == "__main__":
