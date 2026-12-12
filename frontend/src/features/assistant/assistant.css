@@ -1,0 +1,12 @@
+.assistant { display: flex; flex-direction: column; gap: .75rem; margin: .75rem 0; padding: 1rem; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); }
+.assistant-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+.assistant-head h3 { margin: 0; font-size: 1.0625rem; }
+.assistant .note { margin: 0; }
+.assistant textarea { width: 100%; min-height: 6rem; resize: vertical; }
+.assistant-voice { display: flex; flex-direction: column; gap: .5rem; }
+.assistant-warning { margin: 0; padding: .5rem .75rem; border-radius: 12px; background: #fff4e5; color: #6b3b00; font-size: .9375rem; }
+.assistant-review { display: flex; flex-direction: column; gap: .75rem; }
+.assistant-findings, .assistant-notes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .75rem; }
+.assistant-findings li { padding-bottom: .75rem; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: .35rem; }
+.assistant .row { display: flex; flex-wrap: wrap; gap: .5rem; }
+.assistant-status { margin: 0; }
