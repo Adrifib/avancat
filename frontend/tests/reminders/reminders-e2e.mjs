@@ -58,6 +58,14 @@ const PERMISSION = (answer) => {
   };
 };
 
+async function openProfile(page) {
+  const menu = page.getByTestId("nav-menu");
+  const profile = page.getByTestId("nav-perfil");
+  await menu.or(profile).first().waitFor();
+  if (await menu.isVisible() && !await profile.isVisible()) await menu.click();
+  await profile.click();
+}
+
 async function open({ viewport = mobile, permission = "granted", scripts = [FAKE_PUSH] } = {}) {
   const context = await browser.newContext({ viewport, locale: "ca-ES" });
   if (permission === "granted") await context.grantPermissions(["notifications"], { origin });
@@ -67,7 +75,7 @@ async function open({ viewport = mobile, permission = "granted", scripts = [FAKE
   page.setDefaultTimeout(10_000);
   await page.goto(origin);
   await page.getByTestId("welcome-demo").click();
-  await page.getByTestId("nav-perfil").click();
+  await openProfile(page);
   return { context, page };
 }
 
@@ -122,7 +130,7 @@ async function run() {
     assert.equal((await status(context)).active, true);
     await layout(page, "mobil-activat");
     await page.reload();
-    await page.getByTestId("nav-perfil").click();
+    await openProfile(page);
     await state(page, "on");
     assert(await local(page));
   });
@@ -172,7 +180,7 @@ async function run() {
     await page.getByTestId("reminders-notice").filter({ hasText: "Preferències desades" }).waitFor();
     assert.deepEqual([(await status(context)).checkin, (await status(context)).messages], [true, false]);
     await page.reload();
-    await page.getByTestId("nav-perfil").click();
+    await openProfile(page);
     await state(page, "on");
     assert.equal(await messages.isChecked(), false);
     await messages.click();
@@ -232,7 +240,7 @@ async function run() {
   });
 
   await step("Desactivar ho treu del servidor i del navegador", async () => {
-    await page.getByTestId("nav-perfil").click();
+    await openProfile(page);
     await state(page, "on");
     await page.getByTestId("reminders-toggle").click();
     await state(page, "off");
@@ -250,7 +258,7 @@ async function run() {
     // Restoring consent remounts the private app on Avui. The old Perfil tab
     // is still clickable while the PUT is pending.
     await page.getByTestId("nav-avui").waitFor();
-    await page.getByTestId("nav-perfil").click();
+    await openProfile(page);
     await state(page, "off");
     assert.equal((await status(context)).active, false);
   });
@@ -262,7 +270,7 @@ async function run() {
     await page.getByTestId("welcome-demo").waitFor();
     await unsubscribed(page);
     await page.getByTestId("welcome-demo").click();
-    await page.getByTestId("nav-perfil").click();
+    await openProfile(page);
     await state(page, "off");
     assert.equal((await status(context)).active, false);
     await context.close();
