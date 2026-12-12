@@ -10,6 +10,8 @@ export type RelationDetail = {
   status: "pending" | "active" | "rejected" | "revoked";
   my_side: "patient" | "professional";
   counterpart: Author;
+  disease?: string | null;
+  disease_label?: string | null;
   requested_at: string;
   accepted_at: string | null;
   rejected_at: string | null;
