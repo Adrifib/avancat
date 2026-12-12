@@ -42,3 +42,64 @@ self.addEventListener("fetch", (event) => {
     })));
   }
 });
+
+// ---------- Widget de Windows (panell de Widgets): el pop amb la ratxa ----------
+// Només Windows admet widgets de PWA (camp "widgets" del manifest + Adaptive Cards).
+// Les dades es llegeixen de l'API amb la sessió (cookie) de l'usuari; mai es desen a la memòria cau.
+const WIDGET_TAG = "ratxa-pop";
+const localDay = (date = new Date()) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+const absolute = (path) => new URL(path, self.location.origin).href;
+
+async function widgetData() {
+  try {
+    const response = await fetch("/api/v1/daily", { credentials: "same-origin", cache: "no-store" });
+    if (!response.ok) throw new Error(String(response.status));
+    const journal = await response.json();
+    const streak = journal.streak?.current ?? 0;
+    const done = (journal.entries || []).some((entry) => entry.date === localDay() && entry.complete);
+    // Mateixa regla que l'app: 0 → trist; registre d'avui fet → feliç; si no → normal.
+    const mood = streak <= 0 ? "sad" : done ? "happy" : "normal";
+    const place = { normal: ["Right", "Center"], happy: ["Center", "Bottom"], sad: ["Left", "Center"] }[mood];
+    const caption = { normal: "Fes el registre d’avui", happy: "Registre fet! El pop està content", sad: "El pop et troba a faltar" }[mood];
+    return { background: absolute(`/widgets/${mood}.jpg`), streakText: `🔥 ${streak}`, caption, align: place[0], valign: place[1] };
+  } catch {
+    return { background: absolute("/widgets/normal.jpg"), streakText: "🔥", caption: "Obre l’app per veure la teva ratxa", align: "Right", valign: "Center" };
+  }
+}
+
+async function renderWidget(widget) {
+  const template = await (await fetch(widget.definition.msAcTemplate)).text();
+  const data = JSON.stringify(await widgetData());
+  await self.widgets.updateByInstanceId(widget.instanceId, { template, data });
+}
+
+async function renderAllWidgets() {
+  if (!self.widgets) return;
+  const widget = await self.widgets.getByTag(WIDGET_TAG);
+  if (widget) await Promise.all(widget.instances.map((instance) => renderWidget({ ...widget, instanceId: instance.id })));
+}
+
+self.addEventListener("widgetinstall", (event) => {
+  event.waitUntil((async () => {
+    await renderWidget(event.widget);
+    const interval = (event.widget.definition.update || 1800) * 1000;
+    if (self.registration.periodicSync) await self.registration.periodicSync.register(WIDGET_TAG, { minInterval: interval }).catch(() => undefined);
+  })());
+});
+self.addEventListener("widgetresume", (event) => event.waitUntil(renderWidget(event.widget)));
+self.addEventListener("widgetuninstall", (event) => {
+  event.waitUntil((async () => {
+    if (event.widget.instances.length <= 1 && self.registration.periodicSync) await self.registration.periodicSync.unregister(WIDGET_TAG).catch(() => undefined);
+  })());
+});
+self.addEventListener("widgetclick", (event) => {
+  if (event.action === "open") event.waitUntil(self.clients.openWindow("/"));
+});
+self.addEventListener("periodicsync", (event) => {
+  if (event.tag === WIDGET_TAG) event.waitUntil(renderAllWidgets());
+});
+// L'app avisa quan es desa el registre o canvia la ratxa.
+self.addEventListener("message", (event) => {
+  if (event.data?.type === "widgets:refresh") event.waitUntil(renderAllWidgets());
+});

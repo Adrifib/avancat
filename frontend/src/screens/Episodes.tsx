@@ -1,10 +1,10 @@
-import { Plus, X } from "lucide-react";
+import { BellRing, CheckCircle2, Plus, X } from "lucide-react";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { api, errorMessage, write } from "../api";
 import { formatDateTime, fromLocalInput, localDateTimeInput } from "../format";
 import { CRISIS_SIGNS } from "../types";
-import type { CatalogItem, CrisisSign, Episode, EpisodeInput, ReportedType, SymptomChange, TypeSource } from "../types";
+import type { CatalogItem, CrisisSign, Episode, EpisodeInput, RelationDetail, ReportedType, SymptomChange, TypeSource } from "../types";
 import { Button, Empty, ErrorState, Loading } from "../ui";
 import { useLoad } from "../ui/useLoad";
 import { useDialog } from "../ui/useDialog";
@@ -39,12 +39,60 @@ function payload(value: EpisodeInput): EpisodeInput {
 
 const crisisDraft = (): EpisodeInput => ({ ...blank(), intensity: 2, reported_type: "relapse", type_source: "suspected", crisis_signs: [] });
 
+function NotifyTeam({ episode, onDone }: { episode: Episode; onDone: () => void }) {
+  const { data } = useLoad(() => api<RelationDetail[]>("/care/relations"));
+  const [sent, setSent] = useState<string[]>([]);
+  const [failure, setFailure] = useState("");
+  const team = (data ?? []).filter((item) => item.status === "active");
+  const signs = (episode.crisis_signs ?? []).map((id) => CRISIS_SIGNS.find(([sign]) => sign === id)?.[1]).filter(Boolean);
+  const text = [
+    `He marcat un possible brot a l’app (inici: ${formatDateTime(episode.start_at)}).`,
+    signs.length ? `Signes nous: ${signs.join(", ").toLowerCase()}.` : "",
+    episode.notes ? `Què em passa: ${episode.notes}` : "",
+  ].filter(Boolean).join(" ");
+
+  async function notify(relation: RelationDetail) {
+    setFailure("");
+    try {
+      await write(`/care/relations/${encodeURIComponent(relation.id)}/messages`, { body: text }, "POST");
+      setSent((current) => [...current, relation.id]);
+    } catch (problem) {
+      setFailure(errorMessage(problem));
+    }
+  }
+
+  return (
+    <section className="card stack brot-notify" data-testid="brot-notify" aria-labelledby="brot-notify-title">
+      <h3 id="brot-notify-title" className="row" style={{ gap: ".4rem", margin: 0 }}><CheckCircle2 size={20} aria-hidden="true" />Brot desat</h3>
+      <p style={{ margin: 0 }}>S’ha generat l’informe del brot: el tens a Diari → «Informes mèdics». Els professionals amb qui comparteixes els informes el veuran com a pendent de llegir.</p>
+      {data && team.length === 0 && <p className="note" style={{ margin: 0 }}>Encara no tens cap professional associat. Ho pots fer a Perfil → Professionals associats.</p>}
+      {team.length > 0 && (
+        <>
+          <p style={{ margin: 0, fontWeight: 700 }}>Vols avisar ara el teu equip pel xat?</p>
+          <blockquote className="brot-message">{text}</blockquote>
+          <div className="row">
+            {team.map((relation) => sent.includes(relation.id)
+              ? <span key={relation.id} className="note" data-testid={`brot-notified-${relation.counterpart.username}`}>Avisat: {relation.counterpart.username}</span>
+              : <Button key={relation.id} variant="secondary" data-testid={`brot-notify-${relation.counterpart.username}`} onClick={() => void notify(relation)}>
+                  <BellRing size={18} aria-hidden="true" />Avisa {relation.counterpart.username}
+                </Button>)}
+          </div>
+        </>
+      )}
+      {failure && <ErrorState message={failure} />}
+      <Button variant="ghost" onClick={onDone}>D’acord</Button>
+    </section>
+  );
+}
+
 export default function Episodes({ catalog, onClose, crisis = false }: { catalog: CatalogItem[]; onClose: () => void; crisis?: boolean }) {
   const { data, error, loading, reload } = useLoad(() => api<Episode[]>("/episodes"));
   const [editing, setEditing] = useState<{ id: string | null; value: EpisodeInput } | null>(crisis ? { id: null, value: crisisDraft() } : null);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
+  // Després de desar un brot: proposa avisar l'equip sanitari pel xat (mai automàticament).
+  const [relapse, setRelapse] = useState<Episode | null>(null);
   const dialog = useDialog<HTMLDivElement>(onClose);
   const symptoms = catalog.filter((item) => item.category === "symptom");
   const label = (id: string) => catalog.find((item) => item.id === id)?.label ?? id;
@@ -59,7 +107,8 @@ export default function Episodes({ catalog, onClose, crisis = false }: { catalog
     setBusy(true);
     setFormError(null);
     try {
-      await write<Episode>(editing.id ? `/episodes/${editing.id}` : "/episodes", payload(editing.value), editing.id ? "PUT" : "POST");
+      const saved = await write<Episode>(editing.id ? `/episodes/${editing.id}` : "/episodes", payload(editing.value), editing.id ? "PUT" : "POST");
+      if (saved.reported_type === "relapse" || (saved.crisis_signs ?? []).length > 0) setRelapse(saved);
       setEditing(null);
       await reload();
     } catch (failure) {
@@ -88,15 +137,16 @@ export default function Episodes({ catalog, onClose, crisis = false }: { catalog
     <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="episodes-title" ref={dialog}>
       <div className="sheet-body stack">
         <header className="sheet-head">
-          <h2 id="episodes-title" tabIndex={-1}>Episodis d’empitjorament</h2>
+          <h2 id="episodes-title" tabIndex={-1}>{crisis && editing && !editing.id ? "Marcar un possible brot" : "Episodis d’empitjorament"}</h2>
           <Button variant="ghost" className="btn-icon" onClick={onClose} aria-label="Tanca"><X size={22} aria-hidden="true" /></Button>
         </header>
         <p className="note safety">Si l’episodi és important o persisteix, contacta amb el teu equip sanitari. En una emergència a Espanya, truca al 112.</p>
+        {relapse && !value && <NotifyTeam episode={relapse} onDone={() => setRelapse(null)} />}
         {value ? (
           <form className="stack" onSubmit={save}>
             <fieldset className="choice crisis-box" data-testid="episode-crisis">
               <legend>Creus que és un brot?</legend>
-              <p className="muted" style={{ margin: 0 }}>Marca-ho si tens signes nous o molt més forts que dures més de 24 hores. Genera un informe de crisi per al teu equip. No canvia la xifra de la previsió.</p>
+              <p className="muted" style={{ margin: 0 }}>Marca-ho si tens signes nous o molt més forts que duren més de 24 hores. No canvia la xifra de la previsió. Genera un informe del brot (PDF) que trobaràs a Diari i que veu el teu equip si li comparteixes els informes.</p>
               <div className="chips">
                 <button type="button" className={`chip ${value.reported_type === "relapse" ? "chip-on" : ""}`} aria-pressed={value.reported_type === "relapse"}
                   data-testid="episode-crisis-yes"
@@ -112,6 +162,11 @@ export default function Episodes({ catalog, onClose, crisis = false }: { catalog
                     onClick={() => set({ crisis_signs: on ? (value.crisis_signs ?? []).filter((sign) => sign !== id) : [...(value.crisis_signs ?? []), id as CrisisSign] })}>{text}</button>;
                 })}
               </div>
+              <label className="field" style={{ marginTop: ".5rem" }}>Explica què et passa (opcional)
+                <textarea aria-label="Explica què et passa" data-testid="episode-crisis-notes" rows={3} maxLength={500} value={value.notes}
+                  placeholder="P. ex. des d’ahir al matí veig borrós de l’ull dret i noto formigueig a la mà."
+                  onChange={(event) => set({ notes: event.target.value })} />
+              </label>
               <p className="note safety" style={{ margin: 0 }}>Si de cop perds la visió, la força o la parla, truca al 112.</p>
             </fieldset>
             <label className="field">Inici

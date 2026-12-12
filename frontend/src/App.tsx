@@ -13,6 +13,7 @@ import Onboarding from "./screens/Onboarding";
 import Today from "./screens/Today";
 import Voice, { voiceSupported } from "./screens/Voice";
 import Welcome from "./screens/Welcome";
+import { refreshHomeWidget } from "./widgetBridge";
 import type { CatalogItem, Daily, Journal, Session, VoiceStatus } from "./types";
 import { Button, ErrorState, Loading } from "./ui";
 import { useDialog } from "./ui/useDialog";
@@ -65,6 +66,12 @@ function Private({ session, onSession }: { session: Session; onSession: (session
   }, [health, session.today, onSession]);
 
   useEffect(() => { void loadBasics(); }, [loadBasics, version]);
+
+  // El widget de la pantalla d'inici (pop amb la ratxa) es refresca quan canvia la ratxa o el registre d'avui.
+  const doneToday = !!todayEntry?.complete;
+  useEffect(() => {
+    if (streak != null) refreshHomeWidget(streak, doneToday, session.today);
+  }, [streak, doneToday, session.today]);
 
   // La comunitat no fa servir dades de salut: es manté encara que es retiri aquest permís.
   const tabs = health ? TABS : TABS.filter((item) => item.id === "perfil" || item.id === "comunitat");

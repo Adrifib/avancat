@@ -118,6 +118,7 @@ async function run(browser, origin) {
     assert.equal(await p("episode-crisis-yes").getAttribute("aria-pressed"), "true");
     await p("sign-hearing_loss").click();
     await p("sign-double_vision").click();
+    await p("episode-crisis-notes").fill("Des d’aquest matí sento poc per l’orella esquerra. (fictici)");
     await noOverflow("Marcar un brot");
     const [saved] = await Promise.all([
       patient.waitForResponse((response) => response.url() === apiUrl("/episodes") && response.request().method() === "POST"),
@@ -128,10 +129,22 @@ async function run(browser, origin) {
     assert.deepEqual(episode.crisis_signs, ["hearing_loss", "double_vision"]);
     assert.equal(episode.reported_type, "relapse");
     await p(`episode-signs-${episode.id}`).getByText("Pèrdua d’audició, Visió doble", { exact: false }).waitFor();
+    // Després de desar: avís opcional a l'equip pel xat, amb els signes i el que explica el pacient.
+    await p("brot-notify").getByText("Brot desat", { exact: true }).waitFor();
+    await noOverflow("Avisar l’equip");
+    const [sent] = await Promise.all([
+      patient.waitForResponse((response) => response.url().endsWith("/messages") && response.request().method() === "POST"),
+      p("brot-notify-serra_neurologia").click(),
+    ]);
+    const message = await sent.json();
+    assert.match(message.body, /possible brot/);
+    assert.match(message.body, /pèrdua d’audició, visió doble/);
+    assert.match(message.body, /orella esquerra/);
+    await p("brot-notified-serra_neurologia").waitFor();
     await patient.getByRole("button", { name: "Tanca", exact: true }).click();
   });
 
-  await step("Diari: informes en PDF del més recent al més antic, amb la crisi nova", async () => {
+  await step("Diari: informes en PDF del més recent al més antic, amb el brot nou", async () => {
     await p("nav-diari").click();
     const list = p("reports");
     await list.scrollIntoViewIfNeeded();

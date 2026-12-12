@@ -25,6 +25,8 @@ CLOSED_STATUSES = ("denied", "withdrawn")
 
 MAX_CENTS = 100_000_000  # 1.000.000 EUR per registre
 MAX_TEXT = 200
+MAX_TITLE = 80
+MAX_OUTCOME = 40
 MAX_LINKS = 10
 MIN_DATE = date(2000, 1, 1)
 MAX_PLANNED_DATE_YEARS = 5
@@ -104,6 +106,65 @@ SCHEMA = (
         PRIMARY KEY (user_id, idempotency_key)
     )
     """,
+    # Foto del tiquet d'una despesa (una per despesa). Es guarda dins SQLite per
+    # mantenir l'esborrat en cascada del compte i de la despesa.
+    """
+    CREATE TABLE IF NOT EXISTS cost_receipts (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        expense_id TEXT NOT NULL,
+        mime TEXT NOT NULL CHECK (mime IN ('image/jpeg','image/png','image/webp','application/pdf')),
+        data BLOB NOT NULL,
+        size INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, expense_id),
+        FOREIGN KEY (user_id, expense_id) REFERENCES cost_expenses(user_id, id) ON DELETE CASCADE
+    )
+    """,
+    # Càrrega de cures: hores de cura no remunerada (familiars, parella, amics).
+    """
+    CREATE TABLE IF NOT EXISTS cost_care_logs (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        date TEXT NOT NULL,
+        minutes INTEGER NOT NULL CHECK (minutes > 0 AND minutes <= 1440),
+        carer TEXT NOT NULL DEFAULT '',
+        task TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE (user_id, id)
+    )
+    """,
+    # Ingressos perduts per la malaltia (baixes, reducció de jornada, etc.).
+    """
+    CREATE TABLE IF NOT EXISTS cost_income_losses (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        date TEXT NOT NULL,
+        amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+        reason TEXT NOT NULL,
+        person TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE (user_id, id)
+    )
+    """,
+    # Justificant d'un ingrés perdut (nòmina, baixa, carta de l'empresa): imatge o PDF.
+    """
+    CREATE TABLE IF NOT EXISTS cost_income_docs (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        income_id TEXT NOT NULL,
+        mime TEXT NOT NULL CHECK (mime IN ('image/jpeg','image/png','image/webp','application/pdf')),
+        data BLOB NOT NULL,
+        size INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, income_id),
+        FOREIGN KEY (user_id, income_id) REFERENCES cost_income_losses(user_id, id) ON DELETE CASCADE
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS cost_care_user ON cost_care_logs(user_id, date)",
+    "CREATE INDEX IF NOT EXISTS cost_income_user ON cost_income_losses(user_id, date)",
     "CREATE INDEX IF NOT EXISTS cost_expenses_user ON cost_expenses(user_id, date)",
     "CREATE INDEX IF NOT EXISTS cost_aids_user ON cost_aids(user_id, applied_on)",
     "CREATE INDEX IF NOT EXISTS cost_payments_user ON cost_payments(user_id, date)",
@@ -113,10 +174,36 @@ SCHEMA = (
 )
 
 
+# Columnes afegides després de la v1. Les bases prèvies les reben en arrencar
+# (ALTER TABLE ... ADD COLUMN), sense perdre dades.
+_ADDED_COLUMNS = (
+    ("cost_expenses", "title", "TEXT NOT NULL DEFAULT ''"),
+    ("cost_aids", "assessed_on", "TEXT"),
+    ("cost_aids", "pia_on", "TEXT"),
+    ("cost_aids", "outcome", "TEXT NOT NULL DEFAULT ''"),
+)
+
+
+def _allow_pdf_receipts(conn: sqlite3.Connection) -> None:
+    """Les primeres bases de `cost_receipts` només admetien imatges: es refà la taula amb PDF."""
+    found = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'cost_receipts'").fetchone()
+    if found is None or "application/pdf" in found[0]:
+        return
+    conn.execute("ALTER TABLE cost_receipts RENAME TO cost_receipts_old")
+    conn.execute(next(statement for statement in SCHEMA if "CREATE TABLE IF NOT EXISTS cost_receipts" in statement))
+    conn.execute("INSERT INTO cost_receipts SELECT user_id, expense_id, mime, data, size, created_at FROM cost_receipts_old")
+    conn.execute("DROP TABLE cost_receipts_old")
+
+
 def schema(conn: sqlite3.Connection) -> None:
     """Crea les taules de costos. No fa commit (ho fa qui inicialitza)."""
     for statement in SCHEMA:
         conn.execute(statement)
+    _allow_pdf_receipts(conn)
+    for table, column, ddl in _ADDED_COLUMNS:
+        existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        if column not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
 
 
 # ---------------------------------------------------------------------------
@@ -206,14 +293,14 @@ def _choice(value: Any, options: tuple, message: str) -> str:
     return value
 
 
-def _text(value: Any) -> str:
+def _text(value: Any, limit: int = MAX_TEXT, label: str = "La descripció") -> str:
     if value is None:
         return ""
     if not isinstance(value, str):
-        fail("La descripció ha de ser text.")
+        fail(f"{label} ha de ser text.")
     value = value.strip()
-    if len(value) > MAX_TEXT:
-        fail(f"La descripció pot tenir com a màxim {MAX_TEXT} caràcters.")
+    if len(value) > limit:
+        fail(f"{label} pot tenir com a màxim {limit} caràcters.")
     return value
 
 
@@ -237,18 +324,35 @@ def _links(conn: sqlite3.Connection, user_id: str) -> dict[str, list[str]]:
     return result
 
 
-def _expense_out(row: dict, links: dict[str, list[str]]) -> dict:
+def _receipts(conn: sqlite3.Connection, user_id: str) -> dict[str, str]:
+    return {row["expense_id"]: row["mime"] for row in rows(
+        conn, "SELECT expense_id, mime FROM cost_receipts WHERE user_id = ?", (user_id,))}
+
+
+def file_kind(mime: str | None) -> str | None:
+    """`image`, `pdf` o None: el frontend tria miniatura o enllaç."""
+    if not mime:
+        return None
+    return "pdf" if mime == "application/pdf" else "image"
+
+
+def _expense_out(row: dict, links: dict[str, list[str]], receipts: dict[str, str] | None = None) -> dict:
+    receipts = receipts or {}
     return {
         "id": row["id"], "date": row["date"], "category": row["category"],
-        "amount_cents": int(row["amount_cents"]), "description": row["description"] or "",
+        "amount_cents": int(row["amount_cents"]), "title": row.get("title") or "",
+        "description": row["description"] or "",
         "status": row["status"], "aid_ids": list(links.get(row["id"], [])),
+        "has_receipt": row["id"] in receipts,
+        "receipt_kind": file_kind(receipts.get(row["id"])),
     }
 
 
 def _aid_out(row: dict) -> dict:
     return {
         "id": row["id"], "type": row["type"], "applied_on": row["applied_on"],
-        "status": row["status"], "resolved_on": row["resolved_on"],
+        "assessed_on": row.get("assessed_on"), "status": row["status"], "resolved_on": row["resolved_on"],
+        "pia_on": row.get("pia_on"), "outcome": row.get("outcome") or "",
         "expected_cents": None if row["expected_cents"] is None else int(row["expected_cents"]),
         "description": row["description"] or "",
     }
@@ -263,7 +367,8 @@ def _payment_out(row: dict) -> dict:
 
 def list_expenses(conn: sqlite3.Connection, user_id: str) -> list[dict]:
     links = _links(conn, user_id)
-    return [_expense_out(row, links) for row in rows(
+    receipts = _receipts(conn, user_id)
+    return [_expense_out(row, links, receipts) for row in rows(
         conn, "SELECT * FROM cost_expenses WHERE user_id = ? ORDER BY date DESC, created_at DESC, id",
         (user_id,))]
 
@@ -289,7 +394,8 @@ def get_expense(conn: sqlite3.Connection, user_id: str, item_id: Any) -> dict:
     links = {found[0]["id"]: [r["aid_id"] for r in rows(
         conn, "SELECT aid_id FROM cost_expense_aids WHERE user_id = ? AND expense_id = ? ORDER BY aid_id",
         (user_id, found[0]["id"]))]}
-    return _expense_out(found[0], links)
+    has = rows(conn, "SELECT mime FROM cost_receipts WHERE user_id = ? AND expense_id = ?", (user_id, found[0]["id"]))
+    return _expense_out(found[0], links, {found[0]["id"]: has[0]["mime"]} if has else {})
 
 
 def get_aid(conn: sqlite3.Connection, user_id: str, item_id: Any) -> dict:
@@ -349,7 +455,8 @@ def _parse_expense(conn: sqlite3.Connection, user_id: str, payload: Any, today: 
         if len(owned) != len(aid_ids):
             fail("Alguna ajuda vinculada no existeix.", 404)
     return {"date": when.isoformat(), "category": category, "amount_cents": amount,
-            "description": _text(data.get("description")), "status": status, "aid_ids": sorted(aid_ids)}
+            "title": _text(data.get("title"), MAX_TITLE, "El nom"),
+            "description": _text(data.get("description"), 500), "status": status, "aid_ids": sorted(aid_ids)}
 
 
 def _check_expense_payments(conn: sqlite3.Connection, user_id: str, expense_id: str, data: dict) -> None:
@@ -377,10 +484,10 @@ def create_expense(conn: sqlite3.Connection, user_id: str, payload: Any, today: 
     data = _parse_expense(conn, user_id, payload, today)
     item_id, stamp = new_id(), now_utc()
     conn.execute(
-        "INSERT INTO cost_expenses (id, user_id, date, category, amount_cents, description, status, "
-        "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (item_id, user_id, data["date"], data["category"], data["amount_cents"], data["description"],
-         data["status"], stamp, stamp))
+        "INSERT INTO cost_expenses (id, user_id, date, category, amount_cents, title, description, status, "
+        "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (item_id, user_id, data["date"], data["category"], data["amount_cents"], data["title"],
+         data["description"], data["status"], stamp, stamp))
     _write_links(conn, user_id, item_id, data["aid_ids"])
     return get_expense(conn, user_id, item_id)
 
@@ -391,10 +498,10 @@ def update_expense(conn: sqlite3.Connection, user_id: str, item_id: str, payload
     data = _parse_expense(conn, user_id, payload, today)
     _check_expense_payments(conn, user_id, current["id"], data)
     conn.execute(
-        "UPDATE cost_expenses SET date = ?, category = ?, amount_cents = ?, description = ?, status = ?, "
-        "updated_at = ? WHERE user_id = ? AND id = ?",
-        (data["date"], data["category"], data["amount_cents"], data["description"], data["status"],
-         now_utc(), user_id, current["id"]))
+        "UPDATE cost_expenses SET date = ?, category = ?, amount_cents = ?, title = ?, description = ?, "
+        "status = ?, updated_at = ? WHERE user_id = ? AND id = ?",
+        (data["date"], data["category"], data["amount_cents"], data["title"], data["description"],
+         data["status"], now_utc(), user_id, current["id"]))
     _write_links(conn, user_id, current["id"], data["aid_ids"])
     return get_expense(conn, user_id, current["id"])
 
@@ -435,8 +542,29 @@ def _parse_aid(payload: Any, today: date) -> dict:
     expected = data.get("expected_cents")
     if expected is not None:
         expected = _cents(expected, "L’import previst ha de ser un nombre enter de cèntims.", allow_zero=True)
+    # Fites opcionals del tràmit: valoració (entrevista o visita de l'equip) i,
+    # a la dependència, l'aprovació del Programa Individual d'Atenció (PIA).
+    assessed = None
+    if data.get("assessed_on") not in (None, ""):
+        assessed = parse_date(data.get("assessed_on"), "La data de valoració no és vàlida.")
+        if assessed < applied or assessed > today:
+            fail("La data de valoració ha de ser entre la sol·licitud i avui.")
+        if resolved is not None and assessed > resolved:
+            fail("La data de valoració no pot ser posterior a la resolució.")
+    pia = None
+    if data.get("pia_on") not in (None, ""):
+        pia = parse_date(data.get("pia_on"), "La data del PIA no és vàlida.")
+        if kind != "dependence":
+            fail("El PIA només s’aplica a la dependència.")
+        if status != "approved" or resolved is None:
+            fail("El PIA només es pot registrar amb el grau reconegut (ajuda aprovada).")
+        if pia < resolved or pia > today:
+            fail("La data del PIA ha de ser entre la resolució i avui.")
     return {"type": kind, "applied_on": applied.isoformat(), "status": status,
             "resolved_on": resolved.isoformat() if resolved else None, "expected_cents": expected,
+            "assessed_on": assessed.isoformat() if assessed else None,
+            "pia_on": pia.isoformat() if pia else None,
+            "outcome": _text(data.get("outcome"), MAX_OUTCOME, "El resultat"),
             "description": _text(data.get("description"))}
 
 
@@ -446,9 +574,11 @@ def create_aid(conn: sqlite3.Connection, user_id: str, payload: Any, today: date
     item_id, stamp = new_id(), now_utc()
     conn.execute(
         "INSERT INTO cost_aids (id, user_id, type, applied_on, status, resolved_on, expected_cents, "
-        "description, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "description, assessed_on, pia_on, outcome, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (item_id, user_id, data["type"], data["applied_on"], data["status"], data["resolved_on"],
-         data["expected_cents"], data["description"], stamp, stamp))
+         data["expected_cents"], data["description"], data["assessed_on"], data["pia_on"], data["outcome"],
+         stamp, stamp))
     return get_aid(conn, user_id, item_id)
 
 
@@ -464,9 +594,10 @@ def update_aid(conn: sqlite3.Connection, user_id: str, item_id: str, payload: An
             fail("La resolució no pot ser posterior als cobraments ja registrats.", 409)
     conn.execute(
         "UPDATE cost_aids SET type = ?, applied_on = ?, status = ?, resolved_on = ?, expected_cents = ?, "
-        "description = ?, updated_at = ? WHERE user_id = ? AND id = ?",
+        "description = ?, assessed_on = ?, pia_on = ?, outcome = ?, updated_at = ? WHERE user_id = ? AND id = ?",
         (data["type"], data["applied_on"], data["status"], data["resolved_on"], data["expected_cents"],
-         data["description"], now_utc(), user_id, current["id"]))
+         data["description"], data["assessed_on"], data["pia_on"], data["outcome"], now_utc(), user_id,
+         current["id"]))
     return get_aid(conn, user_id, current["id"])
 
 
@@ -595,5 +726,11 @@ def delete_payment(conn: sqlite3.Connection, user_id: str, item_id: str) -> None
 
 
 def export_data(conn: sqlite3.Connection, user_id: str) -> dict:
+    from . import burden
+
     return {"expenses": list_expenses(conn, user_id), "aids": list_aids(conn, user_id),
-            "payments": list_payments(conn, user_id)}
+            "payments": list_payments(conn, user_id),
+            "care_logs": burden.list_care_logs(conn, user_id),
+            "income_losses": burden.list_income_losses(conn, user_id),
+            "receipts": burden.list_receipts_meta(conn, user_id),
+            "income_documents": burden.list_income_docs_meta(conn, user_id)}

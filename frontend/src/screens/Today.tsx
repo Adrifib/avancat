@@ -233,6 +233,13 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
         </>
       )}
 
+      {/* Marcar un possible brot: visible sempre, just després de la previsió. */}
+      <section className="card brot-card" aria-labelledby="brot-card-title" data-testid="brot-card">
+        <h2 id="brot-card-title" className="section-title"><Zap size={20} aria-hidden="true" />Tens signes nous?</h2>
+        <p style={{ margin: 0 }}>Si notes alguna cosa nova o molt més forta que dura més de 24 hores (visió, força, equilibri, formigueig…), marca-ho com a possible brot. Hi indiques els signes i què et passa; es genera un informe del brot i pots avisar el teu equip pel xat.</p>
+        <Button data-testid="crisis-open" onClick={() => onEpisodes(true)}><Zap size={20} aria-hidden="true" />Crec que tinc un brot</Button>
+      </section>
+
       {/* Equip sanitari: després de la previsió, abans del registre. */}
       <CareCard />
 
@@ -300,7 +307,6 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
       {/* 9. Episodis d'empitjorament */}
       <div className="row">
         <Button variant="secondary" data-testid="episodes-open" onClick={() => onEpisodes()}><Activity size={20} aria-hidden="true" />Registrar un empitjorament</Button>
-        <Button variant="secondary" data-testid="crisis-open" onClick={() => onEpisodes(true)}><Zap size={20} aria-hidden="true" />Crec que tinc un brot</Button>
       </div>
 
       {data && data.pending.length > 0 && (

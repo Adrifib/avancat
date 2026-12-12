@@ -129,7 +129,7 @@
 
 .costs-tabs {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(5.5rem, 1fr));
   gap: 0.25rem;
   padding: 0.25rem;
   border-radius: 0.75rem;
@@ -178,7 +178,7 @@
 .costs-form { display: grid; gap: 0.75rem; }
 .costs-form-title { font-weight: 700; font-size: 1.05rem; }
 .costs-field { display: grid; gap: 0.25rem; font-weight: 600; }
-.costs-field input, .costs-field select {
+.costs-field input, .costs-field select, .costs-field textarea {
   min-height: 44px;
   padding: 0.5rem 0.75rem;
   border: 1.5px solid var(--costs-line);
@@ -219,3 +219,123 @@
 .costs-tab[aria-pressed="true"] { box-shadow: var(--shadow-soft), inset 0 0 0 1.5px var(--costs-accent); }
 .costs-card { border-radius: 18px; padding: .85rem 1rem; }
 .costs-hero .costs-note { color: #eef5fc; }
+
+/* Càrrega durant l'espera: diners, ingressos perduts i hores de cura */
+.costs-burden {
+  display: grid;
+  gap: 0.6rem;
+  padding: 1rem;
+  border-radius: 20px;
+  border: 1px solid var(--costs-line);
+  background: var(--costs-surface);
+  box-shadow: var(--shadow-soft);
+}
+.costs-burden-parts { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
+.costs-burden-parts li, .costs-burden-total { display: flex; justify-content: space-between; gap: 0.75rem; align-items: baseline; }
+.costs-burden-parts span { color: var(--costs-muted); }
+.costs-burden-total { padding-top: 0.5rem; border-top: 1px solid var(--costs-line); font-size: 1.1rem; }
+.costs-burden-total strong { font-size: 1.35rem; }
+
+/* Fases del tràmit */
+.costs-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
+.costs-step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1.25rem minmax(0, 1fr) auto;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.3rem 0;
+  font-size: 0.95rem;
+}
+.costs-step::before {
+  content: "";
+  position: absolute;
+  left: calc(0.625rem - 1px);
+  top: 50%;
+  height: 100%;
+  border-left: 2px solid var(--costs-line);
+}
+.costs-step:last-child::before { display: none; }
+.costs-step-dot {
+  position: relative;
+  z-index: 1;
+  width: 0.9rem;
+  height: 0.9rem;
+  margin: 0 auto;
+  border-radius: 50%;
+  border: 2px solid var(--costs-line);
+  background: var(--costs-surface);
+}
+.costs-step-done .costs-step-dot { background: var(--costs-accent); border-color: var(--costs-accent); }
+.costs-step-done::before { border-left-color: var(--costs-accent); }
+.costs-step-current .costs-step-dot { border-color: var(--costs-focus); box-shadow: 0 0 0 4px rgba(27, 79, 209, 0.18); }
+.costs-step-current .costs-step-label { font-weight: 700; }
+.costs-step-todo .costs-step-label, .costs-step-date { color: var(--costs-muted); }
+.costs-step-date { font-size: 0.85rem; white-space: nowrap; }
+
+.costs-wait { display: grid; gap: 0.3rem; }
+.costs-wait-track { position: relative; height: 0.6rem; border-radius: 999px; background: var(--costs-soft); }
+.costs-wait-fill { display: block; height: 100%; border-radius: 999px; background: var(--grad-lavender, #a8c9ed); }
+.costs-wait-over { background: linear-gradient(90deg, #a8c9ed, #c2566a); }
+.costs-wait-mark { position: absolute; top: -0.2rem; bottom: -0.2rem; width: 2px; background: var(--costs-ink); }
+.costs-wait-text { font-size: 0.9rem; color: var(--costs-muted); }
+.costs-wait-text-over { color: var(--costs-danger); font-weight: 600; }
+.costs-next {
+  padding: 0.6rem 0.75rem;
+  border-radius: 12px;
+  background: var(--costs-soft);
+  font-size: 0.92rem;
+  line-height: 1.4;
+}
+
+/* Guia dels tràmits */
+.costs-guide {
+  border: 1px solid var(--costs-line);
+  border-radius: 18px;
+  background: var(--costs-surface);
+  box-shadow: var(--shadow-soft);
+}
+.costs-guide summary { min-height: 48px; padding: 0.75rem 1rem; font-weight: 700; cursor: pointer; display: flex; align-items: center; }
+.costs-guide-body { display: grid; gap: 0.5rem; padding: 0 1rem 1rem; line-height: 1.45; font-size: 0.95rem; }
+.costs-guide-body h3 { margin: 0.5rem 0 0; font-size: 1rem; }
+.costs-guide-body ol, .costs-guide-body ul { margin: 0; padding-left: 1.25rem; display: grid; gap: 0.3rem; }
+
+.costs-export { display: grid; gap: 0.35rem; }
+
+/* Tiquets i formularis nous */
+.costs-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
+.costs-field textarea { resize: vertical; min-height: 4.5rem; }
+.costs-file { position: relative; display: inline-flex; align-items: center; overflow: hidden; }
+.costs-file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.costs-file:focus-within { outline: 3px solid var(--costs-focus); outline-offset: 2px; }
+.costs-receipt {
+  display: inline-flex;
+  gap: 0.6rem;
+  align-items: center;
+  margin-top: 0.35rem;
+  color: var(--costs-accent);
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+.costs-receipt img, .costs-receipt-preview {
+  width: 3.5rem;
+  height: 3.5rem;
+  object-fit: cover;
+  border-radius: 10px;
+  border: 1px solid var(--costs-line);
+  background: var(--costs-soft);
+}
+.costs-receipt-preview { width: 6rem; height: 6rem; }
+.costs-receipt-pdf {
+  display: inline-grid;
+  place-items: center;
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: 10px;
+  border: 1px solid var(--costs-line);
+  background: var(--danger-soft, #fbeef1);
+  color: var(--costs-danger);
+  font-weight: 800;
+  font-size: 0.85rem;
+  flex: none;
+}
