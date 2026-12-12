@@ -1,7 +1,7 @@
 import { Check, Mic, Square, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ApiError, api, errorMessage, write } from "../api";
-import { EMOJI, GROUPS, optionsFor } from "../symptoms";
+import { EMOJI, GROUPS, SHORT, optionsFor } from "../symptoms";
 import type { CatalogItem, Daily, Session, Values, VoiceResult, VoiceStatus } from "../types";
 import { Button, ErrorState, Loading } from "../ui";
 import { useDialog } from "../ui/useDialog";
@@ -45,6 +45,9 @@ export default function Voice({ session, catalog, existing, status, onSaved, onC
   const request = useRef<AbortController | null>(null);
   // Each recording attempt gets a number; anything that finishes for an older one is ignored.
   const attempt = useRef(0);
+  const meter = useRef<HTMLSpanElement>(null);
+  // While listening it is a small panel at the bottom, so the options on the page stay in sight.
+  const compact = step.kind === "starting" || step.kind === "recording" || step.kind === "processing";
 
   function release() {
     attempt.current += 1;
@@ -136,6 +139,35 @@ export default function Voice({ session, catalog, existing, status, onSaved, onC
     if (step.kind === "recording" && seconds >= status.max_seconds) stop();
   });
 
+  // Bring the daily options into view: they tell the person what they can talk about.
+  useEffect(() => {
+    document.getElementById("registre")?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, []);
+
+  // The bars follow the microphone level, so it is visible that the app is listening.
+  useEffect(() => {
+    const stream = recorder.current?.stream;
+    if (step.kind !== "recording" || !stream || !window.AudioContext) return;
+    const context = new AudioContext();
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 512;
+    context.createMediaStreamSource(stream).connect(analyser);
+    void context.resume();
+    const samples = new Uint8Array(analyser.fftSize);
+    let frame = 0;
+    const draw = () => {
+      analyser.getByteTimeDomainData(samples);
+      const power = samples.reduce((sum, sample) => sum + (sample - 128) ** 2, 0) / samples.length;
+      meter.current?.style.setProperty("--level", Math.min(1, Math.sqrt(power) / 48).toFixed(2));
+      frame = requestAnimationFrame(draw);
+    };
+    draw();
+    return () => {
+      cancelAnimationFrame(frame);
+      void context.close();
+    };
+  }, [step.kind]);
+
   // Keep keyboard and screen-reader focus inside the sheet when its content changes.
   useEffect(() => {
     dialog.current?.querySelector<HTMLElement>("h2")?.focus();
@@ -189,9 +221,12 @@ export default function Voice({ session, catalog, existing, status, onSaved, onC
   }
 
   return (
-    <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="voice-title" ref={dialog}>
-      <div className="sheet-body stack voice" data-testid="voice-sheet">
+    <div className={compact ? "voice-dock" : "sheet voice-sheet"} role="dialog" aria-modal={!compact} aria-labelledby="voice-title" ref={dialog}>
+      <div className={`${compact ? "voice-dock-body" : "sheet-body"} stack voice`} data-testid="voice-sheet">
         <header className="sheet-head">
+          {step.kind === "recording" && (
+            <span className="voice-meter" ref={meter} aria-hidden="true"><i /><i /><i /><i /><i /></span>
+          )}
           <h2 id="voice-title" tabIndex={-1}>
             {step.kind === "recording" ? "T’escolto"
                 : step.kind === "review" ? "He entès això"
@@ -205,13 +240,15 @@ export default function Voice({ session, catalog, existing, status, onSaved, onC
 
         {step.kind === "recording" && (
           <>
-            <p className="voice-prompt">Digues com et trobes avui, amb les teves paraules.</p>
-            <p className="note">Per exemple: «Estic molt cansada, tinc una mica de dolor i no tinc febre».</p>
+            <p className="voice-topics">
+              <strong>Pots explicar:</strong> {ORDER.map((id) => catalog.find((item) => item.id === id))
+                .filter((item): item is CatalogItem => Boolean(item))
+                .map((item) => (SHORT[item.id] ?? item.label).toLowerCase()).join(" · ")}
+            </p>
             <button type="button" className="voice-stop" onClick={stop} data-testid="voice-stop">
-              <Square size={40} fill="currentColor" aria-hidden="true" />Ja està
+              <Square size={24} fill="currentColor" aria-hidden="true" />Ja està
             </button>
-            <p className="voice-time" aria-hidden="true">{seconds} s de {status.max_seconds} s</p>
-            <p className="note">Tot es processa en aquest servidor. L’àudio no es desa.</p>
+            <p className="voice-time">{seconds} s de {status.max_seconds} s · L’àudio no es desa.</p>
           </>
         )}
 

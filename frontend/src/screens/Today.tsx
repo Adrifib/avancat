@@ -4,7 +4,6 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api";
-import { ForumEntry } from "../features/forum/ForumScreen";
 import { formatDateTime, formatLongDate, formatNumber, formatSigned, formatTime, plural } from "../format";
 import type { CatalogItem, ConfidenceLevel, Daily, EpisodeType, Forecast, Session, TypeScope, VoiceStatus, Weather } from "../types";
 import { Button, ErrorState, Loading } from "../ui";
@@ -131,11 +130,12 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
   // Remounts the inline form after a voice save so it shows the new answers.
   const [voiceSaves, setVoiceSaves] = useState(0);
   const assistant = voice.data;
+  const voiceAvailable = Boolean(assistant?.transcription) && voiceSupported();
   const firstName = session.user.name && session.user.name !== "Sense nom" ? session.user.name.split(" ")[0] : null;
   const level = prediction?.score != null ? band(prediction.score) : null;
 
   return (
-    <div className="screen today">
+    <div className={`screen today${voiceOpen ? " today-listening" : ""}`}>
       {/* 1. Identitat */}
       <header className="today-top">
         <div className="welcome-brand">
@@ -152,19 +152,6 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
           <span className="streak" data-testid="today-streak"><Flame size={18} aria-hidden="true" />{plural(streak, "dia", "dies")}<span className="sr-only"> seguits amb registre</span></span>
         )}
       </div>
-
-      {assistant?.transcription && voiceSupported() && (
-        <button type="button" className="voice-cta" data-testid="voice-open" disabled={catalog.length === 0} onClick={() => setVoiceOpen(true)}>
-          <span className="voice-cta-icon" aria-hidden="true"><Mic size={36} /></span>
-          <span>Explica com et trobes<small>Toca i parla</small></span>
-        </button>
-      )}
-      {voiceOpen && assistant && (
-        <Voice session={session} catalog={catalog} existing={entryToday} status={assistant}
-          onSaved={(entry) => { setVoiceSaves((value) => value + 1); onSaved(entry); }} onClose={() => setVoiceOpen(false)} />
-      )}
-
-      <ForumEntry />
 
       {loading && !data && <Loading label="Calculant l’estimació…" />}
       {error && <ErrorState message={error} onRetry={reload} />}
@@ -209,7 +196,38 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
             </p>
           </section>
 
-          {/* 5. Factors explicatius */}
+        </>
+      )}
+
+      {/* 5. Assistent de veu: al mig, just abans de les opcions de què es pot explicar.
+          Queda enganxat a baix mentre el seu lloc encara no es veu. */}
+      {voiceAvailable && (
+        <button type="button" className={`voice-cta${voiceOpen ? " voice-cta-hidden" : ""}`} data-testid="voice-open"
+          disabled={catalog.length === 0} onClick={() => setVoiceOpen(true)}>
+          <span className="voice-cta-icon" aria-hidden="true"><Mic size={30} /></span>
+          <span>Explica com et trobes<small>Toca i parla</small></span>
+        </button>
+      )}
+      {voiceOpen && assistant && (
+        <Voice session={session} catalog={catalog} existing={entryToday} status={assistant}
+          onSaved={(entry) => { setVoiceSaves((value) => value + 1); onSaved(entry); }} onClose={() => setVoiceOpen(false)} />
+      )}
+
+      {/* 7–8. Registre diari per categories i botó de desar */}
+      <section className="log" aria-labelledby="log-title" id="registre">
+        <div className="log-head">
+          <h2 id="log-title">Com et trobes avui?</h2>
+          {entryToday ? <span className="log-done"><CalendarCheck size={18} aria-hidden="true" />Fet avui</span> : <span className="muted">20–30 s</span>}
+        </div>
+        <p className="muted" style={{ marginTop: ".25rem" }}>Toca els símptomes que vulguis registrar.</p>
+        {catalog.length > 0
+          ? <CheckinForm key={`${session.today}:${voiceSaves}`} session={session} catalog={catalog} date={session.today} existing={entryToday} onSaved={onSaved} textAssistant={!voiceAvailable} />
+          : <Loading label="Preparant el registre…" />}
+      </section>
+
+      {prediction && (
+        <>
+          {/* 6. Factors explicatius */}
           {prediction.factors.length > 0 && (
             <section className="card" aria-labelledby="factors-title">
               <h2 className="section-title" id="factors-title"><Info size={20} aria-hidden="true" />Què hi influeix</h2>
@@ -255,18 +273,6 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
           </section>
         </>
       )}
-
-      {/* 7–8. Registre diari per categories i botó de desar */}
-      <section className="log" aria-labelledby="log-title" id="registre">
-        <div className="log-head">
-          <h2 id="log-title">Com et trobes avui?</h2>
-          {entryToday ? <span className="log-done"><CalendarCheck size={18} aria-hidden="true" />Fet avui</span> : <span className="muted">20–30 s</span>}
-        </div>
-        <p className="muted" style={{ marginTop: ".25rem" }}>Toca els símptomes que vulguis registrar.</p>
-        {catalog.length > 0
-          ? <CheckinForm key={`${session.today}:${voiceSaves}`} session={session} catalog={catalog} date={session.today} existing={entryToday} onSaved={onSaved} />
-          : <Loading label="Preparant el registre…" />}
-      </section>
 
       {/* 9. Episodis d'empitjorament */}
       <Button variant="secondary" data-testid="episodes-open" onClick={onEpisodes}><Activity size={20} aria-hidden="true" />Registrar un empitjorament</Button>
