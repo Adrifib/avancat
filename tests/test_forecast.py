@@ -865,7 +865,7 @@ class EvaluationTests(unittest.TestCase):
 
 class WeatherRouteTests(unittest.TestCase):
     PROFILE = {
-        "complete": True, "timezone": "Europe/Madrid",
+        "complete": True, "disease": "ms", "timezone": "Europe/Madrid",
         "location": {"mode": "city", "city": "Barcelona"},
     }
 
@@ -997,7 +997,7 @@ class SyntheticSourceGateTests(unittest.TestCase):
         self.consent(True)  # consentimiento sin ubicación
         self.assert_missing()
         self.call("PUT", "/profile", json={
-            "complete": True, "timezone": "Europe/Madrid", "location": {"mode": "city", "city": "Barcelona"}})
+            "complete": True, "disease": "ms", "timezone": "Europe/Madrid", "location": {"mode": "city", "city": "Barcelona"}})
         self.assertEqual(self.call("GET", "/weather")["source"], "synthetic")
         self.consent(False)
         self.assert_missing()

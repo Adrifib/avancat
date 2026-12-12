@@ -229,6 +229,7 @@ async function run() {
     await successful(await context.request.put(apiUrl("/consents"), {
       data: { health: true, weather: false, research: false } }));
     await page.goto(origin);
+    await page.getByTestId("disease-ms").click();
     await page.getByRole("button", { name: "Salta les preguntes", exact: true }).click();
     await target("prediction-card").waitFor();
     const { current } = await successful(await api("/predictions"));
