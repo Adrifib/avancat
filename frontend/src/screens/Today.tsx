@@ -21,6 +21,7 @@ const SOURCES: Record<Weather["source"], string> = {
   missing: "Sense dades meteorològiques",
 };
 const LEVELS = { insufficient: "Dades insuficients", preliminary: "Estimació preliminar", personal: "Ajustada a tu" };
+const INDEX_LEVELS = { insufficient: "Dades insuficients", preliminary: "Índex preliminar", personal: "Índex ajustat a tu" };
 
 const CONFIDENCE: Record<ConfidenceLevel, string> = { low: "baixa", medium: "mitjana", high: "alta" };
 function derivedConfidence(data: { level: string; coverage: number; label_count: number }): { level: ConfidenceLevel } {
@@ -188,12 +189,12 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
           <section className="forecast" data-testid="prediction-card" aria-labelledby="forecast-title">
             <div className="forecast-head">
               <div>
-                <h2 className="forecast-title" id="forecast-title">La teva previsió per demà</h2>
-                {prediction.target_window && (
+                <h2 className="forecast-title" id="forecast-title">{ms ? "La teva previsió per demà" : "La teva tendència recent"}</h2>
+                {ms && prediction.target_window && (
                   <p className="forecast-window">Pròximes 24 h · fins {formatDateTime(prediction.target_window.end_at)}</p>
                 )}
                 {!prediction.target_window && !entryToday && prediction.data_sufficiency.level !== "insufficient" && (
-                  <p className="forecast-window" data-testid="prediction-needs-checkin">Fes el registre d'avui per fixar la previsió.</p>
+                  <p className="forecast-window" data-testid="prediction-needs-checkin">{ms ? "Fes el registre d'avui per fixar la previsió." : "Fes el registre d'avui per actualitzar l'índex."}</p>
                 )}
               </div>
             </div>
@@ -233,13 +234,20 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
                 <Gauge value={prediction.score}
                   label={ms
                     ? `Probabilitat estimada d’empitjorament en les pròximes 24 hores: ${prediction.score} per cent, ${level.word}.`
-                    : `Índex experimental de tendència: ${prediction.score} sobre 100, ${level.word}. No és una probabilitat.`}
-                  caption={ms ? "probabilitat estimada" : "índex de tendència"} />
-                <div style={{ textAlign: "center" }}>
-                  <span className="level-pill"><level.Icon size={18} aria-hidden="true" />{ms ? "Probabilitat" : "Tendència"} {level.word}</span>
-                  {/* Amb un possible brot recent no es mostra cap frase sobre el dia: mana l'avís. */}
-                  {!data?.recent_crisis && <p style={{ margin: ".5rem 0 0", fontSize: ".9375rem" }}>{level.hint}</p>}
-                </div>
+                    : `Índex experimental de tendència dels teus registres recents: ${prediction.score} sobre 100. No és una probabilitat ni una previsió.`}
+                  caption={ms ? "probabilitat estimada" : "índex de tendència"} unit={ms ? "%" : "/100"} />
+                {ms ? (
+                  <div style={{ textAlign: "center" }}>
+                    <span className="level-pill"><level.Icon size={18} aria-hidden="true" />Probabilitat {level.word}</span>
+                    {/* Amb un possible brot recent no es mostra cap frase sobre el dia: mana l'avís. */}
+                    {!data?.recent_crisis && <p style={{ margin: ".5rem 0 0", fontSize: ".9375rem" }}>{level.hint}</p>}
+                  </div>
+                ) : (
+                  /* Fora de l'EM no hi ha bandes ni consells: només què vol dir l'escala. */
+                  <p style={{ textAlign: "center", margin: ".25rem 0 0", fontSize: ".9375rem" }} data-testid="prediction-index-scale">
+                    0 = com el teu dia habitual · 100 = molt diferent. Resumeix els últims registres; no diu què passarà.
+                  </p>
+                )}
                 {confidence && (
                   <p className="confidence" data-testid="prediction-confidence">
                     <ShieldCheck size={18} aria-hidden="true" />
@@ -287,7 +295,7 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
       {prediction && (
         <>
           {/* 6. Factors explicatius */}
-          {prediction.factors.length > 0 && (
+          {prediction.factors.length > 0 && !hidden && (
             <section className="card" aria-labelledby="factors-title">
               <h2 className="section-title" id="factors-title"><Info size={20} aria-hidden="true" />Què hi influeix</h2>
               <ul className="factors">
@@ -296,7 +304,7 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
                   return (
                     <li key={factor.id} className="factor">
                       <span className="icon-bubble" aria-hidden="true">{up ? <TrendingUp size={18} /> : <TrendingDown size={18} />}</span>
-                      <span className="factor-text"><strong>{factor.label}</strong><span>{up ? "augmenta l’estimació" : "redueix l’estimació"}</span></span>
+                      <span className="factor-text"><strong>{factor.label}</strong><span>{ms ? (up ? "augmenta l’estimació" : "redueix l’estimació") : (up ? "puja l’índex" : "baixa l’índex")}</span></span>
                     </li>
                   );
                 })}
@@ -307,10 +315,14 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
 
           {/* 6. Incertesa i caràcter experimental */}
           <section className="card uncertainty" aria-labelledby="uncertainty-title" data-testid="prediction-uncertainty">
-            <h2 className="section-title" id="uncertainty-title" style={{ marginBottom: ".25rem" }}><FlaskConical size={20} aria-hidden="true" />Com llegir aquesta estimació</h2>
+            <h2 className="section-title" id="uncertainty-title" style={{ marginBottom: ".25rem" }}><FlaskConical size={20} aria-hidden="true" />{ms ? "Com llegir aquesta estimació" : "Com llegir aquest índex"}</h2>
             <div className="uncertainty-row">
               <span className="icon-bubble" aria-hidden="true"><ShieldCheck size={18} /></span>
-              <p>{confidence ? CONFIDENCE_HELP[confidence.level] : "És una orientació aproximada, no una certesa."}</p>
+              <p data-testid="prediction-reading">{ms
+                ? (confidence ? CONFIDENCE_HELP[confidence.level] : "És una orientació aproximada, no una certesa.")
+                : hidden
+                  ? "Encara no hi ha prou registres: no mostrem cap xifra ni cap nivell d’evidència."
+                  : "És un índex orientatiu i retrospectiu: compara els teus registres recents amb el teu dia habitual i no preveu el que passarà."}</p>
             </div>
             <div className="uncertainty-row">
               <span className="icon-bubble" aria-hidden="true"><FlaskConical size={18} /></span>
@@ -318,13 +330,13 @@ export default function Today({ session, catalog, streak, onEpisodes, onDiary, o
             </div>
             <div className="uncertainty-row">
               <span className="icon-bubble" aria-hidden="true"><Database size={18} /></span>
-              <p>{LEVELS[prediction.data_sufficiency.level]} · {Math.round(prediction.data_sufficiency.coverage * 100)} % dels últims 7 dies amb registre · {plural(prediction.data_sufficiency.label_count, "confirmació", "confirmacions")}.</p>
+              <p>{(ms ? LEVELS : INDEX_LEVELS)[prediction.data_sufficiency.level]} · {Math.round(prediction.data_sufficiency.coverage * 100)} % dels últims 7 dies amb registre · {plural(prediction.data_sufficiency.label_count, "confirmació", "confirmacions")}.</p>
             </div>
             <details className="more">
               <summary><ThermometerSun size={18} aria-hidden="true" />Meteorologia i detalls</summary>
               <WeatherBlock weather={prediction.weather} />
               <dl className="facts">
-                <div><dt>Finestra</dt><dd>{prediction.target_window ? `${formatDateTime(prediction.target_window.start_at)} – ${formatDateTime(prediction.target_window.end_at)}` : "—"}</dd></div>
+                {ms && <div><dt>Finestra</dt><dd>{prediction.target_window ? `${formatDateTime(prediction.target_window.start_at)} – ${formatDateTime(prediction.target_window.end_at)}` : "—"}</dd></div>}
                 <div><dt>Emesa</dt><dd>{formatTime(prediction.generated_at)}</dd></div>
               </dl>
               {prediction.missing_inputs.length > 0 && <p className="note" style={{ margin: 0 }}>{plural(prediction.missing_inputs.length, "entrada", "entrades")} sense dades recents.</p>}
