@@ -1,6 +1,7 @@
+import { nativeReports, savePdf } from "./savePdf";
 import { FileText, ShieldAlert, ShieldCheck } from "lucide-react";
 import { useState } from "react";
-import type { MouseEvent } from "react";
+
 import { api } from "../../api";
 import { formatShortDate } from "../../format";
 import type { ReportList, ReportSummary } from "../../types";
@@ -32,29 +33,22 @@ export default function ReportsList({ version = 0 }: { version?: number }) {
 
   /** Es baixa amb fetch per poder explicar un error (sessió, permís, informe esborrat, xarxa) en lloc
    * d'obrir una pestanya amb JSON. Un clic amb modificadors deixa fer el navegador. */
-  async function download(event: MouseEvent<HTMLAnchorElement>, report: ReportSummary) {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
+  async function download(report: ReportSummary, action: "open" | "save") {
     if (busy) return;
     setBusy(report.id);
     setFailure(null);
     let status: number | null = null;
     try {
-      const response = await fetch(event.currentTarget.href, { credentials: "same-origin" });
+      const response = await fetch(`/api/v1/reports/${encodeURIComponent(report.id)}/pdf`, { credentials: "same-origin", mode: "same-origin", cache: "no-store", redirect: "error" });
       status = response.status;
       if (!response.ok) throw new Error(String(status));
-      const blob = await response.blob();
-      if (!blob.type.includes("pdf")) throw new Error("not-pdf");
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = fileName(report);
-      document.body.append(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    } catch {
-      setFailure({ id: report.id, message: downloadError(status && status >= 400 ? status : null) });
+      await savePdf(await response.blob(), fileName(report), action);
+    } catch (error) {
+      const message = error instanceof Error && error.message === "update-required"
+        ? "Actualitza l’aplicació per poder obrir i desar informes."
+        : status === 200 ? "No s’ha pogut obrir o desar el PDF. Comprova el visor o tria una altra carpeta."
+        : downloadError(status);
+      setFailure({ id: report.id, message });
       if (status === 404) void reload();
     } finally {
       setBusy(null);
@@ -82,7 +76,11 @@ export default function ReportsList({ version = 0 }: { version?: number }) {
           {data.reports.map((report) => (
             <li key={report.id}>
               <a className={`report report-${report.kind}`} href={`/api/v1/reports/${report.id}/pdf`} target="_blank" rel="noopener"
-                download={fileName(report)} aria-busy={busy === report.id} onClick={(event) => void download(event, report)}
+                download={fileName(report)} aria-busy={busy === report.id} onClick={(event) => {
+                  if (!nativeReports() && (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) return;
+                  event.preventDefault();
+                  void download(report, nativeReports() ? "open" : "save");
+                }}
                 data-testid={`report-${report.kind}-${report.period_end}`}>
                 <FileText size={22} aria-hidden="true" />
                 <span className="report-body">
@@ -94,6 +92,11 @@ export default function ReportsList({ version = 0 }: { version?: number }) {
                 </span>
                 <span className="report-open">{busy === report.id ? "Baixant…" : "PDF"}</span>
               </a>
+              {nativeReports() && (
+                <button className="btn btn-secondary" disabled={!!busy} onClick={() => void download(report, "save")}>
+                  Desa el PDF
+                </button>
+              )}
               {failure?.id === report.id && (
                 <p className="report-error" role="alert" data-testid="report-error">{failure.message}</p>
               )}

@@ -90,7 +90,14 @@ final class MobileChromeClient extends BridgeWebChromeClient {
 
     @Override
     public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
-        if (AppOrigin.isCurrent(bridge)) return super.onShowFileChooser(view, callback, params);
+        if (AppOrigin.isCurrent(bridge)) {
+            try {
+                return super.onShowFileChooser(view, files -> callback.onReceiveValue(
+                    AppOrigin.isCurrent(bridge) ? files : null), params);
+            } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+                // El selector es podrà tornar a obrir des del mateix botó.
+            }
+        }
         callback.onReceiveValue(null);
         return true;
     }

@@ -9,6 +9,13 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
 
     @Override
+    protected void load() {
+        config = com.getcapacitor.CapConfig.loadDefault(this);
+        new MobileActions(this, config.getServerUrl()).install(findViewById(com.getcapacitor.android.R.id.webview));
+        super.load();
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
         // Pont amb el widget del pop de la pantalla d'inici.
         registerPlugin(WidgetBridgePlugin.class);

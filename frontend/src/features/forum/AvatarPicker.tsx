@@ -71,6 +71,15 @@ export default function AvatarPicker({ account, onSaved }: { account: Me; onSave
           </label>
           <input id={id} ref={input} className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" disabled={busy}
             data-testid="avatar-input" onChange={(event) => void upload(event.target.files?.[0])} />
+          <label className="btn btn-secondary" htmlFor={id + "-camera"} aria-disabled={busy}>
+            <Camera size={18} aria-hidden="true" />Fes una foto
+          </label>
+          <input id={id + "-camera"} className="sr-only" type="file" accept="image/*" capture="user"
+            disabled={busy} data-testid="avatar-camera" onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              void upload(file);
+            }} />
           {account.avatar && <Button variant="ghost" disabled={busy} onClick={() => void remove()}><Trash2 size={16} aria-hidden="true" />Treu-la</Button>}
         </div>
         <p role="status" className={notice ? "note" : "sr-only"} style={{ margin: 0 }}>{notice}</p>

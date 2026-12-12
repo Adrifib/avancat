@@ -77,3 +77,26 @@ test("codis d’error del navegador", () => {
   assert.equal(errorKind("language-not-supported"), "language");
   assert.equal(errorKind("audio-capture"), "other");
 });
+
+test("dictat Android: consentiment remot, cancel·lació i reintent", async () => {
+  const calls = [];
+  const port = { onmessage: null, postMessage: (lang) => calls.push(lang) };
+  const host = { DemaSpeech: port };
+  assert.equal(hasSpeech(host), true);
+  assert.equal(await voiceRoute("ca-ES", host), "remote");
+  assert.deepEqual(calls, []);
+  const start = () => startDictation({
+    host, lang: "ca-ES", route: "remote",
+    onText: (text) => calls.push(text), onError: (error) => calls.push(error), onEnd: () => calls.push("end"),
+  });
+  const first = start();
+  const late = port.onmessage;
+  first.cancel();
+  late({ data: "descartat" });
+  start();
+  port.onmessage({ data: "" });
+  start();
+  port.onmessage({ data: "  prova  " });
+  assert.deepEqual(calls, ["ca-ES", "end", "ca-ES", "no-speech", "end", "ca-ES", "prova", "end"]);
+  assert.equal(port.onmessage, null);
+});
