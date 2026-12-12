@@ -139,6 +139,7 @@ class AvatarTests(Base):
 
     def test_upload_serve_and_remove_avatar(self):
         self.register("DEMO-AV01", "lluna_av")
+        self.complete_patient_profile()
         self.call("PUT", "/community/me/avatar", 422, json={"image": "data:image/png;base64,PHN2Zz48L3N2Zz4="})
         self.call("PUT", "/community/me/avatar", 422, json={"image": "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="})
         me = self.call("PUT", "/community/me/avatar", json={"image": self.PNG}).json()
@@ -146,7 +147,7 @@ class AvatarTests(Base):
         image = self.call("GET", "/community/avatars/LLUNA_AV")
         self.assertEqual(image.headers["content-type"], "image/png")
         self.assertTrue(image.content.startswith(b"\x89PNG"))
-        post = self.call("POST", "/forum/channels/general/posts", 201, json={"body": "Hola"}).json()
+        post = self.call("POST", "/forum/channels/ms/posts", 201, json={"body": "Hola"}).json()
         self.assertEqual(post["author"]["avatar"], me["avatar"])
         self.assertIsNone(self.call("DELETE", "/community/me/avatar").json()["avatar"])
         self.call("GET", "/community/avatars/lluna_av", 404)

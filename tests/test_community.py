@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from backend.app import create_app
 from backend.community import admin, store
 from backend.community.usernames import contains_name, problem
+from backend.core.catalog import DISEASES
 
 
 class UsernameRules(unittest.TestCase):
@@ -48,6 +49,11 @@ class Base(unittest.TestCase):
         if username is not None:
             body["username"] = username
         return self.call("POST", "/auth/register", status, client=client, json=body)
+
+    def complete_patient_profile(self, disease="ms", client=None):
+        self.call("PUT", "/consents", client=client, json={"health": True, "weather": False, "research": False})
+        self.call("PUT", "/profile", client=client,
+                  json={"complete": True, "timezone": "Europe/Madrid", "disease": disease})
 
     def db(self):
         conn = sqlite3.connect(self.path)
@@ -128,36 +134,45 @@ class CommunityTests(Base):
         self.register("DEMO-USER01")
         channels = self.call("GET", "/forum/channels").json()
         self.assertEqual([c["id"] for c in channels],
-                         ["general", "consells", "experiencies", "professionals", "fora-de-context"])
-        self.assertEqual([c["professional_only"] for c in channels], [False, False, False, True, False])
+                         ["general", "consells", "experiencies", "professionals", "fora-de-context", *DISEASES])
+        self.assertEqual([c["id"] for c in channels if c["professional_only"]], ["professionals"])
         self.assertFalse(any(c["can_post"] for c in channels))
-        denied = self.call("POST", "/forum/channels/general/posts", 403, json={"body": "Hola"}).json()
+        denied = self.call("POST", "/forum/channels/ms/posts", 403, json={"body": "Hola"}).json()
         self.assertEqual(denied["code"], "username_required")
         self.call("PUT", "/community/me", json={"username": "lluna"})
+        denied = self.call("POST", "/forum/channels/ms/posts", 403, json={"body": "Hola"}).json()
+        self.assertEqual(denied["code"], "disease_channel_only")
+        self.complete_patient_profile()
         channels = {c["id"]: c for c in self.call("GET", "/forum/channels").json()}
-        self.assertTrue(channels["general"]["can_post"])
-        self.assertFalse(channels["professionals"]["can_post"])
+        self.assertEqual({key for key, channel in channels.items() if channel["can_post"]}, {"ms"})
+        self.call("GET", "/forum/channels/general/posts")
+        self.assertEqual(self.call("POST", "/forum/channels/general/posts", 403,
+                                   json={"body": "Hola"}).json()["code"], "read_only")
         self.assertEqual(self.call("POST", "/forum/channels/professionals/posts", 403,
                                    json={"body": "Hola"}).json()["code"], "professional_only")
-        self.call("POST", "/forum/channels/general/posts", 422, json={"body": "   "})
-        self.call("POST", "/forum/channels/general/posts", 422, json={"body": "x" * 2001})
+        self.call("POST", "/forum/channels/ms/posts", 422, json={"body": "   "})
+        self.call("POST", "/forum/channels/ms/posts", 422, json={"body": "x" * 2001})
         self.call("POST", "/forum/channels/inexistent/posts", 404, json={"body": "Hola"})
         self.call("GET", "/forum/channels/inexistent/posts", 404)
 
     def test_posts_show_only_public_author_and_replies(self):
         self.register("DEMO-USER01", "lluna", name="Anna Secreta")
-        post = self.call("POST", "/forum/channels/general/posts", 201, json={"body": "<b>Hola</b> a tothom"}).json()
+        self.complete_patient_profile()
+        post = self.call("POST", "/forum/channels/ms/posts", 201, json={"body": "<b>Hola</b> a tothom"}).json()
         self.assertEqual(post["body"], "<b>Hola</b> a tothom")  # text pla, la UI no interpreta HTML
         self.assertEqual(post["author"], {"username": "lluna", "badge": None, "fictitious": False, "avatar": None})
         self.assertTrue(post["mine"])
         other = self.open_client()
         self.register("DEMO-USER02", "pau", client=other)
-        reply = self.call("POST", "/forum/channels/general/posts", 201, client=other,
+        self.complete_patient_profile(client=other)
+        reply = self.call("POST", "/forum/channels/ms/posts", 201, client=other,
                           json={"body": "Hola!", "reply_to": post["id"]}).json()
         self.assertEqual(reply["reply_to"], post["id"])
-        self.call("POST", "/forum/channels/consells/posts", 422, client=other,
+        self.call("POST", "/forum/channels/als/posts", 403, client=other,
                   json={"body": "Hola!", "reply_to": post["id"]})
-        page = self.call("GET", "/forum/channels/general/posts", client=other).json()
+        self.call("POST", "/forum/channels/professionals/posts", 422, client=self.professional(),
+                  json={"body": "Hola!", "reply_to": post["id"]})
+        page = self.call("GET", "/forum/channels/ms/posts", client=other).json()
         self.assertEqual([p["id"] for p in page["posts"]], [reply["id"], post["id"]])
         self.assertEqual([p["mine"] for p in page["posts"]], [True, False])
         text = str(page)
@@ -166,11 +181,12 @@ class CommunityTests(Base):
 
     def test_pagination_and_delete_own_only(self):
         self.register("DEMO-USER01", "lluna")
-        ids = [self.call("POST", "/forum/channels/general/posts", 201, json={"body": f"Missatge {n}"}).json()["id"]
+        self.complete_patient_profile()
+        ids = [self.call("POST", "/forum/channels/ms/posts", 201, json={"body": f"Missatge {n}"}).json()["id"]
                for n in range(5)]
-        first = self.call("GET", "/forum/channels/general/posts", params={"limit": 2}).json()
+        first = self.call("GET", "/forum/channels/ms/posts", params={"limit": 2}).json()
         self.assertEqual(len(first["posts"]), 2)
-        second = self.call("GET", "/forum/channels/general/posts",
+        second = self.call("GET", "/forum/channels/ms/posts",
                            params={"limit": 2, "before": first["next_before"]}).json()
         self.assertEqual(len(second["posts"]), 2)
         self.assertTrue(set(p["id"] for p in first["posts"]).isdisjoint(p["id"] for p in second["posts"]))
@@ -263,7 +279,8 @@ class CommunityTests(Base):
     def test_export_and_account_deletion_cascade(self):
         self.professional()
         self.register("DEMO-PAT01", "pacient_a")
-        self.call("POST", "/forum/channels/general/posts", 201, json={"body": "Hola"})
+        self.complete_patient_profile()
+        self.call("POST", "/forum/channels/ms/posts", 201, json={"body": "Hola"})
         self.call("POST", "/care/relations", 201, json={"professional_username": "lluna_neuro"})
         exported = self.call("GET", "/export").json()["community"]
         self.assertEqual(exported["me"]["username"], "pacient_a")

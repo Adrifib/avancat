@@ -691,6 +691,19 @@ class EpisodeTypeScopeTests(ForecastCase):
                                                          T0 + timedelta(hours=2))}
         self.assertEqual(later["relapse"], 3)
 
+    def test_report_saved_in_the_same_second_is_available_at_its_recorded_instant(self):
+        self.fill()
+        recorded = T0 + timedelta(microseconds=100)
+        self.episodes[self.user["id"]] = [report("a", recorded=recorded, updated=recorded)]
+        before = forecast.issue(self.conn, self.user, recorded - timedelta(microseconds=1))
+        after = forecast.issue(self.conn, self.user, recorded)
+        self.assertEqual(before["episode_types"][0]["diary_episodes"], 0)
+        self.assertEqual(after["episode_types"][0]["diary_episodes"], 1)
+        self.assertEqual(after["generated_at"], before["generated_at"])
+        self.assertEqual(after["target_window"], before["target_window"])
+        self.assertNotEqual(after["id"], before["id"])
+        self.assertEqual(after["score"], before["score"])
+
     def test_previous_snapshots_are_kept_verbatim(self):
         self.fill()
         first = forecast.issue(self.conn, self.user, T0, None)

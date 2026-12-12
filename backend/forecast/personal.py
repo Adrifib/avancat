@@ -16,12 +16,10 @@ MIN_BASELINE_DAYS = 7
 
 
 def build_index(entries, profile, disease, as_of):
-    from backend.core import catalog
+    from backend.core.catalog import catalog_for
 
-    # Durant la integració, un catàleg encara no disponible no pot donar cap índex.
-    catalog_for = getattr(catalog, "catalog_for", None)
     try:
-        items = catalog_for(disease) if catalog_for else ()
+        items = catalog_for(disease)
     except KeyError:
         items = ()
     symptoms = {

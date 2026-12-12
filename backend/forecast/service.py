@@ -363,12 +363,12 @@ def issue(conn, user, as_of, weather=None) -> dict:
     extra = (scope, episodes)
     if not meta["sufficient"]:
         # Estimación base: score numérico, sin ventana entrenable ni instantánea persistida.
-        return _build_prediction(None, None, as_of, model, features, meta, weather, *extra)
+        return _build_prediction(None, None, instant, model, features, meta, weather, *extra)
     window = _window_for(conn, user, as_of, features, meta["today_entry"], MODEL_VERSION)
     if window is None:
-        return _build_prediction(None, None, as_of, model, features, meta, weather, *extra)
+        return _build_prediction(None, None, instant, model, features, meta, weather, *extra)
     fingerprint = _digest([features, model["revision"], weather, meta["coverage"],
-                           TYPE_MODEL_VERSION, scope, diary_counts(episodes, as_of)])
+                           TYPE_MODEL_VERSION, scope, diary_counts(episodes, instant)])
     last = conn.execute(
         "SELECT fingerprint, payload FROM forecast_predictions WHERE window_id = ? AND user_id = ? AND generated_at <= ? "
         "ORDER BY generated_at DESC, rowid DESC LIMIT 1",
@@ -377,7 +377,7 @@ def issue(conn, user, as_of, weather=None) -> dict:
     if last is not None and last[0] == fingerprint:
         return json.loads(last[1])
     prediction_id = str(uuid.uuid4())
-    prediction = _build_prediction(prediction_id, window, as_of, model, features, meta, weather, *extra)
+    prediction = _build_prediction(prediction_id, window, instant, model, features, meta, weather, *extra)
     _store_prediction(conn, user_id, prediction, model["revision"], fingerprint)
     return prediction
 
