@@ -16,7 +16,17 @@ from pydantic import (
 
 import json
 
-from .catalog import CATALOG_IDS, COMPLETENESS_IDS, CRISIS_SIGN_IDS, FAVORITE_IDS, TERNARY_IDS
+from .catalog import (
+    CATALOG_IDS,
+    COMPLETENESS_IDS,
+    CRISIS_SIGN_IDS,
+    DEFAULT_DISEASE,
+    DISEASES,
+    TERNARY_IDS,
+    favorites_for,
+    ids_for,
+    signs_for,
+)
 
 
 DEFAULT_TIMEZONE = "Europe/Madrid"
@@ -103,6 +113,9 @@ class Location(Input):
 class Profile(Input):
     complete: StrictBool
     timezone: Annotated[str, StringConstraints(min_length=1, max_length=100)]
+    # Patologia del perfil. PUT /profile l'exigeix en completar l'enquesta i després no deixa canviar-la.
+    disease: Literal[tuple(DISEASES)] | None = None
+    # Subtipus d'esclerosi múltiple: no s'ha de confondre amb ``disease``.
     diagnosis: Literal["rrms", "spms", "ppms", "unknown"] | None = None
     favorites: Annotated[list[str], Field(max_length=2)] | None = None
     baseline: dict[str, Ordinal | None] | None = None
@@ -128,7 +141,7 @@ class Profile(Input):
     @field_validator("favorites")
     @classmethod
     def check_favorites(cls, values):
-        if values is not None and (len(set(values)) != len(values) or not set(values) <= FAVORITE_IDS):
+        if values is not None and (len(set(values)) != len(values) or not set(values) <= CATALOG_IDS):
             raise ValueError("Invalid favorites")
         return values
 
@@ -137,8 +150,25 @@ class Profile(Input):
     def check_baseline(cls, values):
         return validate_values(values) if values is not None else None
 
+    @model_validator(mode="after")
+    def check_own_disease(self):
+        if self.disease is not None:
+            self.check_disease(self.disease)
+        return self
+
+    def check_disease(self, disease):
+        if self.diagnosis is not None and disease != "ms":
+            raise ValueError("El subtipus només existeix a l’esclerosi múltiple.")
+        if not set(self.favorites or ()) <= favorites_for(disease):
+            raise ValueError("Els símptomes preferits no són d’aquesta patologia.")
+        if not (self.baseline or {}).keys() <= ids_for(disease):
+            raise ValueError("Els valors habituals no són d’aquesta patologia.")
+
     def as_record(self):
         profile = self.model_dump(mode="json", exclude_none=True)
+        # Un perfil complet desat sempre indica la patologia. PUT /profile ja ha rebutjat abans els que no en porten.
+        if self.complete:
+            profile.setdefault("disease", DEFAULT_DISEASE)
         profile.setdefault("favorites", [])
         profile.setdefault("baseline", {})
         profile.setdefault("triggers", [])
@@ -159,6 +189,10 @@ class DailyInput(Input):
         if any(values[key] not in (0, 1, None) for key in values.keys() & TERNARY_IDS):
             raise ValueError("Invalid context value")
         return values
+
+    def check_disease(self, disease):
+        if not self.values.keys() <= ids_for(disease):
+            raise ValueError("Hi ha símptomes que no són d’aquesta patologia.")
 
     @property
     def complete(self):
@@ -219,6 +253,15 @@ class EpisodeInput(Input):
         if (self.reported_type is None) != (self.type_source is None):
             raise ValueError("Type and its source must both be set or both be null")
         return self
+
+    def check_disease(self, disease):
+        if not set(self.symptoms) <= ids_for(disease):
+            raise ValueError("Hi ha símptomes que no són d’aquesta patologia.")
+        if not set(self.crisis_signs or ()) <= dict(signs_for(disease)).keys():
+            raise ValueError("Hi ha signes que no són d’aquesta patologia.")
+        # Brot i pseudobrot són termes de l'EM: no descriuen una fluctuació ni una progressió.
+        if disease != "ms" and self.reported_type not in (None, "other"):
+            raise ValueError("Aquest tipus d’episodi només existeix a l’esclerosi múltiple.")
 
     def provenance(self):
         """Campos de procedencia presentes en la petición (los omitidos se conservan al editar)."""
