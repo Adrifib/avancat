@@ -15,6 +15,7 @@ const origin = new URL(process.env.DEMA_E2E_URL || "http://127.0.0.1:8000").orig
 const mobile = { width: 390, height: 844 };
 const apiUrl = (path) => `${origin}/api/v1${path}`;
 let browser;
+let routed = false; // App.tsx already takes a message notice to Contacte professional
 let stepName = "Obrir Chromium";
 
 async function step(name, perform) {
@@ -71,6 +72,7 @@ async function open({ viewport = mobile, permission = "granted", scripts = [FAKE
   return { context, page };
 }
 
+const contacts = (page) => page.getByRole("heading", { level: 1, name: "Contacte professional" });
 const state = (page, value) => page.locator(`[data-testid=reminders][data-state=${value}]`).waitFor();
 const status = async (context) => (await context.request.get(apiUrl("/reminders"))).json();
 const local = (page) => page.evaluate(() => localStorage.getItem("e2e-push"));
@@ -90,6 +92,44 @@ const tap = (context) => worker(context).evaluate(async () => {
   await work;
   return address;
 });
+
+/**
+ * Delivers real push events to the real worker and returns every notification shown, with all it carries.
+ * Showing one is asynchronous and slower on Windows. The wait is an explicit loop: waitForFunction takes the promise
+ * of an async predicate as a yes and returns before there is anything to read.
+ */
+async function pushTo(context, page) {
+  const devtools = await context.newCDPSession(page);
+  const registration = new Promise((resolve) => devtools.on("ServiceWorker.workerRegistrationUpdated", ({ registrations }) => {
+    const found = registrations.find((item) => item.scopeURL === `${origin}/` && !item.isDeleted);
+    if (found) resolve(found.registrationId);
+  }));
+  await devtools.send("ServiceWorker.enable");
+  const registrationId = await registration;
+  const notifications = (close = false) => page.evaluate(async (closing) => {
+    const found = await (await navigator.serviceWorker.ready).getNotifications();
+    if (closing) found.forEach((item) => item.close());
+    return found.map(({ title, body, tag, data, lang, icon, image = "", badge, actions = [] }) => (
+      { title, body, tag, data, lang, icon, image, badge, actions: [...actions] }));
+  }, close);
+  const until = async (count) => {
+    const limit = Date.now() + 10_000;
+    for (;;) {
+      const found = await notifications();
+      if (found.length === count) return found;
+      assert(Date.now() < limit, `S’esperaven ${count} avisos i n’hi ha ${found.length}`);
+      await page.waitForTimeout(50);
+    }
+  };
+  return async (data) => {
+    await notifications(true);
+    await until(0); // whatever shows up next comes from this push
+    await devtools.send("ServiceWorker.deliverPushMessage", { origin, registrationId, data });
+    await until(1);
+    await page.waitForTimeout(150); // a second one would appear here
+    return notifications();
+  };
+}
 
 async function layout(page, name) {
   const block = page.getByTestId("reminders");
@@ -127,41 +167,20 @@ async function run() {
     assert(await local(page));
   });
 
+  const deliver = await pushTo(context, page);
   await step("Rebre l’avís: text genèric, sense dades de la persona", async () => {
-    const devtools = await context.newCDPSession(page);
-    const registration = new Promise((resolve) => devtools.on("ServiceWorker.workerRegistrationUpdated", ({ registrations }) => {
-      const found = registrations.find((item) => item.scopeURL === `${origin}/` && !item.isDeleted);
-      if (found) resolve(found.registrationId);
-    }));
-    await devtools.send("ServiceWorker.enable");
-    await devtools.send("ServiceWorker.deliverPushMessage", {
-      origin, registrationId: await registration, data: JSON.stringify({ type: "checkin", text: "NO-HA-DE-SORTIR" }),
-    });
-    const shown = await page.waitForFunction(async () => {
-      const [notification] = await (await navigator.serviceWorker.ready).getNotifications();
-      return notification && { title: notification.title, body: notification.body, tag: notification.tag, data: notification.data };
-    });
-    assert.deepEqual(await shown.jsonValue(), {
-      title: "Demà, millor", body: "Tens un moment per al registre d’avui?", tag: "dema-registre", data: null,
-    });
-    // A message notice is as generic as the reminder; an unknown one falls back to it.
+    // The unknown ones fall back to the reminder: a push must always show something.
     for (const [data, tag, body] of [
-      [JSON.stringify({ type: "message", from: "NO-HA-DE-SORTIR" }), "dema-missatge", "Tens un missatge nou."],
+      [JSON.stringify({ type: "checkin", text: "NO-HA-DE-SORTIR" }), "dema-registre", "Tens un moment per al registre d’avui?"],
+      [JSON.stringify({ type: "message", from: "NO-HA-DE-SORTIR", body: "NO-HA-DE-SORTIR" }), "dema-missatge", "Tens un missatge nou."],
       [JSON.stringify({ type: "test" }), "dema-prova", "Prova correcta: els avisos arriben a aquest dispositiu."],
-      ["no és JSON", "dema-registre", "Tens un moment per al registre d’avui?"],
+      [JSON.stringify({ type: "NO-HA-DE-SORTIR" }), "dema-registre", "Tens un moment per al registre d’avui?"],
+      ["NO-HA-DE-SORTIR, i no és JSON", "dema-registre", "Tens un moment per al registre d’avui?"],
     ]) {
-      await worker(context).evaluate(async () => { for (const item of await self.registration.getNotifications()) item.close(); });
-      await devtools.send("ServiceWorker.deliverPushMessage", { origin, registrationId: await registration, data });
-      const text = await page.evaluate(async (wanted) => {
-        const registration = await navigator.serviceWorker.ready;
-        for (let tries = 0; tries < 50; tries += 1) {
-          const found = await registration.getNotifications();
-          if (found.length === 1 && found[0].tag === wanted) return found[0].body;
-          await new Promise((resolve) => setTimeout(resolve, 100));
-        }
-        return null;
-      }, tag);
-      assert.equal(text, body);
+      const shown = await deliver(data);
+      assert.deepEqual(shown, [{
+        title: "Demà, millor", body, tag, data: null, lang: "ca", icon: `${origin}/icon-192.png`, image: "", badge: "", actions: [],
+      }]);
     }
   });
 
@@ -197,6 +216,7 @@ async function run() {
 
   await step("Tocar l’avís obre Avui a la finestra que ja hi havia, sense perdre el diari", async () => {
     const before = await (await context.request.get(apiUrl("/daily"))).json();
+    await deliver(JSON.stringify({ type: "checkin" }));
     const [refreshed] = await Promise.all([
       page.waitForResponse((response) => response.url() === apiUrl("/auth/session")), // the current day, not a stale one
       tap(context),
@@ -209,16 +229,38 @@ async function run() {
     assert.equal(await worker(context).evaluate(async () => (await self.registration.getNotifications()).length), 0);
   });
 
+  await step("Tocar un avís de missatge demana Contacte professional, sense recarregar ni dir de qui és", async () => {
+    await page.evaluate(() => {
+      window.samePage = true;
+      navigator.serviceWorker.addEventListener("message", (event) => { window.asked = event.data; });
+    });
+    await deliver(JSON.stringify({ type: "message" }));
+    assert.equal(await tap(context), null);
+    assert.deepEqual(await page.evaluate(() => [window.asked, window.samePage]), [{ type: "dema:open-today", to: "contacte" }, true]);
+    assert.equal(context.pages().length, 1);
+    routed = await contacts(page).waitFor({ timeout: 4000 }).then(() => true, () => false);
+    if (routed) {
+      assert.equal(await page.getByRole("dialog").count(), 0, "no s’ha d’obrir cap conversa sola");
+    } else {
+      // App.tsx does not read `to` yet (docs/notificacions.md): Avui is the agreed fallback, and it must be said.
+      assert(!process.env.DEMA_E2E_CONTACTE, "App.tsx encara no porta a Contacte professional");
+      await page.locator("[data-testid=nav-avui][aria-current=page]").waitFor();
+      console.log("  ○ Pendent d’integrar a App.tsx: de moment obre Avui");
+    }
+  });
+
   await step("Tocar l’avís quan la finestra no pot respondre hi torna a carregar Avui", async () => {
     await page.route("**/api/v1/auth/session", (route) => route.abort()); // the app stays in its error screen
     await page.reload();
     await page.getByTestId("retry").waitFor();
     await page.unroute("**/api/v1/auth/session");
+    await deliver(JSON.stringify({ type: "checkin" }));
     await tap(context);
     await page.locator("[data-testid=nav-avui][aria-current=page]").waitFor();
   });
 
   await step("Amb l’app tancada, i amb només /pro/ obert, l’avís obre una finestra a Avui", async () => {
+    await deliver(JSON.stringify({ type: "checkin" }));
     const pro = await context.newPage();
     await pro.goto(`${origin}/pro/`);
     await page.goto("about:blank");
@@ -229,6 +271,24 @@ async function run() {
     await pro.close();
     await page.goto(origin + address);
     await page.locator("[data-testid=nav-avui][aria-current=page]").waitFor();
+  });
+
+  await step("Amb l’app tancada, l’avís de missatge obre l’adreça de Contacte professional", async () => {
+    await deliver(JSON.stringify({ type: "message" }));
+    await page.goto("about:blank");
+    const address = await tap(context);
+    assert.equal(address, "/#/contacte");
+    await page.goto(origin + address);
+    if (routed) await contacts(page).waitFor();
+    else await page.locator("[data-testid=nav-avui][aria-current=page]").waitFor();
+
+    // Signed out, the same address only shows the welcome screen.
+    const visitor = await browser.newContext({ viewport: mobile, locale: "ca-ES" });
+    const outside = await visitor.newPage();
+    await outside.goto(origin + address);
+    await outside.getByTestId("welcome-demo").waitFor();
+    assert.equal(await contacts(outside).count(), 0);
+    await visitor.close();
   });
 
   await step("Desactivar ho treu del servidor i del navegador", async () => {
