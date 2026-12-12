@@ -5,36 +5,46 @@ import type { CatalogItem, Daily, Forecast, Journal, Outcome, Window } from "../
 import { Button, Card, Empty, ErrorState, Loading } from "../ui";
 import { useLoad } from "../ui/useLoad";
 
-function Trend({ entries }: { entries: Daily[] }) {
-  const days = [...entries].slice(0, 14).reverse();
-  if (days.length < 2) return <Empty>Calen almenys dos registres per veure la tendència.</Empty>;
-  const known = days.filter((day) => day.values.fatigue != null);
-  const average = known.length ? known.reduce((sum, day) => sum + (day.values.fatigue ?? 0), 0) / known.length : null;
+function lastDays(today: string, count: number) {
+  const [year, month, day] = today.split("-").map(Number);
+  return Array.from({ length: count }, (_, index) => {
+    const date = new Date(Date.UTC(year, month - 1, day - (count - 1 - index)));
+    return date.toISOString().slice(0, 10);
+  });
+}
+
+function Trend({ entries, today }: { entries: Daily[]; today: string }) {
+  const byDate = new Map(entries.map((entry) => [entry.date, entry]));
+  const days = lastDays(today, 14).map((date) => ({ date, entry: byDate.get(date) ?? null }));
+  const known = days.flatMap(({ entry }) => entry?.values.fatigue != null ? [entry.values.fatigue] : []);
+  if (known.length < 2) return <Empty>Calen almenys dos registres amb fatiga per veure la tendència.</Empty>;
+  const average = known.reduce((sum, value) => sum + value, 0) / known.length;
   const recent = known.slice(-3);
-  const recentAverage = recent.length ? recent.reduce((sum, day) => sum + (day.values.fatigue ?? 0), 0) / recent.length : null;
-  let summary = "Sense prou dades de fatiga per descriure la tendència.";
-  if (average != null && recentAverage != null) {
-    const diff = recentAverage - average;
-    summary = Math.abs(diff) < 0.3
-      ? "La fatiga dels últims 3 registres és similar a la mitjana dels últims 14 registres."
-      : diff > 0
-        ? "La fatiga dels últims 3 registres és més alta que la mitjana dels últims 14 registres."
-        : "La fatiga dels últims 3 registres és més baixa que la mitjana dels últims 14 registres.";
-  }
+  const recentAverage = recent.reduce((sum, value) => sum + value, 0) / recent.length;
+  const diff = recentAverage - average;
+  const summary = Math.abs(diff) < 0.3
+    ? "La fatiga dels últims 3 registres és similar a la mitjana dels últims 14 dies."
+    : diff > 0
+      ? "La fatiga dels últims 3 registres és més alta que la mitjana dels últims 14 dies."
+      : "La fatiga dels últims 3 registres és més baixa que la mitjana dels últims 14 dies.";
+  const missing = days.filter(({ entry }) => !entry).length;
   return (
     <figure className="trend">
-      <div className="bars" role="img" aria-label={`Fatiga dels últims ${days.length} registres. ${summary}`}>
-        {days.map((day) => (
-          <div key={day.date} className="bar-slot" title={`${formatShortDate(day.date)}: ${day.values.fatigue ?? "sense resposta"}`}>
-            {day.values.fatigue == null
-              ? <span className="bar bar-missing" />
-              : <span className={`bar ${day.worsening ? "bar-worse" : ""}`} style={{ height: `${12 + day.values.fatigue * 28}%` }} />}
+      <div className="bars" role="img" aria-label={`Fatiga dels últims 14 dies. ${summary} ${missing} dies sense registre.`}>
+        {days.map(({ date, entry }) => (
+          <div key={date} className="bar-slot" title={`${formatShortDate(date)}: ${!entry ? "sense registre" : entry.values.fatigue ?? "sense resposta"}`}>
+            {!entry
+              ? <span className="bar bar-none" />
+              : entry.values.fatigue == null
+                ? <span className="bar bar-missing" />
+                : <span className={`bar ${entry.worsening ? "bar-worse" : ""}`} style={{ height: `${12 + entry.values.fatigue * 28}%` }} />}
           </div>
         ))}
       </div>
       <figcaption>
         <p>{summary}</p>
-        <p className="legend"><span className="key key-bar" /> Fatiga (0–3) <span className="key key-worse" /> Dia amb empitjorament <span className="key key-missing" /> Sense resposta</p>
+        <p className="legend"><span className="key key-bar" /> Fatiga (0–3) <span className="key key-worse" /> Dia amb empitjorament <span className="key key-missing" /> Sense resposta <span className="key key-none" /> Sense registre</p>
+        {missing > 0 && <p className="note">{missing} dels últims 14 dies no tenen registre: no es compten com a dies sense empitjorament.</p>}
       </figcaption>
     </figure>
   );
@@ -69,7 +79,7 @@ function OutcomeRow({ window, current, onSaved }: { window: Window; current?: bo
   );
 }
 
-export default function Diary({ catalog, onEdit, version }: { catalog: CatalogItem[]; onEdit: (date: string, entry: Daily | null) => void; version: number }) {
+export default function Diary({ catalog, onEdit, version, today }: { catalog: CatalogItem[]; onEdit: (date: string, entry: Daily | null) => void; version: number; today: string }) {
   const journal = useLoad(() => api<Journal>("/daily"), [version]);
   const forecast = useLoad(() => api<Forecast>("/predictions"), [version]);
   const label = (id: string) => catalog.find((item) => item.id === id)?.label ?? id;
@@ -104,7 +114,7 @@ export default function Diary({ catalog, onEdit, version }: { catalog: CatalogIt
       {journal.error && <ErrorState message={journal.error} onRetry={journal.reload} />}
       {journal.data && (
         <>
-          <Card title="Tendència de fatiga"><Trend entries={journal.data.entries} /></Card>
+          <Card title="Tendència de fatiga"><Trend entries={journal.data.entries} today={today} /></Card>
           <Card title="Registres">
             {journal.data.entries.length === 0 ? <Empty>Encara no hi ha registres.</Empty> : (
               <ul className="entries">

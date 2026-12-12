@@ -62,7 +62,7 @@ function Private({ session, onSession }: { session: Session; onSession: (session
             onDiary={() => setTab("diari")} />
         )}
         {active === "diari" && (
-          <Diary catalog={catalog} version={version} onEdit={(date, entry) => setOverlay({ kind: "checkin", date, entry })} />
+          <Diary catalog={catalog} version={version} today={session.today} onEdit={(date, entry) => setOverlay({ kind: "checkin", date, entry })} />
         )}
         {active === "costs" && <Costs />}
         {active === "perfil" && <Profile session={session} onSessionChange={onSession} />}
