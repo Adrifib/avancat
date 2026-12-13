@@ -1,6 +1,6 @@
 # Assistent de registre per veu i text
 
-Entrega de la tasca `assistent-01`. El puesto `claude-adri` no la va recollir i la va fer el fil cloud de Claude. Totes les proves fan servir només text fictici.
+Les proves fan servir només text fictici.
 
 ## Què fa
 
