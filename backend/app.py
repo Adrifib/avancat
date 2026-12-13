@@ -94,7 +94,7 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
         with reminders.running(path):
             yield
 
-    app = FastAPI(title="Demà, millor", version="1", lifespan=lifespan, docs_url=None,
+    app = FastAPI(title="Avança’t", version="1", lifespan=lifespan, docs_url=None,
                   redoc_url=None, openapi_url="/api/openapi.json")
     app.state.db_path = path
     app.state.secure_cookies = os.environ.get("DEMA_SECURE_COOKIES") == "1"

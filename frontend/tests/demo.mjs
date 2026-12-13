@@ -317,7 +317,7 @@ async function run() {
     ]);
     assert(response.ok(), "L’exportació ha de respondre amb HTTP 200");
     assert.match(response.headers()["cache-control"] ?? "", /\bno-store\b/i);
-    assert.equal(download.suggestedFilename(), "dema-millor.json");
+    assert.equal(download.suggestedFilename(), "avancat.json");
     const data = JSON.parse(await readFile(await download.path(), "utf8"));
     assert.deepEqual(data.user, session.user);
     assert.equal(data.profile.location.city, "Girona");

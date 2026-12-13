@@ -208,7 +208,7 @@
   outline-offset: 2px;
 }
 
-/* Sistema de disseny Demà, millor */
+/* Sistema de disseny Avança’t */
 .costs-title { font-size: 1.625rem; font-weight: 800; }
 .costs-button { min-height: 48px; border-radius: 15px; font-weight: 700; border-width: 1.5px; }
 .costs-button:not(.costs-button-secondary):not(.costs-button-danger) { background: var(--grad-ocean, #24466d); border-color: transparent; }
