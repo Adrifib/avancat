@@ -166,7 +166,7 @@ try {
     assert.equal(await page.evaluate(() => localStorage.getItem("fixture-preference")), "ca");
     assert.equal(await page.evaluate(async () => (await caches.match("/fixture")).text()), "preserve");
     const resources = ["/logo.png", ...["manifest.webmanifest", "icon-48.png", "icon-192.png",
-      "icon-512.png", "icon-maskable.png"].flatMap(name => ["/" + name, "/" + name + "?v=pop1"])];
+      "icon-512.png", "icon-maskable.png"].flatMap(name => ["/" + name, "/" + name + "?v=cor1"])];
     for (const url of resources) assert.ok(keys.includes(url), "Not precached: " + url);
     // Compare offline responses with the deployed bytes, bypassing Chrome's HTTP cache.
     const expected = await Promise.all(resources.map(async url => {

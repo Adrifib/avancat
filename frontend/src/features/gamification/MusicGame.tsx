@@ -6,6 +6,8 @@ import "./MusicGame.css";
 
 const notes = ["Do", "Re", "Mi", "Fa", "Sol", "La", "Si", "Do agut"];
 const frequencies = [261.63, 293.66, 329.63, 349.23, 392, 440, 493.88, 523.25];
+/** La partida s'acaba en superar la cinquena ronda: és un joc curt i diari. */
+export const MUSIC_ROUNDS = 5;
 const randomNote = () => Math.floor(Math.random() * notes.length);
 type Phase = "ready" | "listen" | "repeat";
 
@@ -93,6 +95,10 @@ export default function MusicGame({ best, finish }: GameProps) {
     }
     setPosition(position + 1);
     if (position + 1 === sequence.length) {
+      if (sequence.length >= MUSIC_ROUNDS) {
+        finish(sequence.length, "Clàssic", `Has superat les ${MUSIC_ROUNDS} rondes!`);
+        return;
+      }
       setSequence([...sequence, randomNote()]);
       setPhase("listen");
     }
@@ -118,8 +124,8 @@ export default function MusicGame({ best, finish }: GameProps) {
         <span>Millor marca <strong>{Math.max(best.Clàssic, score)}</strong></span>
       </div>
       <p role="status" aria-atomic="true">
-        {phase === "ready" && "Repeteix les notes en ordre. A cada ronda se n’afegeix una."}
-        {phase === "listen" && `Ronda ${sequence.length} · Mira i escolta ${lit === null ? "" : notes[lit]}`}
+        {phase === "ready" && `Repeteix les notes en ordre. A cada ronda se n’afegeix una, fins a ${MUSIC_ROUNDS} rondes.`}
+        {phase === "listen" && `Ronda ${sequence.length} de ${MUSIC_ROUNDS} · Mira i escolta ${lit === null ? "" : notes[lit]}`}
         {phase === "repeat" && `Et toca! · ${position} de ${sequence.length}`}
       </p>
       <div className="music-keys">

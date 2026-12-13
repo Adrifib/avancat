@@ -54,8 +54,15 @@ try {
   await game.getByText("Comença a jugar").tap();
   await game.getByText("Et toca! · 0 de 1").waitFor();
   assert.match(await game.innerText(), /Millor marca\s*2/);
+  // La partida s'acaba sola en superar la cinquena ronda.
+  for (let round = 1; round <= 5; round++) {
+    await game.getByText(`Et toca! · 0 de ${round}`).waitFor({ timeout: 10000 });
+    for (let i = 0; i < round; i++) await keys.nth(2).tap();
+  }
+  await result.getByText("Has superat les 5 rondes!").waitFor();
+  assert.equal(await result.locator(".game-total").textContent(), "5 punts");
   assert.deepEqual(errors, []);
-  console.log("✓ Memòria musical, so, repeticions, puntuació i reinici a 320 px");
+  console.log("✓ Memòria musical, so, repeticions, puntuació, límit de 5 rondes i reinici a 320 px");
 } finally {
   await browser.close();
 }

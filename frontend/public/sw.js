@@ -4,7 +4,7 @@ const CACHE = `dema-shell-${VERSION}`;
 const BRAND = [
   "/manifest.webmanifest", "/icon-48.png", "/icon-192.png", "/icon-512.png", "/icon-maskable.png",
 ];
-const SHELL = ["/", "/index.html", "/logo.png", ...BRAND, ...BRAND.map(path => path + "?v=pop1")];
+const SHELL = ["/", "/index.html", "/logo.png", ...BRAND, ...BRAND.map(path => path + "?v=cor1")];
 
 const cacheable = (response) => response.ok && !/no-store/i.test(response.headers.get("Cache-Control") || "");
 
