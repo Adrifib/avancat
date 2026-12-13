@@ -103,3 +103,28 @@
   .pro-tabs { margin-right: 0; }
 }
 .pro-search input[type="search"] { border: 0; box-shadow: none; padding: 0; border-radius: 0; background: none; }
+
+/* --- Acents càlids (groc i préssec clars) ------------------------------------------------------ */
+.pro-shell { background: radial-gradient(1200px 400px at 85% -10%, #dcecf9 0%, transparent 60%), radial-gradient(700px 420px at -5% 105%, rgba(255, 224, 199, .55) 0%, transparent 65%), var(--bg); }
+.pro-header { background: radial-gradient(520px 140px at 100% -30%, rgba(255, 214, 107, .38) 0%, transparent 70%), var(--grad-ocean); }
+.pro-header .brand-dot { color: var(--sun); }
+.pro-header .pro-fictitious { background: var(--sun-soft); color: var(--sun-ink); }
+.pro-fictitious { background: var(--sun-soft); color: var(--sun-ink); }
+.pro-tab-on, .pro-tab-on:hover { box-shadow: 0 2px 8px rgba(0, 0, 0, .12), inset 0 -3px 0 var(--sun); }
+.pro-hero { position: relative; overflow: hidden; background: linear-gradient(120deg, #dcecf9 0%, #cfe1f4 45%, #fff1c2 100%); }
+.pro-hero::after { content: ""; position: absolute; right: -60px; top: -80px; width: 240px; height: 240px; border-radius: 50%; background: radial-gradient(circle, rgba(255, 214, 107, .55) 0%, transparent 70%); pointer-events: none; }
+.pro-hero > * { position: relative; }
+.pro-kpi:nth-child(2) .pro-kpi-icon { background: var(--peach-soft); color: var(--peach-ink); }
+.pro-kpi:nth-child(3) .pro-kpi-icon { background: var(--sun-soft); color: var(--sun-ink); }
+.pro-kpi-hot { border-color: #f6d7a8; background: linear-gradient(160deg, #fff 50%, #fff4e6 100%); }
+.pro-kpi-hot .pro-kpi-icon, .pro-kpi-hot:nth-child(n) .pro-kpi-icon { background: var(--grad-flame); color: #3a1d08; }
+.pro-kpi-hot strong { color: var(--peach-ink); }
+.pro-count { background: var(--grad-flame); color: #3a1d08; }
+.pro-count-pill { background: var(--sun); color: #3a1d08; }
+.pro-item-on, .pro-item-on:hover { box-shadow: inset 4px 0 0 var(--peach); }
+.pro-priority-item:hover { border-color: #f6d7a8; }
+.pro-priority-why span:nth-child(2n) { background: var(--peach-soft); color: var(--peach-ink); }
+.pro-priority-why span:nth-child(3n) { background: var(--sun-soft); color: var(--sun-ink); }
+.pro-message-mine { background: linear-gradient(135deg, var(--primary-pastel), #fff1c2); }
+.pro-status-pending { background: var(--sun-soft); color: var(--sun-ink); }
+.pro-login { background: var(--grad-sky); }

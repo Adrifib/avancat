@@ -12,24 +12,36 @@
   --muted: #526b85;
   --line: #dce5f0;
 
+  /* Acents càlids (groc i préssec clars, com a la presentació). Mai tons foscos:
+     el text sobre aquests fons fa servir --sun-ink / --peach-ink (≥ 5:1, WCAG AA). */
+  --sun: #ffd66b;
+  --sun-soft: #fff1c2;
+  --sun-ink: #6e4f00;
+  --peach: #ffa463;
+  --peach-soft: #ffe0c7;
+  --peach-ink: #8f4210;
+  --flame: #f08a3c;
+  --grad-sunrise: linear-gradient(135deg, #fff1c2 0%, #ffe0c7 100%);
+  --grad-flame: linear-gradient(135deg, #ffd66b 0%, #ffa463 100%);
+
   --cat-physical: #dcecf9;
   --cat-sleep: #e3e4f8;
   --cat-emotional: #f2e2ef;
   --cat-neuro: #dce4f5;
-  --cat-activity: #ddf0ec;
-  --cat-environment: #f6ecd9;
+  --cat-activity: #ffe8d6;
+  --cat-environment: #fff3cc;
 
   --grad-serenity: linear-gradient(135deg, #dcecf9 0%, #a8c9ed 60%, #c9d8f5 100%);
   --grad-ocean: linear-gradient(135deg, #24466d 0%, #427cb5 100%);
-  --grad-sky: linear-gradient(135deg, #f8fbff 0%, #e0edfa 60%, #d6e0f6 100%);
+  --grad-sky: radial-gradient(520px 320px at 100% 0%, rgba(255, 214, 107, .30) 0%, transparent 70%), radial-gradient(420px 280px at 0% 100%, rgba(255, 164, 99, .16) 0%, transparent 70%), linear-gradient(135deg, #f8fbff 0%, #e0edfa 60%, #d6e0f6 100%);
   --grad-lavender: linear-gradient(135deg, #a8c9ed 0%, #c5c6ed 100%);
 
   /* Compatibilitat amb noms antics */
   --accent: var(--primary-dark);
   --accent-ink: #ffffff;
   --accent-soft: var(--primary-pastel);
-  --warn: #7a5216;
-  --warn-soft: #fbf3e4;
+  --warn: #7a4a12;
+  --warn-soft: #fff1dc;
   --danger: #9b3346;
   --danger-soft: #fbeef1;
   --focus: #24466d;
@@ -419,3 +431,61 @@ body:has(.drawer-backdrop) { overflow: hidden; }
 .brot-notify { border: 1px solid var(--primary-light); background: var(--primary-pastel); }
 .brot-message { margin: 0; padding: .6rem .8rem; border-left: 3px solid var(--primary); border-radius: 10px; background: var(--surface); white-space: pre-wrap; overflow-wrap: anywhere; }
 
+
+/* ---------------------------------------------------------------------------------------------
+   Acents càlids: groc i préssec clars sobre la paleta blava. Només per celebrar o destacar
+   (ratxa, fites, comprovacions, imports), mai per alarmar.
+   --------------------------------------------------------------------------------------------- */
+.topbar-streak { background: var(--grad-flame); color: #3a1d08; box-shadow: 0 4px 12px rgba(240, 138, 60, .35); }
+.topbar-streak svg { color: #b4581c; fill: #fff1c2; }
+.streak { background: var(--grad-sunrise); border-color: #f6d7a8; }
+.streak svg { color: var(--flame); }
+
+.forecast::before { background: radial-gradient(circle, rgba(255, 214, 107, .55) 0%, rgba(255, 241, 194, .25) 55%, transparent 72%); }
+.level-pill svg { color: var(--peach-ink); }
+
+.tile-check { background: var(--grad-flame); color: #3a1d08; box-shadow: 0 2px 6px rgba(240, 138, 60, .35); }
+.tile-value { background: var(--sun-soft); color: var(--sun-ink); }
+.levels .chip-on { background: var(--sun-soft); border-color: var(--peach-ink); color: var(--peach-ink); box-shadow: inset 0 0 0 1px var(--peach-ink); }
+.saved-msg { background: var(--grad-sunrise); color: var(--peach-ink); }
+.saved-msg svg { color: var(--flame); }
+
+/* Icones alternes: blau, préssec, groc. */
+.welcome-points li:nth-child(3n+2) .icon-bubble, .factor:nth-child(3n+2) .icon-bubble { background: var(--peach-soft); color: var(--peach-ink); }
+.welcome-points li:nth-child(3n) .icon-bubble, .factor:nth-child(3n) .icon-bubble { background: var(--sun-soft); color: var(--sun-ink); }
+.drawer-item:nth-child(3n+2) svg { color: var(--flame); }
+.drawer-item:nth-child(3n) svg { color: #c99a12; }
+.drawer-item[aria-current="page"] { background: linear-gradient(135deg, var(--primary-pastel), var(--sun-soft)); }
+
+.tab-on .tab-icon { background: linear-gradient(135deg, var(--primary-pastel) 0%, var(--sun-soft) 100%); }
+
+.welcome-card { border: 1px solid #fbe3c8; }
+
+.type-main { background: linear-gradient(135deg, #a8c9ed 0%, #c5c6ed 70%, #ffe0c7 130%); }
+.bar { background: linear-gradient(180deg, #ffd66b 0%, #a8c9ed 35%, #c5c6ed 100%); }
+.key-bar { background: linear-gradient(180deg, #ffd66b 0%, #a8c9ed 60%); }
+
+/* Progrés: ratxes i fites */
+.app .gamification .gamification-streak { background: var(--grad-sunrise); border-color: #f6d7a8; }
+.app .gamification-stats div { border-color: #f6d7a8; }
+.app .gamification-stats div:first-child dd { color: var(--peach-ink); }
+.app .gamification-list .gamification-earned { color: var(--peach-ink); }
+.app .gamification-list .gamification-earned svg { color: var(--flame); }
+.app .gamification-meter progress { accent-color: var(--flame); }
+
+/* Cost ocult: tiquets i imports */
+.app .costs-hero { background: radial-gradient(300px 180px at 100% 0%, rgba(255, 214, 107, .45) 0%, transparent 70%), var(--grad-ocean); }
+.app .costs-hero-value { color: #fff1c2; }
+.app .costs-card:nth-child(3n+2) { background: linear-gradient(160deg, #fff 55%, var(--sun-soft) 160%); }
+.app .costs-card:nth-child(3n) { background: linear-gradient(160deg, #fff 55%, var(--peach-soft) 160%); }
+.app .costs-burden-total strong { color: var(--peach-ink); }
+.app .costs-bar-fill { background: linear-gradient(90deg, #a8c9ed 0%, #ffd66b 100%); }
+.app .costs-step-done .costs-step-dot { background: var(--flame); border-color: var(--flame); }
+
+/* Fòrum */
+.app .forum-channel-count { background: var(--sun-soft); color: var(--sun-ink); }
+.app .forum-channel:nth-child(3n+2) .forum-channel-hash { background: var(--peach-soft); color: var(--peach-ink); }
+.app .forum-channel:nth-child(3n) .forum-channel-hash { background: var(--sun-soft); color: var(--sun-ink); }
+
+/* Equip sanitari: missatges nous */
+.app .care-badge { background: var(--grad-flame); color: #3a1d08; }

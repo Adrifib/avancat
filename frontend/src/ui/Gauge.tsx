@@ -3,7 +3,8 @@ import { useEffect, useId, useState } from "react";
 /**
  * Semicircular, dynamic SVG gauge for a 0–100 value: a probability in EM («%») or a
  * trend index elsewhere («/100», never a percentage).
- * Calm blue gradient (no traffic-light colours); the number and the words carry the meaning.
+ * Calm blue gradient that warms to light peach at the top end (no traffic-light red/green);
+ * the number and the words carry the meaning.
  */
 export default function Gauge({ value, label, caption, unit = "%" }: { value: number; label: string; caption: string; unit?: "%" | "/100" }) {
   const id = useId().replace(/:/g, "");
@@ -21,8 +22,10 @@ export default function Gauge({ value, label, caption, unit = "%" }: { value: nu
         <defs>
           <linearGradient id={`g-${id}`} x1="0" y1="0" x2="1" y2="0">
             <stop offset="0%" stopColor="#83B9E6" />
-            <stop offset="55%" stopColor="#427CB5" />
-            <stop offset="100%" stopColor="#24466D" />
+            <stop offset="45%" stopColor="#427CB5" />
+            <stop offset="68%" stopColor="#A9A8E6" />
+            <stop offset="86%" stopColor="#F7B98A" />
+            <stop offset="100%" stopColor="#FFA463" />
           </linearGradient>
         </defs>
         <path d={arc} className="gauge-track" fill="none" strokeWidth="20" strokeLinecap="round" />
