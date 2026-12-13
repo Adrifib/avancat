@@ -5,6 +5,8 @@
 > [!IMPORTANT]
 > Prototip amb dades fictícies. El model de previsió s’ha ajustat amb **dades sintètiques i no està validat clínicament**. No fa diagnòstics, no recomana tractaments ni substitueix l’equip sanitari.
 
+**[Descarrega l’app](https://github.com/Adrifib/avancat/releases/latest/download/avancat.apk)** · **[Presentació](docs/presentacio/presentacio.html)** (descarrega el fitxer i obre’l al navegador; passa amb les fletxes)
+
 ![Avança’t](docs/img/1-portada.png)
 
 ## Índex
