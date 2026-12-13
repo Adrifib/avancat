@@ -30,7 +30,7 @@ export async function fileToBase64(file: File): Promise<string> {
     if (file.size > MAX_PDF_BYTES) throw new Error("El PDF és massa gran (màxim 5 MB).");
     return bytesToBase64(new Uint8Array(await file.arrayBuffer()));
   }
-  if (!file.type.startsWith("image/")) throw new Error("Ha de ser una foto o un PDF.");
+  if (!file.type.startsWith("image/")) throw new Error("Ha de ser una imatge o un PDF.");
   const image = await loadImage(file);
   const scale = Math.min(1, MAX_SIDE / Math.max(image.naturalWidth, image.naturalHeight));
   const canvas = document.createElement("canvas");
