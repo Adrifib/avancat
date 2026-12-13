@@ -180,7 +180,7 @@ class Document:
         objects[catalog - 1] = b"<< /Type /Catalog /Pages %d 0 R >>" % pages_id
         objects[pages_id - 1] = b"<< /Type /Pages /Kids [%s] /Count %d >>" % (
             b" ".join(b"%d 0 R" % kid for kid in kids), len(kids))
-        info = add(b"<< /Title (%s) /Producer (Dema, millor) >>" % _escape(self.title))
+        info = add(b"<< /Title (%s) /Producer (%s) >>" % (_escape(self.title), _escape("Avança’t")))
 
         out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
         offsets = []

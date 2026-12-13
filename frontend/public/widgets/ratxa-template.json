@@ -5,7 +5,7 @@
   "backgroundImage": { "url": "${background}", "fillMode": "cover", "horizontalAlignment": "Center", "verticalAlignment": "Center" },
   "minHeight": "150px",
   "verticalContentAlignment": "${valign}",
-  "selectAction": { "type": "Action.Execute", "verb": "open", "title": "Obre Demà, millor" },
+  "selectAction": { "type": "Action.Execute", "verb": "open", "title": "Obre Avança’t" },
   "body": [
     {
       "type": "TextBlock",

@@ -1,4 +1,4 @@
-# Demà, millor — imatge única: PWA (Vite) + API FastAPI al mateix origen.
+# Avança’t — imatge única: PWA (Vite) + API FastAPI al mateix origen.
 FROM node:22-slim AS web
 WORKDIR /app/frontend
 COPY frontend/package.json frontend/package-lock.json ./

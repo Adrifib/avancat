@@ -6,7 +6,7 @@ from backend.core import catalog
 from .builder import date_label, items_for, scale_value, snapshot_view
 from .pdf import INK, MARGIN, MUTED, Document
 
-DISCLAIMER = ("Informe generat automàticament per l’app «Demà, millor» a partir de les dades que el pacient ha "
+DISCLAIMER = ("Informe generat automàticament per l’app «Avança’t» a partir de les dades que el pacient ha "
               "registrat. No és un diagnòstic ni substitueix la valoració clínica.")
 SCALE = "Escala dels símptomes: 0 cap · 1 lleu · 2 moderat · 3 intens. Benestar (son, activitat, ànim): 0 molt baix · 3 molt bo."
 
@@ -28,7 +28,7 @@ def render(report):
 
     def header(doc):
         doc.rect(0, doc.height - 6, doc.width, 6, INK)
-        doc.text(MARGIN, doc.height - 34, "Demà, millor", 11, bold=True)
+        doc.text(MARGIN, doc.height - 34, "Avança’t", 11, bold=True)
         doc.text(MARGIN + 82, doc.height - 34, "· " + data.get("disease_label", "Esclerosi múltiple"), 9, rgb=MUTED)
         right = f"Ref. {report['id'][:8].upper()}"
         doc.text(doc.width - MARGIN - 60, doc.height - 34, right, 8, rgb=MUTED)

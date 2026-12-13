@@ -1,11 +1,11 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Demà, millor</string>
-    <string name="title_activity_main">Demà, millor</string>
+    <string name="app_name">Avança’t</string>
+    <string name="title_activity_main">Avança’t</string>
     <string name="package_name">cat.demamillor.app</string>
     <string name="custom_url_scheme">cat.demamillor.app</string>
     <string name="widget_description">El pop et mostra la ratxa de registres i si ja has fet el d’avui.</string>
-    <string name="widget_open_app">Obre Demà, millor per veure la teva ratxa</string>
+    <string name="widget_open_app">Obre Avança’t per veure la teva ratxa</string>
     <string name="widget_normal">Ratxa de %1$d dies. Fes el registre d’avui.</string>
     <string name="widget_happy">Ratxa de %1$d dies. Registre d’avui fet!</string>
     <string name="widget_sad">Ratxa a zero. El pop et troba a faltar.</string>

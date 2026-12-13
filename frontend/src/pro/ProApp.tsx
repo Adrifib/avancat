@@ -51,7 +51,7 @@ function Login({ onEnter }: { onEnter: (me: ProMe) => void }) {
       <div className="pro-login-inner">
         <div className="welcome-brand">
           <span className="brand-mark" aria-hidden="true"><img src="/logo.png" width="56" height="56" alt="" /></span>
-          <p className="brand">demà, millor<span className="brand-dot">.</span> <span className="pro-brand-tag">Professionals</span></p>
+          <p className="brand">Avança’t<span className="brand-dot">.</span> <span className="pro-brand-tag">Professionals</span></p>
         </div>
         <h1>Accés per a professionals sanitaris</h1>
         <p className="muted">Fòrum professional i seguiment dels pacients que t’han acceptat. Aquesta web no mostra cap dada clínica.</p>
@@ -115,7 +115,7 @@ export default function ProApp() {
       <header className="pro-header">
         <div className="pro-header-brand">
           <span className="pro-mark" aria-hidden="true"><img src="/logo.png" width="56" height="56" alt="" /></span>
-          <p className="pro-brand">demà, millor<span className="brand-dot">.</span> <span className="pro-brand-tag">Panell professional</span></p>
+          <p className="pro-brand">Avança’t<span className="brand-dot">.</span> <span className="pro-brand-tag">Panell professional</span></p>
         </div>
         <nav className="pro-tabs" aria-label="Seccions">
           {tabs.map(({ id, label, Icon }) => (

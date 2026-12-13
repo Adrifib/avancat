@@ -8,10 +8,10 @@ import "./reminders.css";
 
 const HELP: Partial<Record<DeviceState, string>> = {
   unconfigured: "Els avisos encara no estan disponibles en aquest servidor.",
-  blocked: "Els avisos estan bloquejats. Permet les notificacions de Demà, millor a la configuració del navegador o del telèfon i torna aquí.",
+  blocked: "Els avisos estan bloquejats. Permet les notificacions d’Avança’t a la configuració del navegador o del telèfon i torna aquí.",
 };
 const UNSUPPORTED = {
-  "android-app": "L’app d’Android encara no pot rebre avisos. Obre Demà, millor al Chrome del telèfon, afegeix-la a la pantalla d’inici i activa’ls des d’allà.",
+  "android-app": "L’app d’Android encara no pot rebre avisos. Obre Avança’t al Chrome del telèfon, afegeix-la a la pantalla d’inici i activa’ls des d’allà.",
   "ios-tab": "A l’iPhone o l’iPad, afegeix primer l’app a la pantalla d’inici i obre-la des d’allà per activar els avisos.",
   browser: "Aquest navegador no pot rebre avisos. Prova-ho amb una versió actual de Chrome, Edge, Firefox o Safari.",
 };
@@ -23,7 +23,7 @@ function testResult(test: ReminderStatus["test"]) {
   if (test?.state === "sent") return { good: true, text: `Prova enviada. T’ha d’arribar d’aquí a uns segons. ${DEVICE_TIPS}` };
   if (!test || test.reason === "timeout" || test.state !== "failed") return { good: false, text: "El servidor no ha enviat la prova a temps. Torna-ho a provar més tard." };
   if (test.reason === "http_404" || test.reason === "http_410") return { good: false, text: "Aquest dispositiu havia deixat de rebre avisos. Torna’ls a activar." };
-  if (test.reason === "http_401" || test.reason === "http_403") return { good: false, text: "El servei d’avisos no accepta la configuració del servidor. Avisa l’equip de Demà, millor." };
+  if (test.reason === "http_401" || test.reason === "http_403") return { good: false, text: "El servei d’avisos no accepta la configuració del servidor. Avisa l’equip d’Avança’t." };
   return { good: false, text: "El servei d’avisos no ha acceptat la prova. Torna-ho a provar d’aquí a una estona." };
 }
 
