@@ -292,6 +292,20 @@ async function run() {
     assert.equal(after.net_cents, before.net_cents - 10_000);
   });
 
+  await step("Tiquets i justificants: només «Tria un fitxer», sense càmera", async () => {
+    for (const [tab, add] of [["Despeses", "Afegeix una despesa"], ["Ingressos", "Afegeix un ingrés perdut"]]) {
+      await button(tab).click();
+      await button(add).click();
+      const input = target("costs-file-input");
+      await input.waitFor({ state: "attached" });
+      assert.equal(await input.getAttribute("capture"), null, `${tab}: el selector no ha d'obrir la càmera`);
+      const label = (await input.locator("xpath=..").innerText()).trim();
+      assert.equal(label, "Tria un fitxer", `${tab}: el botó ha de dir només «Tria un fitxer»`);
+      assert.equal(await page.getByText(/Fes una foto/).count(), 0, `${tab}: no ha d'oferir fer una foto`);
+      await button("Cancel·la").click();
+    }
+  });
+
   await step("Contacte: l’equip sanitari i els permisos ja no són a Perfil", async () => {
     await go("nav-contacte");
     await target("care-relation-serra_neurologia").waitFor();

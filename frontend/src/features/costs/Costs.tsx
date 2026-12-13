@@ -764,7 +764,7 @@ function FileLink({ path, kind, version, label, alt, testId }: {
   );
 }
 
-/** Camp per adjuntar una foto (càmera o galeria) o un PDF. */
+/** Camp per triar un fitxer (imatge o PDF) del dispositiu. Sense càmera: a l’app no funciona. */
 function AttachmentField({ label, stored, change, onChange }: {
   label: string; stored: ReactNode | null; change: ReceiptChange; onChange: (change: ReceiptChange) => void;
 }) {
@@ -781,7 +781,7 @@ function AttachmentField({ label, stored, change, onChange }: {
       {showStored}
       <div className="costs-actions">
         <label className="costs-button costs-button-secondary costs-file">
-          {has ? "Canvia el fitxer" : "Fes una foto o tria un fitxer"}
+          {has ? "Canvia el fitxer" : "Tria un fitxer"}
           <input type="file" accept="image/*,application/pdf" aria-label={label} data-testid="costs-file-input"
             onChange={(event) => {
               const file = event.target.files?.[0];
@@ -797,7 +797,7 @@ function AttachmentField({ label, stored, change, onChange }: {
           </button>
         )}
       </div>
-      <p className="costs-note">Foto (es fa més petita abans d’enviar-la) o PDF de fins a 5 MB. Només el veus tu.</p>
+      <p className="costs-note">Imatge (es fa més petita abans d’enviar-la) o PDF de fins a 5 MB. Només el veus tu.</p>
     </div>
   );
 }
