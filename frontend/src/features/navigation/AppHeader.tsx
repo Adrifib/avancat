@@ -24,7 +24,7 @@ export function TopBar({ streak, menuOpen, onMenu }: { streak: number | null; me
         </button>
         <span className="topbar-logo">
           <span className="brand-mark" aria-hidden="true"><img src="/logo.png" width="56" height="56" alt="" /></span>
-          <span className="sr-only">Demà, millor</span>
+          <span className="sr-only">Avança’t</span>
         </span>
         {streak != null && (
           <span className="topbar-streak" data-testid="today-streak" role="img"

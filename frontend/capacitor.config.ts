@@ -7,7 +7,7 @@ const url = process.env.DEMA_APP_URL || "https://avancat.example.org/";
 
 const config: CapacitorConfig = {
   appId: "cat.demamillor.app",
-  appName: "Demà, millor",
+  appName: "Avança’t",
   webDir: "dist",
   server: { url, cleartext: url.startsWith("http://") },
   android: { backgroundColor: "#f8fbff" },

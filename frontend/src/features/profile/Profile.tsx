@@ -83,7 +83,7 @@ export default function Profile({ session, onSessionChange }: {
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = "dema-millor.json";
+      link.download = "avancat.json";
       document.body.append(link);
       try {
         link.click();

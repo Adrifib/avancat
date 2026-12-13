@@ -223,7 +223,7 @@ export default function App() {
     if (!next) setOnboarding(false);
   }, []);
 
-  if (state === "loading") return <Loading label="Obrint Demà, millor…" />;
+  if (state === "loading") return <Loading label="Obrint Avança’t…" />;
   if (state === "error") return <main className="welcome"><ErrorState message={error} onRetry={load} /></main>;
   if (!session) {
     return <Welcome onSession={(next, fresh) => { setSession(next); setOnboarding(Boolean(fresh)); }} />;

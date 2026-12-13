@@ -245,7 +245,7 @@ def export(user: User, conn: Db):
         "forecast": forecast.export_data(conn, user_id),
         "community": community.export_data(conn, user_id),
         "games": games.export_data(conn, user_id),
-    }, headers={"Content-Disposition": 'attachment; filename="dema-millor.json"'})
+    }, headers={"Content-Disposition": 'attachment; filename="avancat.json"'})
 
 
 @router.get("/catalog")

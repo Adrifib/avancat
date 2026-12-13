@@ -57,7 +57,7 @@ export default function Welcome({ onSession }: { onSession: (session: Session, f
       <div className="welcome-inner">
       <div className="welcome-brand">
         <span className="brand-mark" aria-hidden="true"><img src="/logo.png" width="56" height="56" alt="" /></span>
-        <p className="brand">demà, millor<span className="brand-dot">.</span></p>
+        <p className="brand">Avança’t<span className="brand-dot">.</span></p>
       </div>
       <h1 className="welcome-hero">Saber avui com estaràs demà.</h1>
       <p className="lead">Un diari breu per conèixer els teus patrons, anticipar un dia més difícil i veure el cost ocult de l’espera.</p>

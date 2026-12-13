@@ -75,7 +75,7 @@ function noticeOf(event) {
 // Every push must show something: browsers cancel the subscription of a page that stays silent.
 self.addEventListener("push", (event) => {
   const { body, tag } = noticeOf(event);
-  event.waitUntil(self.registration.showNotification("Demà, millor", {
+  event.waitUntil(self.registration.showNotification("Avança’t", {
     body,
     tag,
     renotify: true,

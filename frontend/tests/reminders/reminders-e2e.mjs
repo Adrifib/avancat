@@ -187,7 +187,7 @@ async function run() {
     ]) {
       const shown = await deliver(data);
       assert.deepEqual(shown, [{
-        title: "Demà, millor", body, tag, data: null, lang: "ca", icon: `${origin}/icon-192.png`, image: "", badge: "", actions: [],
+        title: "Avança’t", body, tag, data: null, lang: "ca", icon: `${origin}/icon-192.png`, image: "", badge: "", actions: [],
       }]);
     }
   });

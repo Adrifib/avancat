@@ -175,7 +175,7 @@ def run_evaluation(seed: int = SEED, n_profiles: int = N_PROFILES, n_days: int =
 
 def format_report(result: dict) -> str:
     lines = [
-        f"Demà, millor · avaluació sintètica del model {result['model_version']}",
+        f"Avança’t · avaluació sintètica del model {result['model_version']}",
         result["notice"],
         (f"Llavor {result['seed']} · perfils d'entrenament {len(result['profiles']['train'])} / "
          f"d'avaluació {len(result['profiles']['test'])} (sense perfils compartits)"),
@@ -203,7 +203,7 @@ def format_report(result: dict) -> str:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="Avaluació sintètica del model de Demà, millor")
+    parser = argparse.ArgumentParser(description="Avaluació sintètica del model d’Avança’t")
     parser.add_argument("--seed", type=int, default=SEED)
     parser.add_argument("--json", action="store_true", help="Imprimeix el resultat en JSON")
     args = parser.parse_args(argv)
