@@ -15,6 +15,7 @@ import Contact from "./screens/Contact";
 import Diary from "./screens/Diary";
 import Episodes from "./screens/Episodes";
 import { diseaseOf } from "./diseases";
+import { opensInside, rememberEntry } from "./entry";
 import Onboarding from "./screens/Onboarding";
 import Reports from "./screens/Reports";
 import Today from "./screens/Today";
@@ -190,6 +191,7 @@ export default function App() {
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [error, setError] = useState("");
   const [onboarding, setOnboarding] = useState(false);
+  const [entered, setEntered] = useState(opensInside);
 
   const load = useCallback(async () => {
     setState("loading");
@@ -209,6 +211,9 @@ export default function App() {
 
   useEffect(() => { void load(); }, [load]);
 
+  const inside = entered && session !== null;
+  useEffect(() => { if (state === "ready") rememberEntry(inside); }, [state, inside]);
+
   useEffect(() => {
     const expired = () => { setSession(null); setOnboarding(false); };
     window.addEventListener(UNAUTHORIZED_EVENT, expired);
@@ -225,8 +230,10 @@ export default function App() {
 
   if (state === "loading") return <Loading label="Obrint Avança’t…" />;
   if (state === "error") return <main className="welcome"><ErrorState message={error} onRetry={load} /></main>;
-  if (!session) {
-    return <Welcome onSession={(next, fresh) => { setSession(next); setOnboarding(Boolean(fresh)); }} />;
+  if (!session || !entered) {
+    // Another tab may have changed the account since this screen opened: ask the server again before coming in.
+    return <Welcome onResume={session ? () => { setEntered(true); void load(); } : undefined}
+      onSession={(next, fresh) => { setSession(next); setOnboarding(Boolean(fresh)); setEntered(true); }} />;
   }
   if (onboarding || (!session.profile.complete && session.consents.health)) {
     return <Onboarding session={session} onSession={setSession} onDone={() => setOnboarding(false)} />;

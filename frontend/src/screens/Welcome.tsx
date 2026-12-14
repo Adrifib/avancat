@@ -9,7 +9,13 @@ import { useBack } from "../ui/useBack";
 
 type Mode = "start" | "register" | "login";
 
-export default function Welcome({ onSession }: { onSession: (session: Session, fresh?: boolean) => void }) {
+type Props = {
+  onSession: (session: Session, fresh?: boolean) => void;
+  /** Only when this browser already has a session open. */
+  onResume?: () => void;
+};
+
+export default function Welcome({ onSession, onResume }: Props) {
   const [mode, setMode] = useState<Mode>("start");
   useBack(() => { setMode("start"); setError(null); }, mode !== "start");
   const [busy, setBusy] = useState(false);
@@ -76,6 +82,7 @@ export default function Welcome({ onSession }: { onSession: (session: Session, f
           </Button>
           <Button variant="secondary" onClick={() => { setMode("register"); setError(null); }}>Crea un compte fictici</Button>
           <Button variant="ghost" onClick={() => { setMode("login"); setError(null); }}>Ja tinc compte</Button>
+          {onResume && <Button variant="ghost" data-testid="welcome-resume" disabled={busy} onClick={onResume}>Continua amb la sessió oberta</Button>}
         </div>
       ) : (
         <form className="stack" onSubmit={submit} noValidate>

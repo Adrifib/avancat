@@ -58,6 +58,7 @@ async function run() {
   await step("Alta: la malaltia és obligatòria", async () => {
     const { context, page, target } = await patient();
     await page.goto(origin);
+    await target("welcome-resume").click();
     await target("onboarding-save").click();
     await page.getByText("Tria la teva malaltia per continuar").waitFor();
     assert.equal(await page.locator("[data-testid^=disease-][aria-checked=true]").count(), 0, "Cap malaltia preseleccionada");
@@ -68,6 +69,7 @@ async function run() {
     const { context, page, control, diseases, target } = await patient();
     control.mode = "fail";
     await page.goto(origin);
+    await target("welcome-resume").click();
     await target("disease-parkinson").click();
     await target("onboarding-retry").waitFor();
     assert.equal(await target("onboarding-usual").count(), 0, "No s’han de mostrar preguntes del catàleg d’EM");
@@ -102,6 +104,7 @@ async function run() {
   await step("Alta: canviar de patologia abans de desar només envia respostes de la nova", async () => {
     const { context, page, diseases, target } = await patient();
     await page.goto(origin);
+    await target("welcome-resume").click();
     await target("disease-ms").click();
     await target("onboarding-usual").waitFor();
     await page.getByLabel("Tipus d’esclerosi múltiple").selectOption("rrms");
@@ -135,6 +138,7 @@ async function run() {
     const { context, page, control, target } = await patient();
     control.mode = "hold";
     await page.goto(origin);
+    await target("welcome-resume").click();
     await target("disease-mg").click();
     await page.getByRole("status").filter({ hasText: "Carregant les preguntes de la teva malaltia" }).waitFor();
     assert.equal(await target("onboarding-usual").count(), 0);
@@ -147,6 +151,7 @@ async function run() {
   await step("Episodis: sense /diseases no surten signes d’EM; el reintent conserva notes i signes", async () => {
     const { context, page, control, diseases, target } = await patient();
     await page.goto(origin);
+    await target("welcome-resume").click();
     await target("disease-mg").click();
     await target("onboarding-usual").waitFor();
     await page.getByRole("button", { name: "Salta les preguntes", exact: true }).click();

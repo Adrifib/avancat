@@ -67,6 +67,7 @@ async function run() {
 
   async function openReports() {
     await page.goto(origin);
+    await target("welcome-resume").click();
     // Els informes tenen pàgina pròpia al menú lateral; Diari ja no els mostra.
     await target("nav-menu").click();
     await target("nav-diari").click();

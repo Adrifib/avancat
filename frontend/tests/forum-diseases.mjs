@@ -127,6 +127,7 @@ async function run(browser, origin) {
     }
     assert.deepEqual(channels.filter((channel) => channel.can_post).map((channel) => channel.id).sort(), [...OPEN, "als"].sort());
     await page.goto(origin);
+    await t("welcome-resume").click();
     await t("nav-comunitat").click();
   });
   if (!ready) return;

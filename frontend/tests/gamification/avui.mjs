@@ -31,6 +31,7 @@ try {
   const { today } = await json(await context.request.put(url("/profile"), { data: { complete: true, timezone: "Europe/Madrid", disease: "ms" } }));
 
   await page.goto(origin);
+  await target("welcome-resume").click();
   const flame = target("today-streak");
   await page.getByRole("img", { name: "Ratxa: 0 dies seguits amb registre" }).waitFor();
   assert.equal(await flame.innerText(), "0");

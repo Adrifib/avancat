@@ -57,6 +57,7 @@ async function run(browser, origin) {
     await json("POST", "/auth/register", { alias: `DEMO-IDX${stamp}`.toUpperCase(), password, name: "Pacient fictici", username: `idx_${stamp}` });
     today = (await json("PUT", "/consents", { health: true, weather: false, research: false })).today;
     await page.goto(origin);
+    await t("welcome-resume").click();
     await t("disease-mg").click();
     const usual = t("onboarding-usual-note");
     await usual.waitFor();
@@ -80,7 +81,7 @@ async function run(browser, origin) {
     for (let offset = 13; offset >= 1; offset -= 1) {
       await json("PUT", `/daily/${day(offset)}`, { values: { fatigue: 0 }, usual: true, worsening: false });
     }
-    await page.goto(origin);
+    await page.reload();
     const card = t("prediction-card");
     await card.waitFor();
     await t("prediction-needs-checkin").filter({ hasText: "Fes el registre d'avui per actualitzar l'índex." }).waitFor();
@@ -92,7 +93,7 @@ async function run(browser, origin) {
 
   await step("Amb el registre d’avui: 0–100 només d’empitjorament, data d’emissió i propera actualització", async () => {
     await json("PUT", `/daily/${today}`, { values: { fatigue: 3 }, usual: false, worsening: true });
-    await page.goto(origin);
+    await page.reload();
     await t("prediction-gauge").waitFor();
     assert.match(await t("prediction-gauge-value").innerText(), /\/100$/);
     const window = await t("prediction-index-window").innerText();

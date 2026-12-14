@@ -69,6 +69,7 @@ try {
 
   const { session: first } = await createAccount(context.request);
   await page.goto(origin);
+  await target("welcome-resume").click();
   await target("nav-progress").click();
   await target("progress-empty").waitFor();
   await assertJournal();
