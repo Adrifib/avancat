@@ -79,24 +79,33 @@ try {
   assert.equal(await target("voice-sheet").count(), 0, "L'assistent s'ha de tancar en sortir");
   console.log("✓ Assistent només a Avui i tancat en sortir");
 
-  const start = () => context.request.post(url("/games/attempts"), { data: { game: "runner" } });
+  const { daily } = await json(await context.request.get(url("/games/overview")));
+  const free = ["runner", "timer", "tap"].find(game => game !== daily);
+  const start = (game = daily) => context.request.post(url("/games/attempts"), { data: { game } });
   await json(await start());
   assert.equal((await start()).status(), 429);
   await json(await context.request.put(url(`/daily/${today}`), { data: { usual: true } }));
   await json(await start());
   assert.equal((await start()).status(), 429);
+  // The other games have no limit.
+  for (let round = 0; round < 3; round += 1) await json(await start(free));
   await page.reload();
   await page.getByRole("img", { name: "Ratxa: 2 dies seguits amb registre" }).waitFor();
   await target("nav-progress").click();
-  await target("play-runner").click();
+  await target("attempts").getByText("No et queden intents per al joc diari").waitFor();
+  await target(`play-${daily}`).click();
   await target("attempt-none").waitFor();
   assert.equal(await target("attempt-start").count(), 0);
+  await page.getByRole("button", { name: "Torna" }).click();
+  await target(`play-${free}`).click();
+  await page.getByText("Joc lliure: hi pots jugar tantes vegades com vulguis.").waitFor();
+  await target("attempt-start").waitFor();
   await page.getByRole("button", { name: "Torna" }).click();
   await page.getByRole("button", { name: "Puntuacions" }).click();
   await page.getByText("Hi participes com a").waitFor();
   assert.equal(await page.getByRole("button", { name: /(Participa en|Surt del) rànquing/ }).count(), 0);
   assert.deepEqual(errors, []);
-  console.log("✓ Dues partides com a màxim després de recarregar, i rànquing automàtic sense botó");
+  console.log("✓ Dues partides del joc diari com a màxim després de recarregar, jocs lliures sense límit i rànquing automàtic sense botó");
 } finally {
   await browser.close();
 }

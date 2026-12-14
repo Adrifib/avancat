@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
@@ -107,39 +108,69 @@ class GameScores(unittest.TestCase):
         self.score(self.first, 3)
         self.assertEqual([row["score"] for row in self.board(self.second)["leaders"]], [3])
 
+    def today(self, player):
+        return player.get("auth/session").json()["today"]
+
     def test_one_attempt_a_day_and_one_more_after_the_journal(self):
         with patch("backend.games.BASE_ATTEMPTS", 1):
-            today = self.first.get("auth/session").json()["today"]
+            today = self.today(self.first)
+            daily = games.daily_game(today)
+            self.assertEqual(self.first.get("games/overview").json()["daily"], daily)
             self.first.delete(f"daily/{today}").raise_for_status()
             self.assertEqual(self.attempts(self.first), {"used": 0, "allowed": 1, "remaining": 1, "journal": False})
-            first = self.start(self.first)
+            first = self.start(self.first, daily)
             self.assertEqual(first.status_code, 201)
-            # Leaving without a score does not give the attempt back, and the limit covers every game.
-            self.assertEqual(self.start(self.first, "timer").status_code, 429)
+            # Leaving without a score does not give the attempt back.
+            self.assertEqual(self.start(self.first, daily).status_code, 429)
             # An incomplete entry is not enough.
             self.first.put(f"daily/{today}", json={"values": {"fatigue": 1}}).raise_for_status()
             self.assertEqual(self.attempts(self.first)["remaining"], 0)
             self.first.put(f"daily/{today}", json={"usual": True}).raise_for_status()
             self.assertEqual(self.attempts(self.first), {"used": 1, "allowed": 2, "remaining": 1, "journal": True})
-            self.assertEqual(self.start(self.first, "timer").status_code, 201)
-            self.assertEqual(self.start(self.first).status_code, 429)
+            self.assertEqual(self.start(self.first, daily).status_code, 201)
+            self.assertEqual(self.start(self.first, daily).status_code, 429)
             # A score needs an attempt of the same game, taken by the same player.
-            body = {"game": "runner", "mode": "Clàssic", "attempt": "0" * 32, "score": 5}
+            other = next(game for game in games.ROTATION if game != daily)
+            body = {"game": daily, "mode": "Clàssic", "attempt": "0" * 32, "score": 0}
             self.assertEqual(self.first.put("games/scores", json=body).status_code, 409)
             body["attempt"] = first.json()["attempt"]
             self.assertEqual(self.second.put("games/scores", json=body).status_code, 409)
-            self.assertEqual(self.first.put("games/scores", json={**body, "game": "timer"}).status_code, 409)
+            self.assertEqual(self.first.put("games/scores", json={**body, "game": other}).status_code, 409)
             self.first.put("games/scores", json=body).raise_for_status()
+
+    def test_the_other_games_are_unlimited_and_stay_out_of_todays_ranking(self):
+        with patch("backend.games.BASE_ATTEMPTS", 1):
+            today = self.today(self.first)
+            daily = games.daily_game(today)
+            free = next(game for game in games.ROTATION if game != daily and game in ("runner", "timer", "tap"))
+            self.first.delete(f"daily/{today}").raise_for_status()
+            for points in (3, 7, 5):
+                attempt = self.start(self.first, free)
+                self.assertEqual(attempt.status_code, 201)
+                self.first.put("games/scores", json={
+                    "game": free, "mode": "Clàssic", "attempt": attempt.json()["attempt"], "score": points,
+                }).raise_for_status()
+            # Free games spend nothing: today's game still has its attempt.
+            self.assertEqual(self.attempts(self.first), {"used": 0, "allowed": 1, "remaining": 1, "journal": False})
+            self.assertEqual(self.start(self.first, daily).status_code, 201)
+            self.assertEqual(self.start(self.first, daily).status_code, 429)
+            self.assertEqual(self.start(self.first, free).status_code, 201)
+            params = {"game": free, "mode": "Clàssic"}
+            historic = self.second.get("games/board", params=params).json()
+            self.assertEqual([row["score"] for row in historic["leaders"]], [7])
+            todays = self.first.get("games/board", params={**params, "daily": True}).json()
+            self.assertEqual((todays["leaders"], todays["best"], todays["recent"]), ([], None, []))
 
     def test_simultaneous_requests_cannot_exceed_the_limit(self):
         with patch("backend.games.BASE_ATTEMPTS", 1):
-            today = self.first.get("auth/session").json()["today"]
+            today = self.today(self.first)
+            daily = games.daily_game(today)
             self.first.delete(f"daily/{today}").raise_for_status()
 
             def burst():
                 with ThreadPoolExecutor(8) as pool:
                     return sorted(response.status_code for response in pool.map(
-                        lambda game: self.start(self.first, game), ["runner", "timer", "tap", "pong"] * 2))
+                        lambda game: self.start(self.first, game), [daily] * 8))
 
             self.assertEqual(burst(), [201] + [429] * 7)
             self.first.put(f"daily/{today}", json={"usual": True}).raise_for_status()
@@ -152,14 +183,31 @@ class GameScores(unittest.TestCase):
     def test_moving_the_time_zone_back_does_not_give_the_games_again(self):
         def move(timezone):
             self.first.put("profile", json={"complete": True, "timezone": timezone}).raise_for_status()
+            return games.daily_game(self.today(self.first))
 
         with patch("backend.games.BASE_ATTEMPTS", 1):
-            move("Pacific/Kiritimati")
-            self.assertEqual(self.start(self.first).status_code, 201)
-            move("Etc/GMT+12")
-            self.first.delete(f"daily/{self.first.get('auth/session').json()['today']}").raise_for_status()
+            self.assertEqual(self.start(self.first, move("Pacific/Kiritimati")).status_code, 201)
+            daily = move("Etc/GMT+12")
+            self.first.delete(f"daily/{self.today(self.first)}").raise_for_status()
             self.assertEqual(self.attempts(self.first)["remaining"], 0)
-            self.assertEqual(self.start(self.first).status_code, 429)
+            self.assertEqual(self.start(self.first, daily).status_code, 429)
+
+    def test_the_daily_game_matches_the_app(self):
+        # games.ts: gameIds[Math.floor(Date.parse(day) / 86400000) % gameIds.length]
+        rotation = ["pong", "runner", "music", "timer", "tap"]
+        for day in ("2026-12-14", "2026-12-15", "2027-01-01", "2024-02-29"):
+            days = (date.fromisoformat(day) - date(1970, 1, 1)).days
+            self.assertEqual(games.daily_game(day), rotation[days % 5])
+
+    def test_attempts_from_before_free_play_still_count(self):
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        path = Path(folder) / "old.db"
+        with closing(sqlite3.connect(path)) as conn:
+            conn.execute("CREATE TABLE game_attempts (user_id TEXT, attempt TEXT, day TEXT, game TEXT)")
+            conn.execute("INSERT INTO game_attempts VALUES ('u', 'a', '2026-12-14', 'runner')")
+            conn.commit()
+            games.schema(conn)
+            self.assertEqual(conn.execute("SELECT daily FROM game_attempts").fetchall(), [(1,)])
 
     def test_the_environment_cannot_raise_the_limit(self):
         spec = importlib.util.spec_from_file_location("games_under_demo_env", games.__file__)

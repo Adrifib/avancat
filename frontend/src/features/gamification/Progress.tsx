@@ -81,7 +81,7 @@ function JournalProgress({ today }: { today: string }) {
 export default function Progress({ today, onJournal }: { today: string; onJournal: () => void }) {
   const { data, reload } = useLoad(() => api<Overview>("/games/overview"));
   const day = data?.day ?? today;
-  const featured = dailyGame(day);
+  const featured = data?.daily ?? dailyGame(day);
   const completed = data?.records.some(row => row.game === featured && row.today !== null);
   const [scores, setScores] = useState<Selection | null>(null);
   const [revision, setRevision] = useState(0);
@@ -116,13 +116,13 @@ export default function Progress({ today, onJournal }: { today: string; onJourna
         </button>
       </div>
       {scores ? (
-        <Scores key={day + revision} selected={scores} select={setScores} play={setPlaying} />
+        <Scores key={day + revision} selected={scores} featured={featured} select={setScores} play={setPlaying} />
       ) : (
         <>
           {data && (
             <p className="arcade-attempts" role="status" data-testid="attempts">
               <strong>{attemptsText(data.attempts.remaining)}</strong>
-              {data.attempts.journal ? "Registre d’avui fet: inclou l’intent extra."
+              {data.attempts.journal ? "Registre d’avui fet: inclou l’intent extra. Els altres jocs són lliures."
                 : <button type="button" onClick={onJournal}>Omple el registre i guanya’n un d’extra</button>}
             </p>
           )}

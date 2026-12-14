@@ -21,13 +21,16 @@ export function getBoard({ game, mode }: Selection, daily: boolean) {
 
 type Props = {
   selected: Selection;
+  /** Today's game: the only one with a ranking for today. */
+  featured: Game;
   select: (value: Selection) => void;
   play: (selection: Selection) => void;
 };
 
-export default function Scores({ selected, select, play }: Props) {
+export default function Scores({ selected, featured, select, play }: Props) {
   const { game, mode } = selected;
-  const [daily, setDaily] = useState(true);
+  const [period, setPeriod] = useState(true);
+  const daily = period && game === featured;
   const { data, error, loading, reload } = useLoad(() => getBoard(selected, daily), [game, mode, daily]);
   const best = data?.best;
 
@@ -52,10 +55,12 @@ export default function Scores({ selected, select, play }: Props) {
           <h2><Trophy size={21} /> Rànquing</h2>
           <button type="button" aria-label="Actualitza el rànquing" onClick={reload}><RefreshCw size={18} /></button>
         </div>
-        <div className="arcade-switch" role="group" aria-label="Període">
-          <button aria-pressed={daily} onClick={() => setDaily(true)}>Avui</button>
-          <button aria-pressed={!daily} onClick={() => setDaily(false)}>Històric</button>
-        </div>
+        {game === featured ? (
+          <div className="arcade-switch" role="group" aria-label="Període">
+            <button aria-pressed={daily} onClick={() => setPeriod(true)}>Avui</button>
+            <button aria-pressed={!daily} onClick={() => setPeriod(false)}>Històric</button>
+          </div>
+        ) : <p className="arcade-hint">Joc lliure: només té rànquing històric. El d’avui és per al joc diari.</p>}
         {loading ? <Loading /> : error ? <ErrorState message={error} onRetry={reload} /> : data && (
           <>
             <div className="personal-score">

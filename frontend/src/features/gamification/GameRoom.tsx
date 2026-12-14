@@ -67,13 +67,13 @@ export default function GameRoom({ selection, overview, isDaily, onClose, onSave
   }
 
   useEffect(() => {
-    if (!result || !saved) return;
+    if (!result || !saved || !isDaily) return;
     let active = true;
     void getBoard(result, true).then(board => {
       if (active) setPlace(board.leaders.find(row => row.mine)?.place);
     }).catch(() => undefined);
     return () => { active = false; };
-  }, [result, saved]);
+  }, [result, saved, isDaily]);
 
   function finish(score: number, mode: Mode, detail: string, elapsedMs?: number) {
     if (!attempt) return;
@@ -123,7 +123,7 @@ export default function GameRoom({ selection, overview, isDaily, onClose, onSave
               </div>
             </section>
           ) : !attempt ? (
-            <AttemptGate game={game} attempts={left ?? overview?.attempts ?? null} onRefused={() => { setLeft(null); onAttempt(); }}
+            <AttemptGate game={game} isDaily={isDaily} attempts={left ?? overview?.attempts ?? null} onRefused={() => { setLeft(null); onAttempt(); }}
               onJournal={onJournal} onStarted={(id, attempts) => {
                 setAttempt(id);
                 setLeft(attempts);

@@ -13,6 +13,8 @@ export type Selection = { game: Game; mode: Mode };
 export type Attempts = { used: number; allowed: number; remaining: number; journal: boolean };
 export type Overview = {
   day: string;
+  /** Today's game: the only one with limited attempts and a ranking for today. */
+  daily: Game;
   attempts: Attempts;
   records: (Selection & { best: number; today: number | null })[];
 };
@@ -37,6 +39,6 @@ export function recordFor(data: Overview | null, game: Game, mode: Mode) {
 }
 
 export function attemptsText(remaining: number) {
-  if (remaining === 0) return "No et queden intents avui";
-  return remaining === 1 ? "Et queda 1 intent avui" : `Et queden ${remaining} intents avui`;
+  if (remaining === 0) return "No et queden intents per al joc diari";
+  return remaining === 1 ? "Et queda 1 intent per al joc diari" : `Et queden ${remaining} intents per al joc diari`;
 }

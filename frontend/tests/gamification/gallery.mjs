@@ -41,7 +41,8 @@ try {
   await target("nav-progress").tap();
   await button("Puntuacions").tap();
   await page.getByLabel("Joc", { exact: true }).selectOption("runner");
-  await button("Històric").tap();
+  // Only today's game has a ranking for today; a free game shows the historic one directly.
+  if (await button("Històric").count()) await button("Històric").tap();
   assert.equal(await page.locator(".personal-score strong").textContent(), score);
   assert.equal(await page.locator(".my-score strong").textContent(), score);
   assert.equal(await page.getByRole("button", { name: /rànquing$/ }).filter({ hasText: /Participa|Surt/ }).count(), 0);
